@@ -1,0 +1,180 @@
+# Archi
+
+Archi takes an Archicad or Revit model, or a place in Poland, to a printed architectural scale model on a
+Creality printer. One conversation with Claude drives the chain: inspect the export or fetch the site, plan the
+print, prepare printable parts, check them, preview them and lay them out on the bed. A person approves every
+step that can't be undone. It runs on a Claude Pro plan through local MCP servers, so no API key is needed.
+
+## Status
+
+| Part | State |
+|---|---|
+| Skill `printing-architectural-models` | Done |
+| Skill `preparing-site-models` | Prototype |
+| MCP server `archi-print-prep`: 6 building tools, 3 site tools, 3 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
+| MCP server `archi-slicer` | Not built. Until then, slice the plate files in Creality Print |
+| MCP server `archi-printer` (Moonraker) | Not built. Printer settings in the plugin are unused until then |
+| Post-print feedback loop | Not built |
+
+Not verified yet: real Archicad 30 and Revit 2027 exports (the tests use generated IFC4 models), a real print
+(the minimum wall and gap values are uncalibrated defaults), and a `.mcpb` build for Claude chat.
+
+## Site models (prototype)
+
+Ask Claude for a terrain or context model of a parcel, an address or an area in Poland. Two tools do the work:
+
+- `fetch_site_data` downloads into the job's `00-gis/` folder:
+  - terrain heights from GUGiK's 1 m elevation model;
+  - buildings with laser-scanned heights (GUGiK LoD1, BDOT10k footprints);
+  - carriageways with measured widths (BDOT10k);
+  - the parcel outline (ULDK).
+
+  It's the only Archi tool that goes online, and it sends only the area being modelled. County packages are
+  cached in `<jobs folder>/_cache/`.
+- `build_site` turns that into a printable model at 1:200, 1:500 or 1:1000, with `flat`, `minimal`, `contour`
+  (default) or `exact` terrain:
+  - roads are engraved 0.6 mm (or raised);
+  - the plot boundary is a 1 mm groove;
+  - the model sits on a base;
+  - it's split into tiles when bigger than the bed.
+
+  It writes normal part files, so `render_preview`, `check_printability` and `export_job` work on it unchanged.
+
+- `export_site_model` writes the site at real size in metres, for design software, into the job's `cad/`
+  folder. The local origin is at the area centre, and the EPSG:2180 offset is stored in the IFC and in
+  `README.txt`. Terrain is smoothed by 0.7 m to remove the height service's 0.1 m rounding. It writes:
+
+  | File | Contents | Opens in |
+  |---|---|---|
+  | `site.ifc` | Georeferenced terrain, road surfaces, context buildings and plot outline | Revit, Archicad, FreeCAD, Bonsai |
+  | `site.dxf` | 3D faces by layer, with the plot as a 3D polyline | Revit, Archicad, AutoCAD |
+  | `site.obj` | Grouped meshes | Blender, Rhino, SketchUp |
+  | `terrain-points.csv` | Terrain points | Revit Toposolid from points |
+
+How it's built:
+
+- **Terrain, grooves and the plot line:** a fine height raster, filtered with grey-level morphology so nothing is
+  thinner than the minimum wall and no groove is narrower than the minimum gap. It's then meshed as a closed
+  heightfield, so it's watertight and one piece by construction.
+- **Buildings:** vertical prisms merged into blocks (one prism per roof height), unioned on top.
+
+Known limits:
+
+- LoD1 has one flat roof per building.
+- Tiles have no alignment pins.
+- Dense blocks can keep a few mm² of thin area at sharp building corners and along tile seams, which
+  `check_printability` marks red.
+- Poland only, 20–1500 m per side.
+
+Details are in [site-data.md](skills/preparing-site-models/references/site-data.md).
+
+To run the whole flow without Claude (fetch, build, check, preview, export), use
+`scripts/site_test.py` with the dev venv. With no options it repeats the Marki test: parcel 143402_1.0056.6
+in a 250 m square, 1:1000, exact terrain, relief ×2. `--help` lists the options (`--parcel`, `--address`,
+`--scale`, `--terrain`, `--cad-only`, …).
+
+## Install in Claude Code
+
+1. Install [uv](https://docs.astral.sh/uv/), which runs the Python server: `winget install astral-sh.uv` on
+   Windows, `brew install uv` on macOS. Open a new terminal afterwards so `uvx` is on the PATH. uv fetches
+   Python 3.12 itself if it isn't installed.
+2. In a Claude Code session, add the marketplace and install the plugin:
+   ```
+   /plugin marketplace add <path to this repo, or owner/archi on GitHub>
+   /plugin install archi@archi-tools
+   ```
+3. Set the jobs folder when asked, or later with `/plugin configure archi@archi-tools`.
+4. Run `/mcp` and check that `plugin:archi:archi-print-prep` shows as connected. The first start downloads the
+   Python packages, about a minute.
+
+To try the plugin without installing it, start Claude Code with it loaded from this folder for one session:
+`claude --plugin-dir <path to this repo>`. It runs the current code: uv rebuilds the server whenever a source
+file changes.
+
+## Use in the Claude desktop app (chat)
+
+Chat doesn't take plugins: it needs the MCP server in the app's config and the skills uploaded separately.
+
+1. Run `servers/print_prep/.venv/Scripts/python scripts/build_claude_app.py`. It writes
+   `dist/claude_desktop_config.json` and one zip per skill in `dist/skills/`. The server entry runs this repo's
+   dev venv, so it always uses the current code and needs no uv. Jobs go to `jobs/` in the repo.
+2. In the app, open Settings > Developer > Edit Config, paste the `mcpServers` entry, save, then quit the app
+   completely (from the tray icon too) and start it again.
+3. In Settings > Capabilities, turn on code execution (skills need it), then upload both zips under Skills.
+   Rerun step 1 and upload again after changing a skill.
+
+The server start from that config is tested; the app's own screens aren't, so menu names may differ.
+
+## Use
+
+1. Export IFC from Archicad or Revit into `<jobs folder>/inbox/`. The skill has export steps for both.
+2. Ask Claude, for example: "Prepare my house for printing at 1:200 on the K2, with removable floors."
+3. Claude stops three times: after the plan (scale and fixes), after the previews (the prepared parts), and,
+   once the slicer and printer servers exist, before the print starts.
+
+## The job folder
+
+```text
+<jobs folder>/
+├── inbox/                  fresh exports
+├── log.jsonl               calls not tied to a job
+└── <job_id>/               e.g. house-2eaebbcc: the export's name and the start of its SHA-256
+    ├── 01-export/          a read-only copy of the export, never changed
+    ├── 02-prep/
+    │   ├── part-01-ground-floor.stl, part-02-roof.stl, …   millimetres, standing on z = 0
+    │   ├── plate-1.3mf, …  parts laid out on the bed, one file per plate
+    │   ├── manifest.json   parameters, cut heights, part offsets, what was thickened or dropped
+    │   ├── printability.json
+    │   ├── report.md       the job report (also resource archi://jobs/<job_id>/report)
+    │   └── previews/       axo.png, top.png, section.png, thickness-map.png, …
+    └── log.jsonl           one line per tool call
+```
+
+## Tools in archi-print-prep
+
+| Tool | What it does | Hints |
+|---|---|---|
+| `inspect_model` | Finds the newest export; lists storeys, element counts by IFC class, size in metres | read-only |
+| `plan_print` | Scales the model, lists elements under the minimum wall and openings under the minimum gap, checks bed fit, counts plates, compares scales | read-only |
+| `prepare_model` | Drops classes, thickens thin elements, merges everything into one solid, cuts storeys and the roof into removable parts, adds a base | new files only, idempotent |
+| `check_printability` | Closed solid, through-thickness, gaps that will fuse, downward faces, pieces off the bed; pass, warn or fail per part with a thickness map | read-only |
+| `render_preview` | Axonometric, top, front, vertical section, exploded storeys, plan cuts | read-only |
+| `export_job` | Packs parts onto the bed, one 3MF per plate | new files only |
+
+Resources: `archi://printers` (printer profiles), `archi://scales` (defaults per scale),
+`archi://jobs/{job_id}/report`.
+
+Limits, set in the server's environment: `ARCHI_MAX_IFC_MB` (300), `ARCHI_MAX_TRIANGLES` (3,000,000),
+`ARCHI_MAX_SECONDS` (900). Paths outside `ARCHI_JOBS_DIR` are refused.
+
+## Decisions that differ from the spec
+
+- `export_job` writes one 3MF per plate instead of a single `parts.3mf`. A plain 3MF has no plates, and
+  OrcaSlicer's multi-plate project format can't be checked until `archi-slicer` exists.
+- An `inbox/` folder takes fresh exports; `prepare_model` copies the export into `<job_id>/01-export/`.
+- `drop_classes` defaults per scale (resource `archi://scales`). Windows and doors are dropped at every scale,
+  so openings print open.
+- With `split_by_storey`, a roof in the top storey becomes its own part and prints as a lid.
+- `plan_print` takes the same options as `prepare_model`, so gate 1 shows exactly what will be built.
+- Thin elements grow to the target wall (1.2 mm), not the minimum (0.8 mm).
+- Preparing the same export again replaces that job's parts; the result says so when the options changed.
+- The MCP server is declared in `plugin.json`, not in a root `.mcp.json`. Claude Code would also read a root
+  `.mcp.json` as this repo's own project config, where `${CLAUDE_PLUGIN_ROOT}` isn't set and the server fails
+  to start. It lists only `archi-print-prep` until the other two servers exist.
+
+## Development
+
+```bash
+python -m venv servers/print_prep/.venv
+servers/print_prep/.venv/Scripts/python -m pip install -e servers/print_prep pytest   # bin/ on macOS
+servers/print_prep/.venv/Scripts/python -m pytest
+```
+
+The tests build three IFC4 reference models (a one-storey house, a four-storey building, ten massing blocks),
+run every tool on them, check the acceptance criteria that don't need a printer (all parts pass
+`check_printability`, the source checksum is unchanged), talk to the server over stdio, and check the plugin
+files against the skill rules. To write the reference models to disk:
+`python tests/fixtures/make_models.py reference-models`.
+
+`claude plugin validate .` checks the manifests. `tests/evals/trigger-requests.json` holds the 20 trigger
+requests for the skill evals.
