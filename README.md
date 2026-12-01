@@ -75,12 +75,39 @@ in a 250 m square, 1:1000, exact terrain, relief ×2. `--help` lists the options
 
 ## Install in Claude Code
 
+### Setup prompt
+
+Paste this into Claude Code (terminal, VS Code or the desktop app's Code tab) and Claude does the install:
+
+```text
+Install the Archi plugin for me from https://github.com/NutToCrack/ArchiAgent.
+
+1. Check that uv is installed (`uvx --version`). If it isn't, install it: `winget install astral-sh.uv`
+   on Windows, `brew install uv` on macOS, `curl -LsSf https://astral.sh/uv/install.sh | sh` on Linux.
+2. Find the Claude Code command: `claude` on the PATH, or else the newest
+   `anthropic.claude-code-*/resources/native-binary/claude` (`claude.exe` on Windows) under
+   `~/.vscode/extensions/`. If there is none, stop and tell me to type
+   `/plugin marketplace add NutToCrack/ArchiAgent` and then `/plugin install archi@archi-tools` myself.
+3. Ask me where Archi should keep its files, suggesting `~/Archi/jobs`. Create that folder, then run:
+   claude plugin install archi --marketplace NutToCrack/ArchiAgent --config jobs_dir=<full path of the folder>
+   Leave the printer options unset; nothing uses them yet.
+4. Run `claude mcp list` and check that `plugin:archi:archi-print-prep` shows Connected. The first start
+   downloads Python packages and can take a minute or two. If uvx isn't found because uv was just
+   installed, say so; the restart in step 5 fixes it.
+5. Tell me to restart Claude Code so the plugin loads, and give me one example request to try.
+```
+
+Tested on Windows with Claude Code 2.1.332: the install from GitHub, the jobs folder setting and the server
+check all pass.
+
+### By hand
+
 1. Install [uv](https://docs.astral.sh/uv/), which runs the Python server: `winget install astral-sh.uv` on
    Windows, `brew install uv` on macOS. Open a new terminal afterwards so `uvx` is on the PATH. uv fetches
    Python 3.12 itself if it isn't installed.
 2. In a Claude Code session, add the marketplace and install the plugin:
    ```
-   /plugin marketplace add <path to this repo, or owner/archi on GitHub>
+   /plugin marketplace add NutToCrack/ArchiAgent
    /plugin install archi@archi-tools
    ```
 3. Set the jobs folder when asked, or later with `/plugin configure archi@archi-tools`.
