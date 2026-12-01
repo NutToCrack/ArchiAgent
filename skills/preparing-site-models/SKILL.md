@@ -11,7 +11,9 @@ if the user wants, as a print. Every action is an MCP tool call; this skill only
 ## When to use
 - The user wants to see or print a plot, a terrain, a street or a neighbourhood: "model of the site",
   "context model", "terrain around parcel 139/1".
-- Polish requests too: "makieta terenu", "model działki z otoczeniem", "ukształtowanie terenu", "zabudowa wokół działki".
+- Requests in any language: Polish "makieta terenu", "model działki z otoczeniem", "zabudowa wokół działki",
+  German "Geländemodell", Ukrainian "макет ділянки". Answer in the user's language; site files follow the
+  language setting the same way as in printing-architectural-models (see its Language section).
 - Early design: checking a plot's slope and neighbours before massing.
 
 Not for: printing the user's own building from Archicad or Revit (use printing-architectural-models), places

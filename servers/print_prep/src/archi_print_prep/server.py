@@ -17,7 +17,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
 
-from . import __version__, config, core
+from . import __version__, config, core, i18n
 from .config import ArchiError
 from .jobs import append_log
 
@@ -30,7 +30,9 @@ build_site -> render_preview and check_printability -> (user approves) -> export
 Files live in ARCHI_JOBS_DIR/<job_id>/. Source exports are never changed. fetch_site_data is the only tool
 that goes online. Printer profiles: resource archi://printers; the user's own printer is marked "default": true.
 Any scale from 1:20 to 1:5000 works (sites 1:100 to 1:5000); plan_print without a scale picks the largest that fits
-the bed, and target_mm picks the scale for a size. Preset defaults: archi://scales."""
+the bed, and target_mm picks the scale for a size. Preset defaults: archi://scales.
+Summaries, issues, reports and previews are in the user's language setting (archi://settings); talk to the user in
+their own language whatever it is, and translate tool text when the setting has no checked translation."""
 
 mcp = MCPServer(name="archi-print-prep", title="Archi print prep", version=__version__, instructions=INSTRUCTIONS)
 
@@ -468,6 +470,14 @@ async def export_site_model(
                           "added in printers.json in the jobs folder")
 def printers_resource() -> str:
     return json.dumps(config.printers(), indent=2)
+
+
+@mcp.resource("archi://settings", name="settings", title="Archi settings", mime_type="application/json",
+              description="The user's settings as Archi sees them: language of the files it writes (and whether a "
+                          "checked translation exists), printer, jobs folder")
+def settings_resource() -> str:
+    return json.dumps({"language": i18n.status(), "printer": config.default_printer_id(),
+                       "jobs_dir": str(config.jobs_dir()), "version": __version__}, indent=2, ensure_ascii=False)
 
 
 @mcp.resource("archi://scales", name="scales", title="Scale defaults", mime_type="application/json",

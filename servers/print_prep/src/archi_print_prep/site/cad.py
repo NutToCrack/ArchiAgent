@@ -30,6 +30,7 @@ from scipy import ndimage
 from scipy.interpolate import RegularGridInterpolator
 
 from ..config import ArchiError
+from ..i18n import tr
 from .build import SiteInput, polyline_band
 
 FORMATS = ("ifc", "dxf", "obj", "csv")
@@ -253,34 +254,11 @@ def write_csv(geo: SiteGeometry, path: Path) -> None:
 
 
 def write_readme(geo: SiteGeometry, path: Path, label: str, files: list[str], sources: dict[str, Any]) -> None:
-    src = "\n".join(f"- {k}: {v.get('source', '')}, {v.get('licence', '')}, fetched {v.get('fetched', '')}"
-                    for k, v in sources.items())
-    path.write_text(f"""Archi site export: {label}
-Written {datetime.now(timezone.utc).isoformat(timespec='seconds')}
-
-Units: metres. Up axis: z. Heights: true heights above sea level (PL-KRON86-NH).
-Local origin: easting {geo.E0:.0f}, northing {geo.N0:.0f} in EPSG:2180 (Poland CS92).
-To get real coordinates: E = x + {geo.E0:.0f}, N = y + {geo.N0:.0f}.
-The IFC file stores this offset as an IfcMapConversion.
-
-Terrain grid: {geo.resolution:g} m, smoothed by {SMOOTHING_M:g} m to remove the 0.1 m rounding of the
-height service. Buildings: {len(geo.buildings)} (LoD1, one height each).
-The plot outline is a 3D polyline on layer PLOT in the DXF and an IfcAnnotation in the IFC; some programs skip
-IFC annotations on import, so use the DXF for setbacks.
-
-Files: {", ".join(files)}
-
-Opening the files:
-- Revit: Insert > Link IFC (or File > Open > IFC) for the whole site. For a Toposolid, use the CSV
-  points or the DXF terrain layer with Toposolid > Create from Import.
-- Archicad: File > Open or Interoperability > Merge for the IFC; the DXF opens as a drawing with 3D faces.
-- Blender: File > Import > Wavefront (.obj) with Z up, or the IFC through the Bonsai add-on.
-- FreeCAD: open the IFC with the BIM workbench, or import the OBJ.
-Menu names can differ between versions.
-
-Data sources:
-{src}
-""", encoding="utf-8")
+    src = "\n".join(tr("cad.source", layer=tr(f"layer.{k}"), source=v.get("source", ""), licence=v.get("licence", ""),
+                      fetched=v.get("fetched", "")) for k, v in sources.items())
+    path.write_text(tr("cad.readme", label=label, written=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                      e=float(geo.E0), n=float(geo.N0), res=float(geo.resolution), smooth=float(SMOOTHING_M),
+                      buildings=len(geo.buildings), files=", ".join(files), sources=src), encoding="utf-8")
 
 
 def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sources: dict[str, Any]

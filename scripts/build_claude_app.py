@@ -1,12 +1,14 @@
 """Build what the Claude desktop app needs: one zip per skill, and the MCP server entry for its config.
 
-    servers/print_prep/.venv/Scripts/python scripts/build_claude_app.py
+    servers/print_prep/.venv/Scripts/python scripts/build_claude_app.py [--language pl] [--printer creality-k2-0.4]
 
 Writes dist/skills/<skill>.zip (upload in Settings > Capabilities > Skills) and dist/claude_desktop_config.json
 (paste into Settings > Developer > Edit Config). The server runs from this repo's dev venv, so it always runs the
-current code and needs no uv. Rerun after changing a skill.
+current code and needs no uv. Rerun after changing a skill. --language and --printer set what the plugin settings
+set in Claude Code: the language of reports and previews, and the user's printer.
 """
 
+import argparse
 import json
 import sys
 import zipfile
@@ -17,6 +19,10 @@ DIST = REPO / "dist"
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--language", default="", help="language of reports and previews, e.g. en or pl")
+    ap.add_argument("--printer", default="", help="printer profile id, e.g. creality-k2-0.4")
+    args = ap.parse_args()
     venv_python = REPO / "servers" / "print_prep" / ".venv" / ("Scripts/python.exe" if sys.platform == "win32"
                                                               else "bin/python")
     if not venv_python.is_file():
@@ -30,10 +36,15 @@ def main() -> int:
                 if f.is_file():
                     z.write(f, f"{skill.name}/{f.relative_to(skill).as_posix()}")  # the skill folder at the root
         print("skill:", out)
+    env = {"ARCHI_JOBS_DIR": str(REPO / "jobs")}
+    if args.language:
+        env["ARCHI_LANGUAGE"] = args.language
+    if args.printer:
+        env["ARCHI_PRINTER"] = args.printer
     config = {"mcpServers": {"archi-print-prep": {
         "command": str(venv_python),
         "args": ["-m", "archi_print_prep.server"],
-        "env": {"ARCHI_JOBS_DIR": str(REPO / "jobs")},
+        "env": env,
     }}}
     path = DIST / "claude_desktop_config.json"
     path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")

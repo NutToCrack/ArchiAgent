@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 
 from .. import prep
+from ..i18n import tr
 from ..config import (ArchiError, Deadline, check_scale, env_limits, jobs_dir, printer_profile,
                       standard_scale_at_most)
 from ..core import ToolOutput, _rel
@@ -116,7 +117,7 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
 
     if parcel_id:
         parcel = services.parcel_by_id(parcel_id.strip())
-        label = f"parcel {parcel.number}, {parcel.commune}"
+        label = tr("site.label.parcel", number=parcel.number, commune=parcel.commune)
     elif address:
         e, n, label = services.geocode(address)
         point = [e, n]
@@ -128,15 +129,15 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
             try:
                 parcel = services.parcel_at(e, n)
             except ArchiError as exc:
-                warnings.append(f"No parcel at the point: {exc}")
-        label = label or f"point {e:.0f} {n:.0f}"
+                warnings.append(tr("site.no_parcel", error=str(exc)))
+        label = label or tr("site.label.point", e=float(e), n=float(n))
     if parcel is not None and (bbox is None and point is None):
         rings = np.vstack([ring for poly in parcel.polygons for ring in poly])
         e, n = (rings.min(axis=0) + rings.max(axis=0)) / 2
 
     if bbox is not None:
         e0, n0, e1, n1 = map(float, bbox)
-        label = label or "area"
+        label = label or tr("site.label.area")
     elif size_m:
         e0, n0, e1, n1 = e - size_m / 2, n - size_m / 2, e + size_m / 2, n + size_m / 2
     elif parcel is not None:
@@ -191,7 +192,7 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
         sources["buildings"] = {**services.SOURCES["buildings"], "fetched": now,
                                 "packages": [p["county"] for p in pkgs]}
         if not pkgs:
-            warnings.append("GUGiK has no 3D building package for this area.")
+            warnings.append(tr("site.no_lod1"))
     (gis / "buildings.json").write_text(json.dumps(buildings), encoding="utf-8")
 
     roads: list[dict[str, Any]] = keep("roads.json", [])
@@ -243,9 +244,11 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
         "warnings": warnings,
         "folder": _rel(gis),
     }
-    summary = (f"{label}: {w:.0f} x {h:.0f} m, terrain {data['terrain']['min_h']}–{data['terrain']['max_h']} m, "
-               f"{len(buildings)} buildings, {len(roads)} roads" + (f", parcel {parcel.number}" if parcel else "")
-               + (f". {len(warnings)} warning(s)." if warnings else "."))
+    summary = (tr("fetch.summary", label=label, w=float(w), h=float(h), min=data["terrain"]["min_h"],
+                 max=data["terrain"]["max_h"], buildings=tr("n.buildings", n=len(buildings)),
+                 n_buildings=len(buildings), roads=tr("n.roads", n=len(roads)), n_roads=len(roads),
+                 parcel=tr("fetch.parcel", number=parcel.number) if parcel else "")
+               + (tr("fetch.warnings", n=len(warnings)) if warnings else ""))
     return ToolOutput(data, summary, job_id=job_id)
 
 
@@ -303,8 +306,7 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
     issues = list(info.notes)
     pieces = tiles(solid, bed, BED_MARGIN_MM)
     if len(pieces) > 1:
-        issues.append(f"The model is split into {len(pieces)} tiles. They have no alignment pins yet; "
-                      "line them up on a board and glue along the edges.")
+        issues.append(tr("site.tiles", n=len(pieces)))
     parts = []
     for i, (name, man) in enumerate(pieces, start=1):
         dl.check()
@@ -319,15 +321,13 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
                       "volume_cm3": round(float(man.volume()) / 1000.0, 2), "bodies": len(man.decompose()),
                       "z_offset_mm": 0.0, "fits_bed": bool(fit["fits"]), "bed_rotation_deg": fit["rotation_deg"]})
         if not fit["fits"]:
-            issues.append(f"{part_name} is {size[2]:.0f} mm tall and does not fit the {bed[2]} mm bed height.")
+            issues.append(tr("site.too_tall", name=part_name, z=float(size[2]), bz=bed[2]))
     if counts.get("thin_removed_mm2", 0) > 0.5:
-        issues.append(f"Parts thinner than {prof['min_wall_mm']} mm were trimmed away ({counts['thin_removed_mm2']} mm² "
-                      "seen from above: narrow wings, ridges between grooves, slivers).")
+        issues.append(tr("site.thin_trimmed", min=float(prof["min_wall_mm"]), area=float(counts["thin_removed_mm2"])))
     if counts.get("gaps_filled_mm2", 0) > 0.5:
-        issues.append(f"Gaps narrower than {prof['min_gap_mm']} mm were filled ({counts['gaps_filled_mm2']} mm² seen "
-                      "from above), since they would close up in the print anyway.")
+        issues.append(tr("site.gaps_filled", gap=float(prof["min_gap_mm"]), area=float(counts["gaps_filled_mm2"])))
     if counts["buildings_skipped"]:
-        issues.append(f"{counts['buildings_skipped']} buildings were too small to print at 1:{scale} and were left out.")
+        issues.append(tr("site.buildings_skipped", n=counts["buildings_skipped"], scale=scale))
     issues += site_meta.get("warnings", [])
     sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
 
@@ -362,9 +362,10 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
         "issues": issues,
         "report_path": _rel(report),
     }
-    step = f", steps of {info.step_mm} mm every {info.interval_m} m" if info.step_mm else ""
-    summary = (f"Site {job_id} at 1:{scale}: {len(parts)} part(s), {terrain} terrain{step}, "
-               f"{counts['buildings']} buildings, {counts['roads']} roads.")
+    step = tr("site.step", step=float(info.step_mm), interval=float(info.interval_m)) if info.step_mm else ""
+    summary = tr("site.summary", job=job_id, scale=scale, parts=tr("n.parts", n=len(parts)), n_parts=len(parts),
+                terrain=tr(f"terrain.{terrain}"), step=step, buildings=tr("n.buildings", n=counts["buildings"]),
+                n_buildings=counts["buildings"], roads=tr("n.roads", n=counts["roads"]), n_roads=counts["roads"])
     return ToolOutput(data, summary, job_id=job_id)
 
 
@@ -384,7 +385,7 @@ def export_site_model(job_id: str, formats: list[str] | None = None) -> ToolOutp
     data = {"job_id": job_id, "folder": _rel(out),
             "paths": [_rel(out / name) for name in result.pop("files")], **result}
     e0, n0 = result["origin_2180"]
-    summary = (f"Exported {site_meta['label']} at real size in metres to {out}: "
-               f"{result['buildings']} buildings, terrain on a {result['terrain_resolution_m']:g} m grid, "
-               f"local origin E {e0:.0f} N {n0:.0f} (EPSG:2180).")
+    summary = tr("export_site.summary", label=site_meta["label"], out=str(out),
+                buildings=tr("n.buildings", n=result["buildings"]), n_buildings=result["buildings"],
+                res=float(result["terrain_resolution_m"]), e=float(e0), n=float(n0))
     return ToolOutput(data, summary, job_id=job_id)

@@ -23,6 +23,7 @@ import trimesh
 from . import layout
 from .config import (MAX_SCALE, MIN_SCALE, SUPPORTED_SCALES, ArchiError, Deadline, printer_profile, scale_defaults,
                      standard_scale_at_most)
+from .i18n import dims as size_text, tr
 from .ifc_reader import Element, IfcModel, Storey, assign_storeys_by_height
 from .meshutil import element_thickness, fit_on_bed
 
@@ -305,11 +306,9 @@ def make_plan(model: IfcModel, opts: Options, deadline: Deadline) -> Plan:
         p.fit = part_fit(p, k, opts)
         p.size_mm = [round(v, 1) for v in (*p.fit["size_xy"], p.fit["height_mm"])]
         if not p.fit["fits"]:
-            issues.append(
-                f"{p.name} ({', '.join(p.storey_names)}) is {p.size_mm[0]:.0f} x {p.size_mm[1]:.0f} x "
-                f"{p.size_mm[2]:.0f} mm and does not fit the {bed[0]} x {bed[1]} x {bed[2]} mm bed of "
-                f"{prof['name']}. Print at a smaller scale or on a larger printer."
-            )
+            issues.append(tr("plan.too_big", name=p.name, storeys=", ".join(p.storey_names),
+                            x=float(p.size_mm[0]), y=float(p.size_mm[1]), z=float(p.size_mm[2]),
+                            bed=size_text(bed), printer=prof["name"]))
 
     # openings that will close up
     narrow = []
@@ -334,17 +333,16 @@ def make_plan(model: IfcModel, opts: Options, deadline: Deadline) -> Plan:
     n_drop = sum(t.action == "drop" for t in thin)
     n_keep = sum(t.action == "keep" for t in thin)
     if n_thicken:
-        issues.append(f"{n_thicken} elements are thinner than {prof['min_wall_mm']} mm at 1:{opts.scale} "
-                      f"and will be thickened to {prof['target_wall_mm']} mm.")
+        issues.append(tr("plan.thicken", n=n_thicken, min=float(prof["min_wall_mm"]), scale=opts.scale,
+                        target=float(prof["target_wall_mm"])))
     if n_drop:
-        issues.append(f"{n_drop} elements are too small or too thin to print and will be left out.")
+        issues.append(tr("plan.drop", n=n_drop))
     if n_keep:
-        issues.append(f"{n_keep} thin elements are kept as they are and will likely fail to print.")
+        issues.append(tr("plan.keep", n=n_keep))
     if narrow:
-        issues.append(f"{len(narrow)} openings are narrower than the {prof['min_gap_mm']} mm minimum gap "
-                      "and will close up in the print.")
+        issues.append(tr("plan.narrow", n=len(narrow), gap=float(prof["min_gap_mm"])))
     if model.no_geometry:
-        issues.append(f"{len(model.no_geometry)} elements produced no geometry in IfcOpenShell and are missing.")
+        issues.append(tr("plan.no_geometry", n=len(model.no_geometry)))
 
     return Plan(opts, model, kept, by_class, by_guid, origin, k, size_mm, thin, parts, narrow, issues)
 
@@ -480,9 +478,9 @@ def thicken(man: mf.Manifold, verts_mm: np.ndarray, t_mm: float, target_mm: floa
         thin_axes = extents < target_mm
         scale[:3][thin_axes] = target_mm / np.maximum(extents[thin_axes], 1e-3)
         m = np.linalg.inv(to_origin) @ np.diag(scale) @ to_origin
-        return man.transform(m[:3, :]), "scaled across its thickness"
+        return man.transform(m[:3, :]), tr("method.scaled")
     radius = max((target_mm - t_mm) / 2, 0.01)
-    return man.minkowski_sum(mf.Manifold.sphere(radius, 8)), f"offset by {radius:.2f} mm"
+    return man.minkowski_sum(mf.Manifold.sphere(radius, 8)), tr("method.offset", mm=float(radius))
 
 
 TOUCH_OVERLAP_MM = 0.02
@@ -533,12 +531,12 @@ def build(plan: Plan, prep: Path, deadline: Deadline) -> dict[str, Any]:
         verts_mm = (el.verts - plan.origin_m) * k
         man, how = element_solid(verts_mm, el.faces)
         if man is None:
-            notes.append(f"Left out {el.label()}: its mesh is not a closed solid and could not be repaired.")
+            notes.append(tr("build.unrepairable", el=el.label()))
             continue
         if how == "repaired":
-            notes.append(f"Closed holes in the mesh of {el.label()}.")
+            notes.append(tr("build.repaired", el=el.label()))
         elif how == "hull":
-            notes.append(f"Used the convex hull of {el.label()}, because its mesh is open. Check it in the preview.")
+            notes.append(tr("build.hull", el=el.label()))
         item = thin_by_guid.get(el.guid)
         if item is not None and item.action == "thicken":
             man, method = thicken(man, verts_mm, item.model_mm, target)
@@ -585,7 +583,7 @@ def build(plan: Plan, prep: Path, deadline: Deadline) -> dict[str, Any]:
     for pp, man in pieces:
         deadline.check()
         if man.is_empty():
-            notes.append(f"{pp.name} ({', '.join(pp.storey_names)}) came out empty and was skipped.")
+            notes.append(tr("build.empty", name=pp.name, storeys=", ".join(pp.storey_names)))
             continue
         tm = manifold_to_trimesh(man)
         z_offset = float(tm.bounds[0][2])
@@ -607,8 +605,8 @@ def build(plan: Plan, prep: Path, deadline: Deadline) -> dict[str, Any]:
             "bed_rotation_deg": fit["rotation_deg"],
         })
         if not fit["fits"]:
-            notes.append(f"{pp.name} is {size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f} mm and does not fit the "
-                         f"{bed[0]} x {bed[1]} x {bed[2]} mm bed. Print at a smaller scale or on a larger printer.")
+            notes.append(tr("build.too_big", name=pp.name, x=float(size[0]), y=float(size[1]), z=float(size[2]),
+                           bed=size_text(bed)))
     return {"parts": parts_out, "thickened": thickened, "notes": notes}
 
 

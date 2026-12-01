@@ -1,5 +1,7 @@
 # Archi
 
+[Polski](README.pl.md)
+
 Archi takes an Archicad or Revit model, or a place in Poland, to a printed architectural scale model on a
 Creality printer. One conversation with Claude drives the chain: inspect the export or fetch the site, plan the
 print, prepare printable parts, check them, preview them and lay them out on the bed. A person approves every
@@ -11,7 +13,7 @@ step that can't be undone. It runs on a Claude Pro plan through local MCP server
 |---|---|
 | Skill `printing-architectural-models` | Done |
 | Skill `preparing-site-models` | Prototype |
-| MCP server `archi-print-prep`: 6 building tools, 3 site tools, 3 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
+| MCP server `archi-print-prep`: 6 building tools, 3 site tools, 4 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
 | MCP server `archi-slicer` | Not built. Until then, slice the plate files in Creality Print |
 | MCP server `archi-printer` (Moonraker) | Not built. Printer settings in the plugin are unused until then |
 | Post-print feedback loop | Not built |
@@ -78,10 +80,13 @@ in a 250 m square, 1:1000, exact terrain, relief ×2. `--help` lists the options
 
 ### Setup prompt
 
-Paste this into Claude Code (terminal, VS Code or the desktop app's Code tab) and Claude does the install:
+Paste this into Claude Code (terminal, VS Code or the desktop app's Code tab) and Claude does the install. It
+works in any language: write the first line in yours and Claude talks to you in it. A Polish copy is in
+[README.pl.md](README.pl.md).
 
 ```text
-Install the Archi plugin for me from https://github.com/NutToCrack/ArchiAgent.
+Install the Archi plugin for me from https://github.com/NutToCrack/ArchiAgent. Talk to me in the language I
+write in.
 
 1. Check that uv is installed (`uvx --version`). If it isn't, install it: `winget install astral-sh.uv`
    on Windows, `brew install uv` on macOS, `curl -LsSf https://astral.sh/uv/install.sh | sh` on Linux.
@@ -95,15 +100,18 @@ Install the Archi plugin for me from https://github.com/NutToCrack/ArchiAgent.
    other printer or nozzle, also ask me for its build volume (X × Y × Z in mm), then add it to
    `printers.json` in the jobs folder, keeping any profiles already there, as
    {"<short-id>": {"name": "<make, model, nozzle>", "bed_mm": [X, Y, Z], "nozzle_mm": <nozzle>}}
-5. Install Archi with both answers:
-   claude plugin install archi --marketplace NutToCrack/ArchiAgent --config jobs_dir=<full path of the folder> --config printer=<profile id>
-   If Archi is already installed, run `claude plugin update archi@archi-tools` instead and save the two
+5. Ask me which language Archi should write its reports and previews in, suggesting the one I'm writing
+   in. English (en) and Polish (pl) have checked translations; for another language, files are in English
+   and you translate them for me. Use the two-letter code.
+6. Install Archi with the answers:
+   claude plugin install archi --marketplace NutToCrack/ArchiAgent --config jobs_dir=<full path of the folder> --config printer=<profile id> --config language=<code>
+   If Archi is already installed, run `claude plugin update archi@archi-tools` instead and save the three
    settings with `claude plugin configure archi@archi-tools --values-stdin`. Leave the printer address and
    API key unset; nothing uses them yet.
-6. Run `claude mcp list` and check that `plugin:archi:archi-print-prep` shows Connected. The first start
+7. Run `claude mcp list` and check that `plugin:archi:archi-print-prep` shows Connected. The first start
    downloads Python packages and can take a minute or two. If uvx isn't found because uv was just
-   installed, say so; the restart in step 7 fixes it.
-7. Tell me to restart Claude Code so the plugin loads, and give me one example request to try.
+   installed, say so; the restart in step 8 fixes it.
+8. Tell me to restart Claude Code so the plugin loads, and give me one example request to try.
 ```
 
 Tested on Windows with Claude Code 2.1.332: the install from GitHub, the jobs folder setting and the server
@@ -123,8 +131,8 @@ limits follow from the nozzle are in
    /plugin marketplace add NutToCrack/ArchiAgent
    /plugin install archi@archi-tools
    ```
-3. Set the jobs folder and your printer's profile id (for example `creality-k2-0.4`) when asked, or later with
-   `/plugin configure archi@archi-tools`.
+3. Set the jobs folder, your printer's profile id (for example `creality-k2-0.4`) and the language of reports
+   (`en`, `pl`, …) when asked, or later with `/plugin configure archi@archi-tools`.
 4. Run `/mcp` and check that `plugin:archi:archi-print-prep` shows as connected. The first start downloads the
    Python packages, about a minute.
 
@@ -136,9 +144,10 @@ file changes.
 
 Chat doesn't take plugins: it needs the MCP server in the app's config and the skills uploaded separately.
 
-1. Run `servers/print_prep/.venv/Scripts/python scripts/build_claude_app.py`. It writes
-   `dist/claude_desktop_config.json` and one zip per skill in `dist/skills/`. The server entry runs this repo's
-   dev venv, so it always uses the current code and needs no uv. Jobs go to `jobs/` in the repo.
+1. Run `servers/print_prep/.venv/Scripts/python scripts/build_claude_app.py`, adding `--language pl` and
+   `--printer <profile id>` if you want them. It writes `dist/claude_desktop_config.json` and one zip per skill
+   in `dist/skills/`. The server entry runs this repo's dev venv, so it always uses the current code and needs
+   no uv. Jobs go to `jobs/` in the repo.
 2. In the app, open Settings > Developer > Edit Config, paste the `mcpServers` entry, save, then quit the app
    completely (from the tray icon too) and start it again.
 3. In Settings > Capabilities, turn on code execution (skills need it), then upload both zips under Skills.
@@ -155,6 +164,21 @@ The server start from that config is tested; the app's own screens aren't, so me
    the nearest standard scale.
 3. Claude stops three times: after the plan (scale and fixes), after the previews (the prepared parts), and,
    once the slicer and printer servers exist, before the print starts.
+
+## Languages
+
+- **Conversation:** any language. Claude answers in the language you write in, and the skills recognise
+  requests in any language.
+- **Files Archi writes** (`report.md`, preview titles, the site `README.txt`, and the summaries and issues Claude
+  reads to you): in the language of the `language` setting. English (`en`) and Polish (`pl`) have checked
+  translations, with Polish plurals and decimal commas. For any other language the files are in English, and
+  Claude translates what it shows you and can write a translated copy of the report.
+- **Stays as it is in every language:** tool and option names, IFC class names, file names, error messages
+  (Claude explains them in your language).
+- **Previews** use the bundled DejaVu Sans font, which covers Latin, Polish, German, Cyrillic and Greek letters.
+- **Adding a checked translation:** copy `servers/print_prep/src/archi_print_prep/data/i18n/en.json` to
+  `<code>.json`, translate the values, and add the language's plural rule to `plural_form` in `i18n.py`.
+  `tests/test_i18n.py` checks that every message and placeholder is there.
 
 ## The job folder
 
@@ -186,8 +210,8 @@ The server start from that config is tested; the app's own screens aren't, so me
 | `export_job` | Packs parts onto the bed, one 3MF per plate | new files only |
 
 Resources: `archi://printers` (built-in profiles plus the user's own from `printers.json` in the jobs folder;
-the user's printer is marked `"default": true`), `archi://scales` (defaults per scale),
-`archi://jobs/{job_id}/report`.
+the user's printer is marked `"default": true`), `archi://scales` (defaults per scale), `archi://settings`
+(language of the files, printer, jobs folder), `archi://jobs/{job_id}/report`.
 
 Limits, set in the server's environment: `ARCHI_MAX_IFC_MB` (300), `ARCHI_MAX_TRIANGLES` (3,000,000),
 `ARCHI_MAX_SECONDS` (900). Paths outside `ARCHI_JOBS_DIR` are refused.

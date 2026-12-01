@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 import trimesh
 
+from .i18n import tr
 from .meshutil import face_gap, face_thickness, sample_faces
 from .render import CRITICAL, GAP, MODEL, NOT_MEASURED, WARNING
 
@@ -58,27 +59,25 @@ def check_part(mesh: trimesh.Trimesh, profile: dict[str, Any], fits_bed: bool) -
     status = "pass"
     if not watertight or not volume_ok:
         status = "fail"
-        notes.append("The mesh is not a closed solid. Run prepare_model again; if it repeats, re-export the model.")
+        notes.append(tr("check.not_closed"))
     if not fits_bed:
         status = "fail"
-        notes.append("The part does not fit the bed. Print at a smaller scale or on a larger printer.")
+        notes.append(tr("check.not_fit"))
     if thin_area > THIN_FAIL_AREA_MM2:
         status = "fail"
-        notes.append(f"{thin_area:.1f} mm² of surface is thinner than {min_wall} mm (red in the map). "
-                     "Use thin_policy 'thicken', or print at a larger scale.")
+        notes.append(tr("check.thin_fail", area=float(thin_area), min=float(min_wall)))
     elif thin_area > 0:
         status = "warn" if status == "pass" else status
-        notes.append(f"Small thin spots, {thin_area:.1f} mm² in total, below {min_wall} mm.")
+        notes.append(tr("check.thin_warn", area=float(thin_area), min=float(min_wall)))
     if gap_area > 0:
         status = "warn" if status == "pass" else status
-        notes.append(f"{gap_area:.1f} mm² faces a gap narrower than {min_gap} mm (blue). Those openings will fuse.")
+        notes.append(tr("check.gap", area=float(gap_area), gap=float(min_gap)))
     if floating:
         status = "warn" if status == "pass" else status
-        notes.append(f"{len(floating)} piece(s) do not touch the bed and need supports or gluing.")
+        notes.append(tr("check.floating", n=len(floating)))
     if overhang_area > OVERHANG_WARN_AREA_MM2:
         status = "warn" if status == "pass" else status
-        notes.append(f"{overhang_area:.0f} mm² faces downward above the bed (window heads, cantilevers). "
-                     "Short spans bridge; enable supports for cantilevers.")
+        notes.append(tr("check.overhang", area=float(overhang_area)))
 
     result = {
         "status": status,

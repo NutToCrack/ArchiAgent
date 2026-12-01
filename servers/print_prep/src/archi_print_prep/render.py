@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import lru_cache
+from importlib import resources
 
 import manifold3d as mf
 import numpy as np
 import trimesh
 from PIL import Image, ImageDraw, ImageFont
 
+from .i18n import tr
 from .meshutil import HAS_EMBREE
 
 SS = 2  # supersampling factor
@@ -39,11 +42,14 @@ VIEWS = {
 }
 
 
+@lru_cache(maxsize=16)
 def _font(px: int):
+    """DejaVu Sans, bundled: Pillow's default font has no Polish, German or Cyrillic letters."""
     try:
+        with resources.as_file(resources.files("archi_print_prep").joinpath("data", "fonts", "DejaVuSans.ttf")) as f:
+            return ImageFont.truetype(str(f), px)
+    except OSError:  # pragma: no cover - font missing from a broken install
         return ImageFont.load_default(size=px)
-    except TypeError:  # pragma: no cover - very old Pillow
-        return ImageFont.load_default()
 
 
 @dataclass
@@ -200,7 +206,7 @@ def _scale_bar(d: ImageDraw.ImageDraw, W: int, H: int, px_per_mm: float, mm_per_
     length = metres * mm_per_m * px_per_mm
     x0, y0 = 24 * SS, H - 22 * SS
     d.rectangle([x0, y0, x0 + length, y0 + 4 * SS], fill=TEXT)
-    label = f"{metres:g} m  ({metres * mm_per_m:g} mm on the model)"
+    label = tr("render.scale_bar", m=float(metres), mm=float(metres * mm_per_m))
     d.text((x0 + length + 10 * SS, y0 - 6 * SS), label, fill=TEXT_2, font=_font(11 * SS))
 
 

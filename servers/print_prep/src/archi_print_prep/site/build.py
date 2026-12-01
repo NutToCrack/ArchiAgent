@@ -27,6 +27,7 @@ from scipy import ndimage
 from scipy.interpolate import RegularGridInterpolator
 
 from ..config import ArchiError, Deadline
+from ..i18n import tr
 
 LAYER_MM = 0.2
 ROAD_DEPTH_MM = 0.6  # three layers: reads clearly, prints without supports
@@ -273,12 +274,11 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline
     # 1. terrain
     if opts.terrain == "flat" or relief < LAYER_MM:
         if opts.terrain != "flat":
-            info.notes.append(f"The site is flat at this scale (relief {relief:.2f} mm), so it prints as a flat "
-                              "plinth. Use vertical_exaggeration to show the slope.")
+            info.notes.append(tr("site.flat_note", relief=float(relief)))
         z = np.full(h.shape, f.base)
     elif opts.terrain == "exact":
         z = f.z(h)
-        info.notes.append("Smooth terrain shows layer steps on gentle slopes; slice it with variable layer height.")
+        info.notes.append(tr("site.exact_note"))
     else:
         target = 3 if opts.terrain == "minimal" else 12
         req = opts.contour_interval_m

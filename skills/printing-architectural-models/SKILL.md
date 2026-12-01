@@ -1,6 +1,6 @@
 ---
 name: printing-architectural-models
-description: Prepares Archicad or Revit models for 3D printing as scale models on Creality printers. Use for 3D printing buildings or massing models, or checking printability at 1:100 or 1:200.
+description: Prepares Archicad or Revit models for 3D printing as scale models on Creality printers. Use for printing building or massing models, or checking printability, asked in any language.
 ---
 
 # Printing architectural models
@@ -11,10 +11,19 @@ step that can't be undone. Every action is an MCP tool call; this skill only dec
 ## When to use
 - The user wants a physical scale model of a building, massing or site.
 - The user asks whether a model is printable at a given scale.
-- The user writes in Polish, e.g. "wydrukuj makietę", "model do druku 3D", "czy da się to wydrukować w 1:200".
+- The request can be in any language, e.g. Polish "wydrukuj makietę", "czy da się to wydrukować w 1:200",
+  German "Architekturmodell drucken", Ukrainian "надрукувати макет будинку", Spanish "imprimir la maqueta".
 
 Not for: renders or visualisations only, structural checks, IFC export for engineers, or changing the design.
 Terrain, plot and neighbourhood models built from public map data: use preparing-site-models.
+
+## Language
+- Talk to the user in the language they write in, whatever it is.
+- Keep as they are in every language: tool and option names (`thicken`, `split_by_storey`), IFC classes
+  (IfcWall), file names, and scales written as 1:200.
+- Archi writes its summaries, issues, report.md and preview titles in the language chosen at setup. Resource
+  `archi://settings` shows it. When `language.note` says there is no checked translation, those are in English:
+  translate what you show the user, and offer a translated copy of report.md.
 
 ## Ask first (skip what the user already said)
 - Scale, in whichever form the user gives it:

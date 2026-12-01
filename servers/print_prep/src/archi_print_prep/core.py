@@ -18,6 +18,7 @@ from PIL import Image
 
 from . import checks, layout, prep, render
 from .config import ArchiError, Deadline, env_limits
+from .i18n import tr
 from .ifc_reader import load_model
 from .jobs import (
     PREP_DIR,
@@ -64,7 +65,7 @@ def inspect_model(path: str | None = None) -> ToolOutput:
             root = jobs_dir()
             return ToolOutput(
                 {"found": False, "jobs_dir": str(root), "inbox": str(root / "inbox"), "other_exports": []},
-                f"No IFC export in {root}. Export the model as IFC into {root / 'inbox'}.",
+                tr("inspect.none", root=str(root), inbox=str(root / "inbox")),
             )
     src = require_ifc(str(exports[0]) if path is None else path, limits.max_ifc_mb)
     model = load_model(src, limits, Deadline(limits.max_seconds, "inspect_model"))
@@ -92,8 +93,10 @@ def inspect_model(path: str | None = None) -> ToolOutput:
         "no_geometry": model.no_geometry[:20],
         "other_exports": [_rel(p) for p in exports if p != src][:5],
     }
-    summary = (f"{src.name}: {model.schema}, {len(model.storeys)} storeys, {len(model.elements)} elements with "
-               f"geometry, {size[0]:g} x {size[1]:g} x {size[2]:g} m.")
+    summary = tr("inspect.summary", name=src.name, schema=model.schema,
+                storeys=tr("n.storeys", n=len(model.storeys)), n_storeys=len(model.storeys),
+                elements=tr("n.elements", n=len(model.elements)), n_elements=len(model.elements),
+                x=float(size[0]), y=float(size[1]), z=float(size[2]))
     return ToolOutput(data, summary, job_id=data["job_id"])
 
 
@@ -200,16 +203,22 @@ def plan_print(path: str, scale: int | None = None, printer_profile: str | None 
     }
     choice = data["scale_choice"]
     if not data["ready"] and choice["largest_scale_on_bed"]:
-        data["issues"].append(f"Every part fits the bed from 1:{choice['largest_scale_on_bed']} "
-                              f"(standard scale 1:{choice['largest_standard_scale_on_bed']}).")
+        data["issues"].append(tr("plan.fits_from", scale=choice["largest_scale_on_bed"],
+                                standard=choice["largest_standard_scale_on_bed"]))
     x, y, z = plan.size_mm
-    thin_txt = f"{len(plan.thin)} elements under {prof['min_wall_mm']} mm" if plan.thin else "no thin elements"
-    chosen = "" if how == "given" else f" ({how})"
-    n_parts = len(plan.parts)
-    summary = (f"At 1:{scale}{chosen} the model is {x:.0f} x {y:.0f} x {z:.0f} mm: {n_parts} part"
-               f"{'' if n_parts == 1 else 's'} on "
-               f"{data['plates_needed']} plate(s) of {prof['name']}, {thin_txt}."
-               + ("" if data["ready"] else " Some parts do not fit the bed."))
+    thin_txt = (tr("plan.thin", n=len(plan.thin), mm=float(prof["min_wall_mm"])) if plan.thin
+                else tr("plan.no_thin"))
+    if how == "given":
+        chosen = ""
+    elif target_mm is not None:
+        chosen = tr("plan.chosen.target", mm=float(target_mm))
+    else:
+        chosen = tr("plan.chosen.bed")
+    n_parts, n_plates = len(plan.parts), data["plates_needed"]
+    summary = (tr("plan.summary", scale=scale, chosen=chosen, x=float(x), y=float(y), z=float(z),
+                 parts=tr("n.parts", n=n_parts), n_parts=n_parts, plates=tr("n.plates", n=n_plates),
+                 n_plates=n_plates, printer=prof["name"], thin=thin_txt)
+               + ("" if data["ready"] else tr("plan.not_ready")))
     return ToolOutput(data, summary, job_id=job_id_for_source(src))
 
 
@@ -233,7 +242,7 @@ def prepare_model(source_path: str, scale: int, printer_profile: str | None = No
     if (out / "manifest.json").is_file():
         old = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
         if old.get("options") != opts.as_dict():
-            replaced = f"Replaced this job's earlier parts (1:{old.get('scale')}, prepared {old.get('created')})."
+            replaced = tr("prepare.replaced", scale=old.get("scale"), created=old.get("created"))
     built = prep.build(plan, out, dl)
     unchanged = sha256(src) == digest and sha256(job_src) == digest
     if not unchanged:
@@ -272,8 +281,11 @@ def prepare_model(source_path: str, scale: int, printer_profile: str | None = No
         "dropped_by_class": dict(plan.dropped_by_class),
         "source_unchanged": unchanged,
     }
-    summary = (f"Job {job_id}: {len(parts)} parts at 1:{scale}, {len(built['thickened'])} elements thickened, "
-               f"{len(issues)} issues. Report: {data['report_path']}.")
+    n_thick = len(built["thickened"])
+    summary = tr("prepare.summary", job=job_id, scale=scale, report=data["report_path"],
+                parts=tr("n.parts", n=len(parts)), n_parts=len(parts),
+                thickened=tr("n.elements", n=n_thick), n_thickened=n_thick,
+                issues=tr("n.issues", n=len(issues)), n_issues=len(issues))
     return ToolOutput(data, summary, job_id=job_id)
 
 
@@ -332,11 +344,11 @@ def check_printability(job_id: str) -> ToolOutput:
     overall = max((r["status"] for r in results), key=order.index)
     placed = _side_by_side([m for m, _ in layers_in])
     layers = [render.Layer(pm, colors) for pm, (_, colors) in zip(placed, layers_in)]
-    legend = [(render.CRITICAL, f"under {prof['min_wall_mm']} mm"),
-              (render.WARNING, f"under {prof['target_wall_mm']} mm"),
-              (render.GAP, f"gap under {prof['min_gap_mm']} mm")]
-    img = render.draw_meshes(layers, "axo", PREVIEW_SIZE, f"Thickness map · {job_id}",
-                             f"1:{manifest['scale']} · {prof['name']} · parts side by side, as printed",
+    legend = [(render.CRITICAL, tr("map.under", mm=float(prof["min_wall_mm"]))),
+              (render.WARNING, tr("map.under", mm=float(prof["target_wall_mm"]))),
+              (render.GAP, tr("map.gap", mm=float(prof["min_gap_mm"])))]
+    img = render.draw_meshes(layers, "axo", PREVIEW_SIZE, f"{tr('map.title')} · {job_id}",
+                             tr("map.sub", scale=manifest["scale"], printer=prof["name"]),
                              legend=legend)
     out = prep_dir(job_id)
     heatmap = _save(img, out / "previews" / "thickness-map.png")
@@ -345,8 +357,8 @@ def check_printability(job_id: str) -> ToolOutput:
     prep.write_json(out / "printability.json", data)
     write_report(out)
     counts = {s: sum(r["status"] == s for r in results) for s in order}
-    summary = (f"Printability {overall}: {counts['pass']} pass, {counts['warn']} warn, {counts['fail']} fail "
-               f"of {len(results)} parts.")
+    summary = tr("check.summary", overall=tr(f"status.{overall}"), n_pass=counts["pass"], n_warn=counts["warn"],
+                n_fail=counts["fail"], n=len(results), parts=tr("n.parts", n=len(results)))
     return ToolOutput(data, summary, images=[heatmap], job_id=job_id)
 
 
@@ -369,20 +381,20 @@ def render_preview(job_id: str, views: list[str] | None = None) -> ToolOutput:
         raise ArchiError(f"Unknown view(s) {', '.join(bad)}. Use any of: {', '.join(VIEW_NAMES)}.")
     manifest, parts = _load_parts(job_id)
     k = manifest["mm_per_m"]
-    sub = f"1:{manifest['scale']} · {len(parts)} part(s) · {manifest['printer_profile']['name']}"
+    sub = tr("preview.sub", scale=manifest["scale"], parts=tr("n.parts", n=len(parts)), n_parts=len(parts),
+            printer=manifest["printer_profile"]["name"])
     out = prep_dir(job_id) / "previews"
     images: list[Path] = []
     records = []
     for view in views:
         if view in ("axo", "top", "front"):
             layers = [render.Layer(m) for m in _assembled(parts)]
-            titles = {"axo": "Axonometric", "top": "Top view", "front": "Front elevation"}
-            img = render.draw_meshes(layers, view, PREVIEW_SIZE, f"{titles[view]} · {job_id}", sub,
+            img = render.draw_meshes(layers, view, PREVIEW_SIZE, f"{tr('view.' + view)} · {job_id}", sub,
                                      mm_per_m=k if view in ("top", "front") else None)
         elif view == "exploded":
             gap = 0.6 * max(p["size_mm"][2] for p, _ in parts)
             layers = [render.Layer(m) for m in _assembled(parts, explode=gap)]
-            img = render.draw_meshes(layers, "axo", PREVIEW_SIZE, f"Exploded storeys · {job_id}", sub)
+            img = render.draw_meshes(layers, "axo", PREVIEW_SIZE, f"{tr('view.exploded')} · {job_id}", sub)
         elif view == "section":
             assembled = _assembled(parts)
             lo = np.min([m.bounds[0] for m in assembled], axis=0)
@@ -393,8 +405,8 @@ def render_preview(job_id: str, views: list[str] | None = None) -> ToolOutput:
                 man = render.mesh_to_manifold(m).trim_by_plane((0.0, 1.0, 0.0), cy)
                 if not man.is_empty():
                     halves.append(render.Layer(render.manifold_mesh(man)))
-            img = render.draw_meshes(halves, "front", PREVIEW_SIZE, f"Section through the middle · {job_id}",
-                                     f"{sub} · cut faces dark", mm_per_m=k,
+            img = render.draw_meshes(halves, "front", PREVIEW_SIZE, f"{tr('view.section')} · {job_id}",
+                                     f"{sub} · {tr('preview.cut_faces')}", mm_per_m=k,
                                      poche_plane=(np.array([0.0, 1.0, 0.0]), cy))
         else:  # plans
             panels = []
@@ -403,13 +415,14 @@ def render_preview(job_id: str, views: list[str] | None = None) -> ToolOutput:
                 cs = render.mesh_to_manifold(mesh).slice(z)
                 loops = [np.asarray(lp) for lp in cs.to_polygons()]
                 b = mesh.bounds
-                panels.append((f"{p['name']} · cut at {z:.1f} mm", loops, (b[0][0], b[0][1], b[1][0], b[1][1])))
-            img = render.draw_sections(panels, PREVIEW_SIZE, f"Plan cuts · {job_id}", sub, k)
+                panels.append((tr("preview.cut_at", name=p["name"], z=z), loops, (b[0][0], b[0][1], b[1][0], b[1][1])))
+            img = render.draw_sections(panels, PREVIEW_SIZE, f"{tr('view.plans')} · {job_id}", sub, k)
         path = _save(img, out / f"{view}.png")
         images.append(path)
         records.append({"view": view, "path": _rel(path), "width": PREVIEW_SIZE[0], "height": PREVIEW_SIZE[1]})
     return ToolOutput({"job_id": job_id, "images": records},
-                      f"Rendered {len(records)} preview(s) of job {job_id}: {', '.join(views)}.",
+                      tr("preview.summary", previews=tr("n.previews", n=len(records)), n=len(records), job=job_id,
+                        views=", ".join(views)),
                       images=images, job_id=job_id)
 
 
@@ -454,8 +467,9 @@ def export_job(job_id: str) -> ToolOutput:
     prep.write_json(out / "manifest.json", manifest)
     write_report(out)
     return ToolOutput({"job_id": job_id, "plates": plates, "bed_mm": bed},
-                      f"Packed {len(parts)} parts onto {len(plates)} plate(s): "
-                      f"{', '.join(p['path'] for p in plates)}.", job_id=job_id)
+                      tr("export.summary", parts=tr("n.parts", n=len(parts)), n_parts=len(parts),
+                        plates=tr("n.plates", n=len(plates)), n_plates=len(plates),
+                        files=", ".join(p["path"] for p in plates)), job_id=job_id)
 
 
 # ----------------------------------------------------------------------------- resources

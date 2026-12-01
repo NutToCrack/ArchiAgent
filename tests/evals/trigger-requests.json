@@ -1,28 +1,120 @@
 {
-  "_note": "The 20 trigger requests from the spec's test set. Convert to the claude plugin eval format before running; target at least 9 of 10 correct decisions per group, over three runs.",
+  "_note": "The 20 trigger requests from the spec's test set, plus requests in other languages (any language should work). Convert to the claude plugin eval format before running; target at least 9 of 10 correct decisions per group, over three runs.",
   "skill": "printing-architectural-models",
   "should_trigger": [
-    { "lang": "en", "request": "Can you get my Archicad house ready to 3D print at 1:200?" },
-    { "lang": "en", "request": "I need a physical massing model of these ten blocks for Thursday's crit." },
-    { "lang": "en", "request": "Is this Revit model printable at 1:100 on my Creality K2?" },
-    { "lang": "en", "request": "Print the four-storey building with removable floors so the client can see the plans." },
-    { "lang": "en", "request": "Make a site model I can print, with the buildings on a base." },
-    { "lang": "pl", "request": "Przygotuj ten model z Archicada do druku 3D w skali 1:200." },
-    { "lang": "pl", "request": "Czy da się wydrukować ten budynek w 1:100 na drukarce Creality?" },
-    { "lang": "pl", "request": "Potrzebuję makiety bryłowej tych budynków na drukarkę 3D." },
-    { "lang": "pl", "request": "Wydrukuj makietę domu ze zdejmowanym dachem." },
-    { "lang": "pl", "request": "Sprawdź, czy ściany w tym modelu z Revita nie są za cienkie do druku." }
+    {
+      "lang": "en",
+      "request": "Can you get my Archicad house ready to 3D print at 1:200?"
+    },
+    {
+      "lang": "en",
+      "request": "I need a physical massing model of these ten blocks for Thursday's crit."
+    },
+    {
+      "lang": "en",
+      "request": "Is this Revit model printable at 1:100 on my Creality K2?"
+    },
+    {
+      "lang": "en",
+      "request": "Print the four-storey building with removable floors so the client can see the plans."
+    },
+    {
+      "lang": "en",
+      "request": "Make a site model I can print, with the buildings on a base."
+    },
+    {
+      "lang": "pl",
+      "request": "Przygotuj ten model z Archicada do druku 3D w skali 1:200."
+    },
+    {
+      "lang": "pl",
+      "request": "Czy da się wydrukować ten budynek w 1:100 na drukarce Creality?"
+    },
+    {
+      "lang": "pl",
+      "request": "Potrzebuję makiety bryłowej tych budynków na drukarkę 3D."
+    },
+    {
+      "lang": "pl",
+      "request": "Wydrukuj makietę domu ze zdejmowanym dachem."
+    },
+    {
+      "lang": "pl",
+      "request": "Sprawdź, czy ściany w tym modelu z Revita nie są za cienkie do druku."
+    },
+    {
+      "lang": "de",
+      "request": "Kannst du mein Archicad-Haus für den 3D-Druck im Maßstab 1:200 vorbereiten?"
+    },
+    {
+      "lang": "uk",
+      "request": "Підготуй модель будинку з Revit до 3D-друку в масштабі 1:100."
+    },
+    {
+      "lang": "es",
+      "request": "Quiero imprimir en 3D una maqueta volumétrica de estos edificios."
+    },
+    {
+      "lang": "fr",
+      "request": "Est-ce que ce modèle Archicad est imprimable en 3D au 1/200 ?"
+    },
+    {
+      "lang": "cs",
+      "request": "Připrav model domu z Archicadu pro 3D tisk s odnímatelnou střechou."
+    }
   ],
   "should_not_trigger": [
-    { "lang": "en", "request": "Render this facade at golden hour." },
-    { "lang": "en", "request": "Export IFC for the structural engineer." },
-    { "lang": "en", "request": "Check whether these beams are strong enough for the new floor load." },
-    { "lang": "en", "request": "Change the window layout on the south elevation." },
-    { "lang": "en", "request": "Print the floor plan drawings to PDF at A3." },
-    { "lang": "pl", "request": "Zrób wizualizację wnętrza salonu." },
-    { "lang": "pl", "request": "Wyeksportuj IFC dla konstruktora." },
-    { "lang": "pl", "request": "Policz powierzchnię użytkową mieszkań." },
-    { "lang": "pl", "request": "Wydrukuj rzuty parteru na ploterze w formacie A1." },
-    { "lang": "pl", "request": "Zaprojektuj elewację w stylu modernistycznym." }
+    {
+      "lang": "en",
+      "request": "Render this facade at golden hour."
+    },
+    {
+      "lang": "en",
+      "request": "Export IFC for the structural engineer."
+    },
+    {
+      "lang": "en",
+      "request": "Check whether these beams are strong enough for the new floor load."
+    },
+    {
+      "lang": "en",
+      "request": "Change the window layout on the south elevation."
+    },
+    {
+      "lang": "en",
+      "request": "Print the floor plan drawings to PDF at A3."
+    },
+    {
+      "lang": "pl",
+      "request": "Zrób wizualizację wnętrza salonu."
+    },
+    {
+      "lang": "pl",
+      "request": "Wyeksportuj IFC dla konstruktora."
+    },
+    {
+      "lang": "pl",
+      "request": "Policz powierzchnię użytkową mieszkań."
+    },
+    {
+      "lang": "pl",
+      "request": "Wydrukuj rzuty parteru na ploterze w formacie A1."
+    },
+    {
+      "lang": "pl",
+      "request": "Zaprojektuj elewację w stylu modernistycznym."
+    },
+    {
+      "lang": "de",
+      "request": "Exportiere die Grundrisse als PDF im Format A3."
+    },
+    {
+      "lang": "uk",
+      "request": "Зроби візуалізацію фасаду на заході сонця."
+    },
+    {
+      "lang": "es",
+      "request": "Calcula la superficie útil de los apartamentos."
+    }
   ]
 }
