@@ -8,6 +8,24 @@ Read the current values from resource `archi://printers`.
 | creality-k2-0.4 | 260 x 260 x 260 | 0.8 mm | 1.2 mm | 0.5 mm |
 | creality-k2-pro-0.4 | 300 x 300 x 300 | 0.8 mm | 1.2 mm | 0.5 mm |
 
+The user's printer, chosen at setup (plugin setting `printer`), is marked `"default": true` in the resource.
+
+### A printer with no profile
+
+Add it to `printers.json` in the jobs folder, next to any profiles already there, then set it as the user's
+printer with `/plugin configure archi@archi-tools`:
+
+```json
+{
+  "creality-ender-3-v3-0.4": { "name": "Creality Ender 3 V3, 0.4 mm nozzle", "bed_mm": [220, 220, 250], "nozzle_mm": 0.4 }
+}
+```
+
+Only `name`, `bed_mm` (X, Y, Z build volume) and `nozzle_mm` are needed. Values left out follow the defaults
+above, scaled to the nozzle: minimum wall 2 × nozzle, target wall 3 × nozzle, minimum gap 1.25 × nozzle. Give
+`min_wall_mm`, `target_wall_mm` or `min_gap_mm` only after a test print. Ask the user for the build volume
+rather than guessing it from the model name.
+
 ## What the minimums mean in the building
 
 | Scale | 1 m on the model | Thinnest wall that prints (0.8 mm) | Narrowest gap that stays open (0.5 mm) |

@@ -28,7 +28,8 @@ prepare_model -> check_printability and render_preview -> (user approves) -> exp
 Sites in Poland (terrain, buildings, roads from GUGiK): fetch_site_data -> (user picks scale and terrain) ->
 build_site -> render_preview and check_printability -> (user approves) -> export_job.
 Files live in ARCHI_JOBS_DIR/<job_id>/. Source exports are never changed. fetch_site_data is the only tool
-that goes online. Printer profiles: resource archi://printers. Scale defaults: archi://scales."""
+that goes online. Printer profiles: resource archi://printers; the user's own printer is marked "default": true.
+Scale defaults: archi://scales."""
 
 mcp = MCPServer(name="archi-print-prep", title="Archi print prep", version=__version__, instructions=INSTRUCTIONS)
 
@@ -218,7 +219,9 @@ async def _run(tool: str, args: dict[str, Any], fn: Callable[..., core.ToolOutpu
 
 
 Scale = Annotated[Literal[100, 200, 500], Field(description="Scale denominator: 200 means 1:200")]
-Profile = Annotated[str, Field(description="Printer profile id from archi://printers, e.g. creality-k2-0.4")]
+Profile = Annotated[str, Field(
+    description="Printer profile id from archi://printers. Use the one marked default (the user's printer) "
+                "unless the user names another")]
 SplitByStorey = Annotated[bool | None, Field(
     description="Cut into one part per storey so floors lift off. Default from archi://scales")]
 DropClasses = Annotated[list[str] | None, Field(
@@ -362,7 +365,8 @@ async def fetch_site_data(
     margin_m: Annotated[float, Field(ge=0, le=500, description="Ground shown around a parcel")] = 40.0,
     layers: Annotated[list[Literal["terrain", "buildings", "roads", "parcel"]] | None, Field(
         description="What to download. Default: all. Layers not listed keep what an earlier fetch saved")] = None,
-    printer_profile: Profile = "creality-k2-0.4",
+    printer_profile: Annotated[str | None, Field(
+        description="Printer profile id from archi://printers. Default: the user's printer")] = None,
 ) -> Annotated[CallToolResult, FetchSiteOut]:
     """Downloads a site in Poland into a job's 00-gis folder: terrain heights (GUGiK 1 m elevation model),
     buildings with laser-scanned heights (GUGiK LoD1), carriageways with measured widths (BDOT10k) and the
@@ -435,7 +439,9 @@ async def export_site_model(
 
 
 @mcp.resource("archi://printers", name="printers", title="Printer profiles", mime_type="application/json",
-              description="Bed size, nozzle, minimum wall, target wall and minimum gap per printer profile")
+              description="Bed size, nozzle, minimum wall, target wall and minimum gap per printer profile. "
+                          "The user's printer is marked \"default\": true; \"own\": true marks printers the user "
+                          "added in printers.json in the jobs folder")
 def printers_resource() -> str:
     return json.dumps(config.printers(), indent=2)
 

@@ -18,7 +18,9 @@ Terrain, plot and neighbourhood models built from public map data: use preparing
 
 ## Ask first (skip what the user already said)
 - Scale: 1:100, 1:200 or 1:500. If unsure, plan at 1:200 and show `other_scales` from the plan.
-- Printer profile: read resource `archi://printers`. Default `creality-k2-0.4`.
+- Printer profile: read resource `archi://printers` and use the one marked `"default": true`, the user's
+  printer from setup. Ask only if the user mentions a different printer. One with no profile can be added to
+  `printers.json` in the jobs folder, see [references/print-rules.md](references/print-rules.md).
 - Storeys to print, removable floors (`split_by_storey`), base or no base (`base_mm`, default 3).
 
 ## Steps

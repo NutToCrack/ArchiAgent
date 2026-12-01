@@ -88,17 +88,29 @@ Install the Archi plugin for me from https://github.com/NutToCrack/ArchiAgent.
    `anthropic.claude-code-*/resources/native-binary/claude` (`claude.exe` on Windows) under
    `~/.vscode/extensions/`. If there is none, stop and tell me to type
    `/plugin marketplace add NutToCrack/ArchiAgent` and then `/plugin install archi@archi-tools` myself.
-3. Ask me where Archi should keep its files, suggesting `~/Archi/jobs`. Create that folder, then run:
-   claude plugin install archi --marketplace NutToCrack/ArchiAgent --config jobs_dir=<full path of the folder>
-   Leave the printer options unset; nothing uses them yet.
-4. Run `claude mcp list` and check that `plugin:archi:archi-print-prep` shows Connected. The first start
+3. Ask me where Archi should keep its files, suggesting `~/Archi/jobs`, and create that folder.
+4. Ask me directly: "Which 3D printer do you have, and what nozzle size?" Archi has profiles for the
+   Creality K2 (`creality-k2-0.4`) and K2 Pro (`creality-k2-pro-0.4`), both with a 0.4 mm nozzle. For any
+   other printer or nozzle, also ask me for its build volume (X × Y × Z in mm), then add it to
+   `printers.json` in the jobs folder, keeping any profiles already there, as
+   {"<short-id>": {"name": "<make, model, nozzle>", "bed_mm": [X, Y, Z], "nozzle_mm": <nozzle>}}
+5. Install Archi with both answers:
+   claude plugin install archi --marketplace NutToCrack/ArchiAgent --config jobs_dir=<full path of the folder> --config printer=<profile id>
+   If Archi is already installed, run `claude plugin update archi@archi-tools` instead and save the two
+   settings with `claude plugin configure archi@archi-tools --values-stdin`. Leave the printer address and
+   API key unset; nothing uses them yet.
+6. Run `claude mcp list` and check that `plugin:archi:archi-print-prep` shows Connected. The first start
    downloads Python packages and can take a minute or two. If uvx isn't found because uv was just
-   installed, say so; the restart in step 5 fixes it.
-5. Tell me to restart Claude Code so the plugin loads, and give me one example request to try.
+   installed, say so; the restart in step 7 fixes it.
+7. Tell me to restart Claude Code so the plugin loads, and give me one example request to try.
 ```
 
 Tested on Windows with Claude Code 2.1.332: the install from GitHub, the jobs folder setting and the server
 check all pass.
+
+Printers with no built-in profile go in `printers.json` in the jobs folder. The format and how the wall and gap
+limits follow from the nozzle are in
+[print-rules.md](skills/printing-architectural-models/references/print-rules.md).
 
 ### By hand
 
@@ -110,7 +122,8 @@ check all pass.
    /plugin marketplace add NutToCrack/ArchiAgent
    /plugin install archi@archi-tools
    ```
-3. Set the jobs folder when asked, or later with `/plugin configure archi@archi-tools`.
+3. Set the jobs folder and your printer's profile id (for example `creality-k2-0.4`) when asked, or later with
+   `/plugin configure archi@archi-tools`.
 4. Run `/mcp` and check that `plugin:archi:archi-print-prep` shows as connected. The first start downloads the
    Python packages, about a minute.
 
@@ -168,7 +181,8 @@ The server start from that config is tested; the app's own screens aren't, so me
 | `render_preview` | Axonometric, top, front, vertical section, exploded storeys, plan cuts | read-only |
 | `export_job` | Packs parts onto the bed, one 3MF per plate | new files only |
 
-Resources: `archi://printers` (printer profiles), `archi://scales` (defaults per scale),
+Resources: `archi://printers` (built-in profiles plus the user's own from `printers.json` in the jobs folder;
+the user's printer is marked `"default": true`), `archi://scales` (defaults per scale),
 `archi://jobs/{job_id}/report`.
 
 Limits, set in the server's environment: `ARCHI_MAX_IFC_MB` (300), `ARCHI_MAX_TRIANGLES` (3,000,000),

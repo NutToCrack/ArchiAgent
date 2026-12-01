@@ -29,8 +29,9 @@ outside Poland (GUGiK covers Poland only), or legal checks of planning rules.
 2. **GATE 1.** The user picks scale and terrain preset. Point out:
    - more than one tile means gluing tiles together (no alignment pins yet);
    - relief under 2 mm reads as flat: suggest `vertical_exaggeration` 1.5-2, or the `flat` preset;
-   - buildings taller than the bed (260 mm on a K2) cannot print at that scale.
-3. Call `archi-print-prep:build_site` with the chosen options.
+   - buildings taller than the bed (`bed_mm` of the printer profile) cannot print at that scale.
+3. Call `archi-print-prep:build_site` with the chosen options and the printer profile marked `"default": true`
+   in resource `archi://printers` (the user's printer), unless the user names another.
 4. Call `archi-print-prep:render_preview` with views `["axo", "top"]` (add `"section"` for steep terrain), and
    `archi-print-prep:check_printability`. Look at every image before describing it.
    - Thin spots of a few mm² at sharp building corners or along tile seams are typical for site models; say where

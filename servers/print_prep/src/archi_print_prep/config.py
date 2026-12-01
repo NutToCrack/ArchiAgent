@@ -84,20 +84,81 @@ def _load_json(name: str) -> dict[str, Any]:
     return json.loads(text)
 
 
+BUILTIN_DEFAULT_PRINTER = "creality-k2-0.4"
+USER_PRINTERS_FILE = "printers.json"
+
+
+def _own_profile(profile_id: str, raw: Any, source: Path) -> dict[str, Any]:
+    """A printer the user added to printers.json in the jobs folder.
+
+    Only name, bed_mm and nozzle_mm are needed. Walls and gaps not given follow the built-in 0.4 mm defaults
+    scaled to the nozzle: minimum wall 2 x nozzle, target wall 3 x nozzle, minimum gap 1.25 x nozzle.
+    """
+    hint = (f'Fix "{profile_id}" in {source}, for example '
+            '{"name": "Ender 3 V3, 0.4 mm", "bed_mm": [220, 220, 250], "nozzle_mm": 0.4}.')
+    if not isinstance(raw, dict) or not isinstance(raw.get("name"), str):
+        raise ArchiError(f"A printer profile needs a name. {hint}")
+    bed, nozzle = raw.get("bed_mm"), raw.get("nozzle_mm")
+    if not (isinstance(bed, list) and len(bed) == 3 and all(isinstance(v, (int, float)) and v > 0 for v in bed)):
+        raise ArchiError(f"bed_mm must be three sizes in mm, [X, Y, Z]. {hint}")
+    if not (isinstance(nozzle, (int, float)) and 0.1 <= nozzle <= 2):
+        raise ArchiError(f"nozzle_mm must be the nozzle diameter in mm, between 0.1 and 2. {hint}")
+    return {
+        "min_wall_mm": round(2 * nozzle, 2),
+        "target_wall_mm": round(3 * nozzle, 2),
+        "min_gap_mm": round(1.25 * nozzle, 2),
+        "calibrated": False,
+        **raw,
+        "own": True,
+    }
+
+
+def _setting(name: str) -> str:
+    """A plugin setting from the environment; empty when unset or passed through as a ${...} placeholder."""
+    raw = os.environ.get(name, "").strip()
+    return "" if raw.startswith("${") else raw
+
+
 def printers() -> dict[str, dict[str, Any]]:
-    return _load_json("printers.json")
+    """Built-in profiles plus the user's own from printers.json in the jobs folder.
+
+    The user's printer (plugin setting `printer`) is marked "default": true.
+    """
+    profiles = {k: dict(v) for k, v in _load_json("printers.json").items()}
+    own_file = jobs_dir() / USER_PRINTERS_FILE
+    if own_file.is_file():
+        try:
+            own = json.loads(own_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ArchiError(f"{own_file} is not valid JSON ({exc}). Fix it or delete it.") from exc
+        if not isinstance(own, dict):
+            raise ArchiError(f"{own_file} must hold an object of printer profiles keyed by id.")
+        for pid, raw in own.items():
+            profiles[pid] = _own_profile(pid, raw, own_file)
+    chosen = _setting("ARCHI_PRINTER")
+    default = chosen if chosen in profiles else BUILTIN_DEFAULT_PRINTER
+    for pid, prof in profiles.items():
+        prof["default"] = pid == default
+    return profiles
+
+
+def default_printer_id() -> str:
+    """The user's printer from the plugin setting, or the built-in default when it is unset or unknown."""
+    return next(pid for pid, prof in printers().items() if prof["default"])
 
 
 def scales() -> dict[str, Any]:
     return {k: v for k, v in _load_json("scales.json").items() if not k.startswith("_")}
 
 
-def printer_profile(profile_id: str) -> dict[str, Any]:
+def printer_profile(profile_id: str | None = None) -> dict[str, Any]:
     profiles = printers()
+    profile_id = profile_id or default_printer_id()
     if profile_id not in profiles:
         known = ", ".join(sorted(profiles))
-        raise ArchiError(f"Unknown printer profile '{profile_id}'. Use one of: {known}.")
-    return {"id": profile_id, **profiles[profile_id]}
+        raise ArchiError(f"Unknown printer profile '{profile_id}'. Use one of: {known}, "
+                         f"or add the printer to {USER_PRINTERS_FILE} in the jobs folder.")
+    return {"id": profile_id, **{k: v for k, v in profiles[profile_id].items() if k != "default"}}
 
 
 def scale_defaults(scale: int) -> dict[str, Any]:

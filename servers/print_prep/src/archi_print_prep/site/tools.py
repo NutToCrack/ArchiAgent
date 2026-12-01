@@ -64,7 +64,7 @@ def _at_scales(width_m: float, height_m: float, relief_m: float, bed: list[float
 
 def fetch_site_data(parcel_id: str | None = None, address: str | None = None, point: list[float] | None = None,
                     bbox: list[float] | None = None, size_m: float | None = None, margin_m: float = 40.0,
-                    layers: list[str] | None = None, printer_profile_id: str = "creality-k2-0.4") -> ToolOutput:
+                    layers: list[str] | None = None, printer_profile_id: str | None = None) -> ToolOutput:
     given = [x is not None for x in (parcel_id, address, point, bbox)]
     if sum(given) != 1:
         raise ArchiError("Give exactly one of parcel_id, address, point [easting, northing] or bbox "

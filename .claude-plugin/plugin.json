@@ -1,14 +1,14 @@
 {
   "name": "archi",
   "displayName": "Archi",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Prepare Archicad and Revit models for 3D printing on Creality printers",
   "author": { "name": "Karol Orzechowski" },
   "mcpServers": {
     "archi-print-prep": {
       "command": "uvx",
       "args": ["--python", "3.12", "--from", "${CLAUDE_PLUGIN_ROOT}/servers/print_prep", "archi-print-prep"],
-      "env": { "ARCHI_JOBS_DIR": "${user_config.jobs_dir}" }
+      "env": { "ARCHI_JOBS_DIR": "${user_config.jobs_dir}", "ARCHI_PRINTER": "${user_config.printer}" }
     }
   },
   "userConfig": {
@@ -16,6 +16,11 @@
       "type": "string",
       "title": "Jobs folder",
       "description": "Where Archi keeps exports, prepared parts and sliced files"
+    },
+    "printer": {
+      "type": "string",
+      "title": "Printer",
+      "description": "Your printer's profile id, for example creality-k2-0.4. Add other printers to printers.json in the jobs folder"
     },
     "printer_url": {
       "type": "string",
