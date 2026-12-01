@@ -1,0 +1,58 @@
+{
+  "_note": "Defaults per scale. prepare_model uses these when the caller leaves an option out. Windows and doors are dropped at every scale so openings print open.",
+  "100": {
+    "label": "1:100",
+    "use": "Building models with interiors and removable floors",
+    "drop_classes": [
+      "IfcFurnishingElement",
+      "IfcDistributionElement",
+      "IfcTransportElement",
+      "IfcCovering",
+      "IfcSite",
+      "IfcWindow",
+      "IfcDoor"
+    ],
+    "split_by_storey": true,
+    "thin_policy": "thicken",
+    "merge": "All kept elements are merged into one solid, then cut into storeys"
+  },
+  "200": {
+    "label": "1:200",
+    "use": "Building models, removable floors, no railings",
+    "drop_classes": [
+      "IfcFurnishingElement",
+      "IfcDistributionElement",
+      "IfcTransportElement",
+      "IfcCovering",
+      "IfcSite",
+      "IfcWindow",
+      "IfcDoor",
+      "IfcRailing"
+    ],
+    "split_by_storey": true,
+    "thin_policy": "thicken",
+    "merge": "All kept elements are merged into one solid, then cut into storeys"
+  },
+  "500": {
+    "label": "1:500",
+    "use": "Massing and urban models, printed as one piece",
+    "drop_classes": [
+      "IfcFurnishingElement",
+      "IfcDistributionElement",
+      "IfcTransportElement",
+      "IfcCovering",
+      "IfcSite",
+      "IfcWindow",
+      "IfcDoor",
+      "IfcRailing",
+      "IfcStair",
+      "IfcStairFlight",
+      "IfcRamp",
+      "IfcRampFlight",
+      "IfcMember"
+    ],
+    "split_by_storey": false,
+    "thin_policy": "thicken",
+    "merge": "All kept elements are merged into one solid"
+  }
+}

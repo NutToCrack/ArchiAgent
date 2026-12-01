@@ -1,0 +1,34 @@
+[project]
+name = "archi-print-prep"
+version = "0.1.0"
+description = "MCP server that turns Archicad and Revit IFC exports into printable scale-model parts"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "mcp>=2.3,<3",
+    "ifcopenshell>=0.9",
+    "trimesh>=5.2",
+    "manifold3d>=3.5",
+    "numpy>=2.0",
+    "scipy>=1.13",
+    "pillow>=11",
+    "rtree>=1.3",
+    # Fast ray casting for the thickness checks. No wheels for Apple silicon;
+    # trimesh falls back to rtree there, which is slower but gives the same results.
+    "embreex>=2.17; platform_machine == 'AMD64' or platform_machine == 'x86_64'",
+]
+
+[project.scripts]
+archi-print-prep = "archi_print_prep.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/archi_print_prep"]
+
+[tool.uv]
+# uvx caches the build of a local folder and by default rebuilds only when pyproject.toml changes.
+# Rebuild when the code or its data files change too, so the plugin never runs stale code.
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }, { file = "src/**/*.json" }]

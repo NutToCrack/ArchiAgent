@@ -1,0 +1,22 @@
+{
+  "creality-k2-0.4": {
+    "name": "Creality K2, 0.4 mm nozzle",
+    "bed_mm": [260, 260, 260],
+    "nozzle_mm": 0.4,
+    "min_wall_mm": 0.8,
+    "target_wall_mm": 1.2,
+    "min_gap_mm": 0.5,
+    "calibrated": false,
+    "source": "https://printago.io/printers/creality-k2"
+  },
+  "creality-k2-pro-0.4": {
+    "name": "Creality K2 Pro, 0.4 mm nozzle",
+    "bed_mm": [300, 300, 300],
+    "nozzle_mm": 0.4,
+    "min_wall_mm": 0.8,
+    "target_wall_mm": 1.2,
+    "min_gap_mm": 0.5,
+    "calibrated": false,
+    "source": "https://printago.io/printers/creality-k2-pro"
+  }
+}

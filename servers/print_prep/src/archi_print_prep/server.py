@@ -1,0 +1,463 @@
+"""archi-print-prep: a local stdio MCP server.
+
+Reads exported IFC models, writes printable parts into ARCHI_JOBS_DIR/<job_id>/02-prep/.
+Never edits the source and never talks to the printer.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import time
+from typing import Annotated, Any, Callable, Literal
+
+import anyio
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp_types import CallToolResult, ImageContent, TextContent, ToolAnnotations
+from pydantic import BaseModel, Field
+
+from . import __version__, config, core
+from .config import ArchiError
+from .jobs import append_log
+
+INSTRUCTIONS = """\
+Prepares architectural scale models for 3D printing.
+Buildings from Archicad or Revit (IFC): inspect_model -> plan_print -> (user approves scale and fixes) ->
+prepare_model -> check_printability and render_preview -> (user approves) -> export_job.
+Sites in Poland (terrain, buildings, roads from GUGiK): fetch_site_data -> (user picks scale and terrain) ->
+build_site -> render_preview and check_printability -> (user approves) -> export_job.
+Files live in ARCHI_JOBS_DIR/<job_id>/. Source exports are never changed. fetch_site_data is the only tool
+that goes online. Printer profiles: resource archi://printers. Scale defaults: archi://scales."""
+
+mcp = MCPServer(name="archi-print-prep", title="Archi print prep", version=__version__, instructions=INSTRUCTIONS)
+
+READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+WRITES_NEW = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+
+# ----------------------------------------------------------------------------- output models
+
+
+class StoreyInfo(BaseModel):
+    name: str
+    guid: str
+    elevation_m: float
+    elements: int
+
+
+class InspectOut(BaseModel):
+    found: bool
+    jobs_dir: str | None = None
+    inbox: str | None = None
+    path: str | None = None
+    job_id: str | None = None
+    file_mb: float | None = None
+    ifc_schema: str | None = None
+    length_unit_m: float | None = None
+    storeys: list[StoreyInfo] = []
+    elements_without_storey: int = 0
+    counts_by_class: dict[str, int] = {}
+    size_m: list[float] = []
+    triangles: int = 0
+    no_geometry: list[str] = []
+    other_exports: list[str] = []
+
+
+class PlannedPart(BaseModel):
+    name: str
+    storeys: list[str]
+    size_mm: list[float]
+    fits_bed: bool
+    rotation_deg: float
+
+
+class ThinElement(BaseModel):
+    guid: str
+    name: str
+    ifc_class: str
+    storey: str
+    thickness_m: float
+    model_mm: float
+    source: str = Field(description="Where the thickness came from: material layers, quantities or geometry")
+    reason: Literal["thin", "tiny"]
+    fix: str
+
+
+class ThinClass(BaseModel):
+    count: int
+    min_model_mm: float
+
+
+class NarrowOpening(BaseModel):
+    guid: str
+    host: str
+    width_m: float
+    model_mm: float
+
+
+class ScaleSummary(BaseModel):
+    thin_elements: int
+    size_mm: list[float]
+
+
+class PlanOut(BaseModel):
+    path: str
+    scale: int
+    printer_profile: str
+    bed_mm: list[float]
+    model_size_mm: list[float]
+    options: dict[str, Any]
+    parts: list[PlannedPart]
+    plates_needed: int
+    parts_too_big: list[str]
+    thin_total: int
+    thin_by_class: dict[str, ThinClass]
+    thin_elements: list[ThinElement] = Field(description="The thinnest 100 elements")
+    narrow_openings: list[NarrowOpening]
+    dropped_by_class: dict[str, int]
+    dropped_by_guid: int
+    other_scales: dict[str, ScaleSummary]
+    issues: list[str]
+    ready: bool = Field(description="True when every part fits the bed")
+
+
+class PreparedPart(BaseModel):
+    name: str
+    path: str
+    size_mm: list[float]
+    fits_bed: bool
+
+
+class PrepareOut(BaseModel):
+    job_id: str
+    parts: list[PreparedPart]
+    issues: list[str]
+    report_path: str
+    thickened: int
+    dropped_by_class: dict[str, int]
+    source_unchanged: bool
+
+
+class PartCheck(BaseModel):
+    name: str
+    status: Literal["pass", "warn", "fail"]
+    watertight: bool
+    is_volume: bool
+    bodies: int
+    floating_bodies: int
+    min_thickness_mm: float | None
+    thin_area_mm2: float
+    below_target_area_mm2: float
+    narrow_gap_area_mm2: float
+    overhang_area_mm2: float
+    faces_measured: int
+    faces_total: int
+    notes: list[str]
+
+
+class CheckOut(BaseModel):
+    job_id: str
+    overall: Literal["pass", "warn", "fail"]
+    parts: list[PartCheck]
+    heatmap_path: str
+    checked: str
+
+
+class PreviewImage(BaseModel):
+    view: str
+    path: str
+    width: int
+    height: int
+
+
+class PreviewOut(BaseModel):
+    job_id: str
+    images: list[PreviewImage]
+
+
+class Plate(BaseModel):
+    index: int
+    file: str
+    path: str
+    parts: list[str]
+
+
+class ExportOut(BaseModel):
+    job_id: str
+    plates: list[Plate]
+    bed_mm: list[float]
+
+
+# ----------------------------------------------------------------------------- shared wrapper
+
+
+async def _run(tool: str, args: dict[str, Any], fn: Callable[..., core.ToolOutput],
+               model: type[BaseModel]) -> CallToolResult:
+    start = time.monotonic()
+    log_job = args.get("job_id")
+    try:
+        out = await anyio.to_thread.run_sync(lambda: fn(**args))
+    except ArchiError as exc:
+        append_log(log_job, {"tool": tool, "args": args, "ok": False, "error": str(exc),
+                             "seconds": round(time.monotonic() - start, 2)})
+        raise ToolError(str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - report, don't crash the server
+        append_log(log_job, {"tool": tool, "args": args, "ok": False, "error": repr(exc),
+                             "seconds": round(time.monotonic() - start, 2)})
+        raise ToolError(f"{tool} failed unexpectedly ({type(exc).__name__}: {exc}). "
+                        "This is a bug in archi-print-prep; the call is logged in the jobs folder.") from exc
+    structured = model.model_validate(out.data).model_dump(mode="json")
+    append_log(out.job_id or log_job, {"tool": tool, "args": args, "ok": True, "summary": out.summary,
+                                       "seconds": round(time.monotonic() - start, 2)})
+    content: list[Any] = [TextContent(type="text", text=out.summary),
+                          TextContent(type="text", text=json.dumps(structured, ensure_ascii=False))]
+    for path in out.images:
+        content.append(ImageContent(type="image", data=base64.b64encode(core.png_bytes(path)).decode("ascii"),
+                                    mime_type="image/png"))
+    return CallToolResult(content=content, structured_content=structured)
+
+
+Scale = Annotated[Literal[100, 200, 500], Field(description="Scale denominator: 200 means 1:200")]
+Profile = Annotated[str, Field(description="Printer profile id from archi://printers, e.g. creality-k2-0.4")]
+SplitByStorey = Annotated[bool | None, Field(
+    description="Cut into one part per storey so floors lift off. Default from archi://scales")]
+DropClasses = Annotated[list[str] | None, Field(
+    description="IFC classes to leave out, subclasses included. Default from archi://scales")]
+DropGuids = Annotated[list[str] | None, Field(description="GlobalIds of single elements to leave out")]
+Storeys = Annotated[list[str] | None, Field(description="Storey names or GlobalIds to print. Default: all")]
+ThinPolicy = Annotated[Literal["thicken", "drop", "keep"] | None, Field(
+    description="What to do with elements under the minimum wall: thicken (default), drop or keep")]
+BaseMm = Annotated[float, Field(ge=0, le=20, description="Base plinth thickness in mm under the bottom part; 0 for none")]
+JobId = Annotated[str, Field(description="Job id returned by prepare_model")]
+
+
+# ----------------------------------------------------------------------------- tools
+
+
+@mcp.tool(name="inspect_model", title="Inspect an exported model", annotations=READ_ONLY)
+async def inspect_model(
+    path: Annotated[str | None, Field(
+        description="IFC file inside ARCHI_JOBS_DIR. Leave out to use the newest export")] = None,
+) -> Annotated[CallToolResult, InspectOut]:
+    """Lists storeys, element counts by IFC class and the overall size in metres of an IFC export.
+    With no path, finds the newest .ifc in the jobs folder; found=false means there is no export yet."""
+    return await _run("inspect_model", {"path": path}, core.inspect_model, InspectOut)
+
+
+@mcp.tool(name="plan_print", title="Plan a print", annotations=READ_ONLY)
+async def plan_print(
+    path: Annotated[str, Field(description="IFC file inside ARCHI_JOBS_DIR")],
+    scale: Scale,
+    printer_profile: Profile,
+    split_by_storey: SplitByStorey = None,
+    drop_classes: DropClasses = None,
+    drop_guids: DropGuids = None,
+    storeys: Storeys = None,
+    thin_policy: ThinPolicy = None,
+    base_mm: BaseMm = 3.0,
+) -> Annotated[CallToolResult, PlanOut]:
+    """Scales the model, lists every element under the printer's minimum wall, checks that each part
+    fits the bed and counts plates. Writes nothing. Show the result to the user before prepare_model."""
+    args = {"path": path, "scale": scale, "printer_profile": printer_profile, "split_by_storey": split_by_storey,
+            "drop_classes": drop_classes, "drop_guids": drop_guids, "storeys": storeys,
+            "thin_policy": thin_policy, "base_mm": base_mm}
+    return await _run("plan_print", args, core.plan_print, PlanOut)
+
+
+@mcp.tool(name="prepare_model", title="Prepare a model for printing", annotations=WRITES_NEW)
+async def prepare_model(
+    source_path: Annotated[str, Field(description="Exported model inside ARCHI_JOBS_DIR")],
+    scale: Scale,
+    printer_profile: Profile,
+    split_by_storey: SplitByStorey = None,
+    drop_classes: DropClasses = None,
+    drop_guids: DropGuids = None,
+    storeys: Storeys = None,
+    thin_policy: ThinPolicy = None,
+    base_mm: BaseMm = 3.0,
+) -> Annotated[CallToolResult, PrepareOut]:
+    """Turns an exported IFC model into printable parts at a scale: drops interiors and MEP, thickens thin
+    walls, merges everything into one solid, cuts it into storeys and adds a base. Writes new files in the
+    job folder and never edits the source. Running it again replaces the job's earlier prepared parts."""
+    args = {"source_path": source_path, "scale": scale, "printer_profile": printer_profile,
+            "split_by_storey": split_by_storey, "drop_classes": drop_classes, "drop_guids": drop_guids,
+            "storeys": storeys, "thin_policy": thin_policy, "base_mm": base_mm}
+    return await _run("prepare_model", args, core.prepare_model, PrepareOut)
+
+
+@mcp.tool(name="check_printability", title="Check printability", annotations=READ_ONLY)
+async def check_printability(job_id: JobId) -> Annotated[CallToolResult, CheckOut]:
+    """Checks each prepared part: closed solid, through-thickness against the minimum wall, gaps that will
+    fuse, faces that need support, pieces that don't touch the bed. Returns pass, warn or fail per part and
+    a thickness map image. Writes only printability.json and the image in the job folder."""
+    return await _run("check_printability", {"job_id": job_id}, core.check_printability, CheckOut)
+
+
+@mcp.tool(name="render_preview", title="Render previews", annotations=READ_ONLY)
+async def render_preview(
+    job_id: JobId,
+    views: Annotated[list[Literal["axo", "top", "front", "section", "exploded", "plans"]] | None, Field(
+        description="Views to render. Default: axo, top, section")] = None,
+) -> Annotated[CallToolResult, PreviewOut]:
+    """Renders small PNG previews of the prepared parts: axonometric, top, front, a vertical section,
+    exploded storeys or plan cuts per part. Writes only the images in the job's previews folder."""
+    return await _run("render_preview", {"job_id": job_id, "views": views}, core.render_preview, PreviewOut)
+
+
+@mcp.tool(name="export_job", title="Export plates", annotations=WRITES_NEW)
+async def export_job(job_id: JobId) -> Annotated[CallToolResult, ExportOut]:
+    """Lays the prepared parts out on the printer bed and writes one 3MF per plate
+    (02-prep/plate-1.3mf, ...), ready for the slicer."""
+    return await _run("export_job", {"job_id": job_id}, core.export_job, ExportOut)
+
+
+# ----------------------------------------------------------------------------- site models
+
+ONLINE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
+
+
+class SiteParcel(BaseModel):
+    id: str
+    number: str
+    area_m2: float | None
+
+
+class FetchSiteOut(BaseModel):
+    job_id: str
+    label: str
+    bbox: list[float] = Field(description="min_e, min_n, max_e, max_n in EPSG:2180")
+    size_m: list[float]
+    parcel: SiteParcel | None
+    terrain: dict[str, float]
+    buildings: dict[str, Any]
+    roads: dict[str, int]
+    at_scales: dict[str, dict[str, Any]] = Field(description="Model size, tiles and terrain relief per scale")
+    sources: list[str]
+    warnings: list[str]
+    folder: str
+
+
+class BuildSiteOut(BaseModel):
+    job_id: str
+    parts: list[PreparedPart]
+    terrain: dict[str, Any]
+    buildings: int
+    roads: int
+    parcel_marked: bool
+    issues: list[str]
+    report_path: str
+
+
+@mcp.tool(name="fetch_site_data", title="Fetch site data", annotations=ONLINE)
+async def fetch_site_data(
+    parcel_id: Annotated[str | None, Field(description="Polish parcel id, e.g. 146510_8.0503.139/1")] = None,
+    address: Annotated[str | None, Field(description="Address in Poland, e.g. 'Warszawa, Mokotowska 50'")] = None,
+    point: Annotated[list[float] | None, Field(min_length=2, max_length=2,
+                                               description="[easting, northing] in EPSG:2180")] = None,
+    bbox: Annotated[list[float] | None, Field(min_length=4, max_length=4,
+                                              description="[min_e, min_n, max_e, max_n] in EPSG:2180")] = None,
+    size_m: Annotated[float | None, Field(ge=20, le=1500, description=(
+        "Side of a square area centred on the point, address or parcel. Default: 120 m around a point or "
+        "address (one 1:500 tile), the parcel plus margin_m around a parcel"))] = None,
+    margin_m: Annotated[float, Field(ge=0, le=500, description="Ground shown around a parcel")] = 40.0,
+    layers: Annotated[list[Literal["terrain", "buildings", "roads", "parcel"]] | None, Field(
+        description="What to download. Default: all. Layers not listed keep what an earlier fetch saved")] = None,
+    printer_profile: Profile = "creality-k2-0.4",
+) -> Annotated[CallToolResult, FetchSiteOut]:
+    """Downloads a site in Poland into a job's 00-gis folder: terrain heights (GUGiK 1 m elevation model),
+    buildings with laser-scanned heights (GUGiK LoD1), carriageways with measured widths (BDOT10k) and the
+    parcel outline (ULDK). The only Archi tool that goes online. Give exactly one of parcel_id, address,
+    point or bbox. Returns the model size and tile count at 1:200, 1:500 and 1:1000."""
+    args = {"parcel_id": parcel_id, "address": address, "point": point, "bbox": bbox, "size_m": size_m,
+            "margin_m": margin_m, "layers": layers, "printer_profile_id": printer_profile}
+    from .site.tools import fetch_site_data as fn
+
+    return await _run("fetch_site_data", args, fn, FetchSiteOut)
+
+
+@mcp.tool(name="build_site", title="Build a site model", annotations=WRITES_NEW)
+async def build_site(
+    job_id: Annotated[str, Field(description="Job id returned by fetch_site_data")],
+    scale: Annotated[Literal[200, 500, 1000], Field(description="Scale denominator: 500 means 1:500")],
+    printer_profile: Profile,
+    terrain: Annotated[Literal["flat", "minimal", "contour", "exact"], Field(description=(
+        "flat: level plinth; minimal: 2-3 broad steps; contour: one step per contour interval (default); "
+        "exact: smooth surface"))] = "contour",
+    contour_interval_m: Annotated[float | None, Field(gt=0, le=50, description=(
+        "Height between contour steps. Default: chosen so steps are whole 0.2 mm layers"))] = None,
+    vertical_exaggeration: Annotated[float, Field(ge=1.0, le=3.0, description="Stretch terrain heights")] = 1.0,
+    buildings: Annotated[bool, Field(description="Include neighbouring buildings")] = True,
+    roads: Annotated[Literal["engraved", "raised", "none"], Field(
+        description="Carriageways as 0.6 mm grooves (default), raised strips, or not shown")] = "engraved",
+    mark_parcel: Annotated[bool, Field(description="Engrave the plot boundary as a 1 mm groove")] = True,
+    base_mm: Annotated[float, Field(ge=1, le=20, description="Base thickness under the lowest terrain")] = 3.0,
+) -> Annotated[CallToolResult, BuildSiteOut]:
+    """Builds a printable site model from the job's 00-gis data: terrain in the chosen preset, buildings joined
+    into blocks, engraved roads and plot boundary, on a base; split into tiles when larger than the bed.
+    Writes part STL files to 02-prep, readable by check_printability, render_preview and export_job."""
+    args = {"job_id": job_id, "scale": scale, "printer_profile_id": printer_profile, "terrain": terrain,
+            "contour_interval_m": contour_interval_m, "vertical_exaggeration": vertical_exaggeration,
+            "buildings": buildings, "roads": roads, "mark_parcel": mark_parcel, "base_mm": base_mm}
+    from .site.tools import build_site as fn
+
+    return await _run("build_site", args, fn, BuildSiteOut)
+
+
+class ExportSiteOut(BaseModel):
+    job_id: str
+    folder: str
+    paths: list[str]
+    origin_2180: list[float] = Field(description="Easting, northing of the local origin in EPSG:2180")
+    terrain_resolution_m: float
+    terrain_triangles: int
+    road_triangles: int
+    buildings: int
+    plot_outlines: int
+    ifc_elements: dict[str, int] | None = None
+
+
+@mcp.tool(name="export_site_model", title="Export a site for Revit, Archicad and others", annotations=WRITES_NEW)
+async def export_site_model(
+    job_id: Annotated[str, Field(description="Job id returned by fetch_site_data")],
+    formats: Annotated[list[Literal["ifc", "dxf", "obj", "csv"]] | None, Field(
+        description="Files to write. Default: all four")] = None,
+) -> Annotated[CallToolResult, ExportSiteOut]:
+    """Writes the site at real size, in metres, for design software: terrain, road surfaces, context buildings
+    and the plot outline. IFC4 (georeferenced, for Revit, Archicad, FreeCAD, Bonsai), DXF with 3D faces, OBJ,
+    and a CSV of terrain points. Local origin at the area centre; the EPSG:2180 offset is in the IFC and in
+    README.txt. Writes into the job's cad/ folder. Runs offline from 00-gis."""
+    from .site.tools import export_site_model as fn
+
+    return await _run("export_site_model", {"job_id": job_id, "formats": formats}, fn, ExportSiteOut)
+
+
+# ----------------------------------------------------------------------------- resources
+
+
+@mcp.resource("archi://printers", name="printers", title="Printer profiles", mime_type="application/json",
+              description="Bed size, nozzle, minimum wall, target wall and minimum gap per printer profile")
+def printers_resource() -> str:
+    return json.dumps(config.printers(), indent=2)
+
+
+@mcp.resource("archi://scales", name="scales", title="Scale defaults", mime_type="application/json",
+              description="What each scale drops, merges or thickens by default")
+def scales_resource() -> str:
+    return json.dumps(config.scales(), indent=2)
+
+
+@mcp.resource("archi://jobs/{job_id}/report", name="job_report", title="Job report", mime_type="text/markdown",
+              description="The job report in Markdown")
+def report_resource(job_id: str) -> str:
+    try:
+        return core.job_report(job_id)
+    except ArchiError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def main() -> None:
+    mcp.run("stdio")
+
+
+if __name__ == "__main__":
+    main()

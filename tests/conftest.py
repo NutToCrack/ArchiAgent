@@ -1,0 +1,39 @@
+"""Shared fixtures: a jobs folder with the three reference models in its inbox."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from fixtures.make_models import build_house, build_massing, build_tower
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope="session")
+def jobs(tmp_path_factory) -> Path:
+    root = tmp_path_factory.mktemp("jobs")
+    inbox = root / "inbox"
+    build_house(inbox / "house.ifc")
+    build_tower(inbox / "tower.ifc")
+    build_massing(inbox / "massing.ifc")
+    old = os.environ.get("ARCHI_JOBS_DIR")
+    os.environ["ARCHI_JOBS_DIR"] = str(root)
+    yield root
+    if old is None:
+        os.environ.pop("ARCHI_JOBS_DIR", None)
+    else:
+        os.environ["ARCHI_JOBS_DIR"] = old
+
+
+@pytest.fixture(scope="session")
+def prepared(jobs):
+    """Each reference model prepared once with the defaults: name -> prepare_model output data."""
+    from archi_print_prep import core
+
+    out = {}
+    for name, scale in (("house", 200), ("tower", 200), ("massing", 500)):
+        out[name] = core.prepare_model(f"inbox/{name}.ifc", scale, "creality-k2-0.4").data
+    return out
