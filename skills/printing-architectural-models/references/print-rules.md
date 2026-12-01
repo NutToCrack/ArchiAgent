@@ -28,6 +28,9 @@ rather than guessing it from the model name.
 
 ## What the minimums mean in the building
 
+The tables show the presets; any scale works the same way. At 1:N, 1 m is 1000 / N mm on the model, and the
+thinnest wall that prints is the minimum wall × N / 1000 in the building (at 1:150 that's 12 cm).
+
 | Scale | 1 m on the model | Thinnest wall that prints (0.8 mm) | Narrowest gap that stays open (0.5 mm) |
 |---|---|---|---|
 | 1:100 | 10 mm | 8 cm | 5 cm |

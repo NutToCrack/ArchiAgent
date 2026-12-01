@@ -17,7 +17,11 @@ Not for: renders or visualisations only, structural checks, IFC export for engin
 Terrain, plot and neighbourhood models built from public map data: use preparing-site-models.
 
 ## Ask first (skip what the user already said)
-- Scale: 1:100, 1:200 or 1:500. If unsure, plan at 1:200 and show `other_scales` from the plan.
+- Scale, in whichever form the user gives it:
+  - a scale: any from 1:20 to 1:5000 (1:150 and 1:250 work too). Pass `scale`;
+  - a size, e.g. "about 30 cm long": pass `target_mm` (300). The plan picks the scale;
+  - "as big as fits", or no preference: leave both out. The plan picks the largest scale at which every part
+    fits the bed.
 - Printer profile: read resource `archi://printers` and use the one marked `"default": true`, the user's
   printer from setup. Ask only if the user mentions a different printer. One with no profile can be added to
   `printers.json` in the jobs folder, see [references/print-rules.md](references/print-rules.md).
@@ -28,19 +32,24 @@ Terrain, plot and neighbourhood models built from public map data: use preparing
    - `found: false`: there is no export yet. Give the steps in [references/export-archicad.md](references/export-archicad.md)
      or [references/export-revit.md](references/export-revit.md) and stop until the user has exported.
    - Show storeys, size in metres and element counts. If `other_exports` lists files, confirm which one to use.
-2. Call `archi-print-prep:plan_print` with the path, scale and printer profile.
-   Show: size on the bed, parts and plates, `thin_by_class` and the thin elements with their fix,
-   narrow openings, what the scale drops by default, and `other_scales` when a different scale would help.
-3. **GATE 1.** Ask the user to approve the scale and the fixes. Stop until they answer.
+2. Call `archi-print-prep:plan_print` with the path and `scale`, `target_mm` or neither.
+   Show: the scale and how it was chosen (`scale_choice`), size on the bed, parts and plates, `thin_by_class`
+   and the thin elements with their fix, narrow openings, and what the scale drops by default (`defaults_from`
+   names the preset). When the scale is not a standard one, offer `scale_choice.standard_scale` too, and
+   `largest_standard_scale_on_bed` when parts don't fit. `other_scales` compares thin elements and bed fit.
+3. **GATE 1.** Ask the user to approve the scale and the fixes. Stop until they answer. If they pick another
+   scale, re-run `plan_print` with it.
    Changes they ask for map to `prepare_model` options: `drop_classes`, `drop_guids`, `storeys`,
    `thin_policy`, `split_by_storey`, `base_mm`. Re-run `plan_print` with the new options before going on.
-4. Call `archi-print-prep:prepare_model` with exactly the options approved at gate 1.
+4. Call `archi-print-prep:prepare_model` with exactly the options approved at gate 1, and the plan's `scale`
+   as a number (prepare_model takes no `target_mm`).
    Then `archi-print-prep:check_printability` and `archi-print-prep:render_preview` (default views: axo, top,
    section; add `exploded` for removable floors, `plans` to check thin walls). Look at every image yourself
    before describing it. Red in the thickness map is under the minimum wall, amber under the target, blue a gap
    that will fuse.
 5. **GATE 2.** Show the previews, the printability result per part and the issues. Stop until the user approves.
-   A `fail` part is not ready: propose a fix (thicken, drop the element, larger scale) and go back to step 4.
+   A `fail` part is not ready: propose a fix (thicken, drop the element, a bigger model such as 1:100 instead
+   of 1:200) and go back to step 4.
 6. Call `archi-print-prep:export_job`. It writes one 3MF per plate in the job's `02-prep/` folder.
 7. Slicing and printing:
    - If the `archi-slicer` server is connected, call `archi-slicer:slice_job` and report print time and filament.

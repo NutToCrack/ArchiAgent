@@ -20,7 +20,8 @@ from typing import Any
 import numpy as np
 
 from .. import prep
-from ..config import ArchiError, Deadline, env_limits, jobs_dir, printer_profile
+from ..config import (ArchiError, Deadline, check_scale, env_limits, jobs_dir, printer_profile,
+                      standard_scale_at_most)
 from ..core import ToolOutput, _rel
 from ..jobs import JOB_ID_RE, PREP_DIR, job_dir
 from ..meshutil import fit_on_bed
@@ -29,7 +30,9 @@ from . import services
 from .build import ROAD_MODES, TERRAIN_PRESETS, SiteInput, SiteOptions, build_site_solid, tiles
 from .geo import in_poland
 
-SITE_SCALES = (200, 500, 1000)
+SITE_SCALES = (200, 500, 1000)  # shown in every fetch result; build_site takes any scale in the range
+MIN_SITE_SCALE, MAX_SITE_SCALE = 100, 5000
+MAX_TILES = 36
 MAX_SIDE_M = 1500.0
 MIN_SIDE_M = 20.0
 BED_MARGIN_MM = 5.0
@@ -48,15 +51,47 @@ def _gis(job_id: str) -> Path:
     return path
 
 
+def _tiles_at(width_m: float, height_m: float, scale: int, bed: list[float]) -> int:
+    """Tiles the site splits into at a scale; the same rule as build.tiles (no rotation)."""
+    k = 1000.0 / scale
+    nx = max(1, math.ceil(width_m * k / (bed[0] - 2 * BED_MARGIN_MM) - 1e-9))
+    ny = max(1, math.ceil(height_m * k / (bed[1] - 2 * BED_MARGIN_MM) - 1e-9))
+    return nx * ny
+
+
+def _largest_scale_with(width_m: float, height_m: float, bed: list[float], max_tiles: int) -> int | None:
+    """The smallest denominator (biggest model) that needs at most max_tiles tiles."""
+    lo, hi = MIN_SITE_SCALE, MAX_SITE_SCALE
+    if _tiles_at(width_m, height_m, hi, bed) > max_tiles:
+        return None
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if _tiles_at(width_m, height_m, mid, bed) <= max_tiles:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
 def _at_scales(width_m: float, height_m: float, relief_m: float, bed: list[float]) -> dict[str, Any]:
+    one_tile = _largest_scale_with(width_m, height_m, bed, 1)
+    wanted = {*SITE_SCALES}
+    if one_tile:
+        wanted |= {one_tile, standard_scale_at_most(one_tile) or one_tile}
     out = {}
-    for s in SITE_SCALES:
+    for s in sorted(wanted):
         k = 1000.0 / s
-        w, h = width_m * k, height_m * k
-        nx = max(1, math.ceil(w / (bed[0] - 2 * BED_MARGIN_MM) - 1e-9))
-        ny = max(1, math.ceil(h / (bed[1] - 2 * BED_MARGIN_MM) - 1e-9))
-        out[f"1:{s}"] = {"size_mm": [round(w), round(h)], "tiles": nx * ny, "relief_mm": round(relief_m * k, 1)}
+        out[f"1:{s}"] = {"size_mm": [round(width_m * k), round(height_m * k)],
+                         "tiles": _tiles_at(width_m, height_m, s, bed), "relief_mm": round(relief_m * k, 1)}
     return out
+
+
+def _site_fit(width_m: float, height_m: float, bed: list[float]) -> dict[str, Any]:
+    one_tile = _largest_scale_with(width_m, height_m, bed, 1)
+    return {"largest_scale_one_tile": one_tile,
+            "largest_standard_scale_one_tile": standard_scale_at_most(one_tile) if one_tile else None,
+            "largest_scale_allowed": _largest_scale_with(width_m, height_m, bed, MAX_TILES),
+            "scale_range": [MIN_SITE_SCALE, MAX_SITE_SCALE], "max_tiles": MAX_TILES}
 
 
 # ----------------------------------------------------------------------------- fetch
@@ -203,6 +238,7 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                       "height_m": [round(min(heights), 1), round(max(heights), 1)] if heights else []},
         "roads": {"count": len(roads), "width_measured": sum(r["width_source"] == "measured" for r in roads)},
         "at_scales": _at_scales(w, h, float(grid.max() - grid.min()), prof["bed_mm"]),
+        "scale_fit": _site_fit(w, h, prof["bed_mm"]),
         "sources": sorted(sources),
         "warnings": warnings,
         "folder": _rel(gis),
@@ -229,12 +265,11 @@ def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
     )
 
 
-def build_site(job_id: str, scale: int, printer_profile_id: str, terrain: str = "contour",
+def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, terrain: str = "contour",
                contour_interval_m: float | None = None, vertical_exaggeration: float = 1.0,
                buildings: bool = True, roads: str = "engraved", mark_parcel: bool = True,
                base_mm: float = 3.0) -> ToolOutput:
-    if scale not in SITE_SCALES:
-        raise ArchiError(f"Site models print at 1:200, 1:500 or 1:1000, not 1:{scale}.")
+    scale = check_scale(scale, MIN_SITE_SCALE, MAX_SITE_SCALE)
     if terrain not in TERRAIN_PRESETS:
         raise ArchiError(f"terrain must be one of {', '.join(TERRAIN_PRESETS)}, not '{terrain}'.")
     if roads not in ROAD_MODES:
@@ -246,6 +281,14 @@ def build_site(job_id: str, scale: int, printer_profile_id: str, terrain: str = 
     prof = printer_profile(printer_profile_id)
     gis = _gis(job_id)
     site_meta, site = _load(gis)
+    width_m, height_m = site_meta["size_m"]
+    n_tiles = _tiles_at(width_m, height_m, scale, prof["bed_mm"])
+    if n_tiles > MAX_TILES:
+        largest = _largest_scale_with(width_m, height_m, prof["bed_mm"], MAX_TILES)
+        raise ArchiError(f"At 1:{scale} this {width_m:.0f} x {height_m:.0f} m site needs {n_tiles} tiles on "
+                         f"{prof['name']}; Archi builds up to {MAX_TILES}. "
+                         + (f"Use 1:{largest} or a larger denominator, or a smaller area." if largest
+                            else "Fetch a smaller area."))
     dl = Deadline(env_limits().max_seconds, "build_site")
     opts = SiteOptions(scale=scale, terrain=terrain, contour_interval_m=contour_interval_m,
                        vertical_exaggeration=vertical_exaggeration, buildings=buildings, roads=roads,

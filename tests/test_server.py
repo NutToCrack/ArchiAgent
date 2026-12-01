@@ -33,9 +33,11 @@ def test_tools_resources_and_calls(jobs):
             assert tool.annotations.destructive_hint is False, name
             assert tool.annotations.open_world_hint == (name in ONLINE), name
             assert tool.description
-        assert tools["plan_print"].input_schema["properties"]["scale"]["enum"] == [100, 200, 500]
+        plan_schema = tools["plan_print"].input_schema
+        assert {"scale", "target_mm"} <= set(plan_schema["properties"])
+        assert plan_schema["required"] == ["path"]  # no scale: the plan picks the largest that fits the bed
 
-        bad = await s.call_tool("plan_print", {"path": "inbox/house.ifc", "scale": 250,
+        bad = await s.call_tool("plan_print", {"path": "inbox/house.ifc", "scale": 10,
                                                "printer_profile": "creality-k2-0.4"})
         assert bad.is_error
 

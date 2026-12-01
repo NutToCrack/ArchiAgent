@@ -8,6 +8,7 @@ so model millimetres = (world metres - origin) * k.
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 from collections import Counter
@@ -20,7 +21,8 @@ import numpy as np
 import trimesh
 
 from . import layout
-from .config import SUPPORTED_SCALES, ArchiError, Deadline, printer_profile, scale_defaults
+from .config import (MAX_SCALE, MIN_SCALE, SUPPORTED_SCALES, ArchiError, Deadline, printer_profile, scale_defaults,
+                     standard_scale_at_most)
 from .ifc_reader import Element, IfcModel, Storey, assign_storeys_by_height
 from .meshutil import element_thickness, fit_on_bed
 
@@ -42,6 +44,7 @@ class Options:
     thin_policy: str
     base_mm: float
     base_margin_mm: float = 3.0
+    defaults_from: str = ""  # the preset whose defaults fill options left out, e.g. "1:200"
 
     @classmethod
     def build(
@@ -67,7 +70,7 @@ class Options:
         if not 0 <= base_mm <= 20:
             raise ArchiError(f"base_mm must be between 0 and 20 mm, not {base_mm}. Use 0 for no base.")
         return cls(
-            scale=scale,
+            scale=int(scale),
             profile=profile,
             split_by_storey=defaults["split_by_storey"] if split_by_storey is None else split_by_storey,
             drop_classes=classes,
@@ -75,11 +78,13 @@ class Options:
             storeys=list(storeys) if storeys else None,
             thin_policy=policy,
             base_mm=float(base_mm),
+            defaults_from=defaults["preset"],
         )
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "scale": self.scale,
+            "defaults_from": self.defaults_from,
             "printer_profile": self.profile["id"],
             "split_by_storey": self.split_by_storey,
             "drop_classes": self.drop_classes,
@@ -113,6 +118,9 @@ class PartPlan:
     z1_mm: float | None  # cut above; None for the top part
     size_mm: list[float] = field(default_factory=list)
     fit: dict[str, Any] = field(default_factory=dict)
+    # the part's footprint corners and height in metres, so its fit can be checked at any scale
+    footprint_m: np.ndarray | None = None
+    height_m: float = 0.0
 
 
 @dataclass
@@ -292,14 +300,10 @@ def make_plan(model: IfcModel, opts: Options, deadline: Deadline) -> Plan:
         a = np.min([s[0] for s in sel], axis=0)
         b = np.max([s[1] for s in sel], axis=0)
         zlo, zhi = max(a[2], z0), min(b[2], z1)
-        height = float(zhi - zlo)
         pts = np.array([[x, y] for s0, s1 in sel for x in (s0[0], s1[0]) for y in (s0[1], s1[1])])
-        if p.index == 1 and opts.base_mm > 0:
-            height += opts.base_mm
-            m = opts.base_margin_mm
-            pts = np.vstack([pts, [a[0] - m, a[1] - m], [b[0] + m, b[1] + m]])
-        p.fit = fit_on_bed(pts, height, bed, BED_MARGIN_MM)
-        p.size_mm = [round(v, 1) for v in (*p.fit["size_xy"], height)]
+        p.footprint_m, p.height_m = pts / k, float(zhi - zlo) / k
+        p.fit = part_fit(p, k, opts)
+        p.size_mm = [round(v, 1) for v in (*p.fit["size_xy"], p.fit["height_mm"])]
         if not p.fit["fits"]:
             issues.append(
                 f"{p.name} ({', '.join(p.storey_names)}) is {p.size_mm[0]:.0f} x {p.size_mm[1]:.0f} x "
@@ -345,18 +349,83 @@ def make_plan(model: IfcModel, opts: Options, deadline: Deadline) -> Plan:
     return Plan(opts, model, kept, by_class, by_guid, origin, k, size_mm, thin, parts, narrow, issues)
 
 
+def part_fit(p: PartPlan, k: float, opts: Options) -> dict[str, Any]:
+    """Whether a planned part fits the bed at k = 1000 / scale; the bottom part carries the base."""
+    if p.footprint_m is None:
+        return {"fits": True, "rotation_deg": 0.0, "size_xy": [0.0, 0.0], "height_mm": 0.0}
+    pts, height = p.footprint_m * k, p.height_m * k
+    if p.index == 1 and opts.base_mm > 0:
+        height += opts.base_mm
+        m = opts.base_margin_mm
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        pts = np.vstack([pts, [lo[0] - m, lo[1] - m], [hi[0] + m, hi[1] + m]])
+    return {**fit_on_bed(pts, height, tuple(opts.profile["bed_mm"]), BED_MARGIN_MM), "height_mm": height}
+
+
+def fits_bed_at(plan: Plan, scale: int) -> bool:
+    k = 1000.0 / scale
+    return all(part_fit(p, k, plan.options)["fits"] for p in plan.parts)
+
+
+def largest_scale_on_bed(plan: Plan) -> int | None:
+    """The smallest denominator (biggest model) at which every part of this plan fits the bed, one per plate.
+
+    Sizes shrink as the denominator grows, so a binary search finds it. None when nothing up to MAX_SCALE fits.
+    The parts are the ones planned at the plan's own scale; storey cuts closer than 1 mm merge at small sizes.
+    """
+    if not fits_bed_at(plan, MAX_SCALE):
+        return None
+    lo, hi = MIN_SCALE, MAX_SCALE
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if fits_bed_at(plan, mid):
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
+def scale_for_size(plan: Plan, target_mm: float) -> int:
+    """The scale at which the model's longest horizontal side is at most target_mm."""
+    lo, hi = plan.model.bounds(plan.kept)
+    longest_m = float(max(hi[0] - lo[0], hi[1] - lo[1]))
+    return min(max(math.ceil(longest_m * 1000.0 / target_mm - 1e-9), MIN_SCALE), MAX_SCALE)
+
+
+def scale_choice(plan: Plan, how: str) -> dict[str, Any]:
+    """The plan's scale, how it was chosen, and the scales nearby worth offering."""
+    s = plan.options.scale
+    on_bed = largest_scale_on_bed(plan)
+    std = standard_scale_at_most(s)
+    std_on_bed = standard_scale_at_most(on_bed) if on_bed else None
+    return {
+        "scale": s,
+        "how": how,
+        "defaults_from": plan.options.defaults_from,
+        "standard_scale": std,
+        "largest_scale_on_bed": on_bed,
+        "largest_standard_scale_on_bed": std_on_bed,
+    }
+
+
 def other_scales(plan: Plan) -> dict[str, Any]:
-    """How the same model fares at the other scales: thin element count and overall size."""
+    """How the same model fares at the presets and the useful scales around it: thin elements, size, bed fit."""
     out = {}
     lo, hi = plan.model.bounds(plan.kept)
-    for s in SUPPORTED_SCALES:
+    on_bed = largest_scale_on_bed(plan)
+    wanted = {*SUPPORTED_SCALES, plan.options.scale}
+    for s in (standard_scale_at_most(plan.options.scale), on_bed, standard_scale_at_most(on_bed) if on_bed else None):
+        if s:
+            wanted.add(s)
+    for s in sorted(wanted):
         k = 1000.0 / s
         thin = 0
         for el in plan.kept:
             t, _ = thickness_of(el)
             if t and t * k < plan.options.profile["min_wall_mm"]:
                 thin += 1
-        out[f"1:{s}"] = {"thin_elements": thin, "size_mm": ((hi - lo) * k).round(0).tolist()}
+        out[f"1:{s}"] = {"thin_elements": thin, "size_mm": ((hi - lo) * k).round(0).tolist(),
+                         "fits_bed": fits_bed_at(plan, s)}
     return out
 
 

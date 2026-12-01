@@ -28,7 +28,7 @@ def main() -> int:
     p.add_argument("--size", type=float, help="side of a square area in metres, centred on the place "
                                               "(default 120 around an address or point; a parcel gets --margin)")
     p.add_argument("--margin", type=float, default=40.0, help="metres around a parcel when --size is not given")
-    p.add_argument("--scale", type=int, default=1000, choices=[200, 500, 1000])
+    p.add_argument("--scale", type=int, default=1000, help="any denominator from 100 to 5000")
     p.add_argument("--terrain", default="exact", choices=["exact", "contour", "minimal", "flat"])
     p.add_argument("--exaggeration", type=float, default=2.0, help="vertical exaggeration, 1-3 (default 2)")
     p.add_argument("--cad-only", action="store_true", help="skip the print model, export for design software only")

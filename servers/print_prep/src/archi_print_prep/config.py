@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from dataclasses import dataclass
@@ -11,7 +12,12 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+# Scales with their own defaults in scales.json. Any scale in the range works; it takes the defaults of the
+# nearest preset on a log scale (1:150 behaves like 1:200, 1:1000 like 1:500).
 SUPPORTED_SCALES = (100, 200, 500)
+MIN_SCALE, MAX_SCALE = 20, 5000
+# Scales architects use, offered next to an exact computed scale.
+STANDARD_SCALES = (20, 25, 50, 100, 200, 250, 500, 1000, 1250, 2000, 2500, 5000)
 
 # Classes that never print: voids, zones, annotations and the spatial structure itself.
 ALWAYS_SKIP = (
@@ -161,7 +167,25 @@ def printer_profile(profile_id: str | None = None) -> dict[str, Any]:
     return {"id": profile_id, **{k: v for k, v in profiles[profile_id].items() if k != "default"}}
 
 
+def check_scale(scale: Any, lo: int = MIN_SCALE, hi: int = MAX_SCALE) -> int:
+    if isinstance(scale, bool) or not isinstance(scale, (int, float)) or scale != int(scale):
+        raise ArchiError(f"Scale must be a whole number like 200 for 1:200, not {scale!r}.")
+    if not lo <= scale <= hi:
+        raise ArchiError(f"Scale 1:{int(scale)} is out of range. Use 1:{lo} to 1:{hi}.")
+    return int(scale)
+
+
+def preset_for(scale: int) -> int:
+    """The preset whose defaults a scale uses: the nearest one on a log scale."""
+    return min(SUPPORTED_SCALES, key=lambda s: abs(math.log(scale / s)))
+
+
+def standard_scale_at_most(size: int) -> int | None:
+    """The nearest standard scale that makes the model no bigger than at 1:size, or None past 1:5000."""
+    return next((s for s in STANDARD_SCALES if s >= size), None)
+
+
 def scale_defaults(scale: int) -> dict[str, Any]:
-    if scale not in SUPPORTED_SCALES:
-        raise ArchiError(f"Scale 1:{scale} is not supported. Use 1:100, 1:200 or 1:500.")
-    return scales()[str(scale)]
+    scale = check_scale(scale)
+    preset = preset_for(scale)
+    return {**scales()[str(preset)], "preset": f"1:{preset}"}

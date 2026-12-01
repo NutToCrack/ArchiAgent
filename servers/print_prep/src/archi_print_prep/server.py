@@ -29,7 +29,8 @@ Sites in Poland (terrain, buildings, roads from GUGiK): fetch_site_data -> (user
 build_site -> render_preview and check_printability -> (user approves) -> export_job.
 Files live in ARCHI_JOBS_DIR/<job_id>/. Source exports are never changed. fetch_site_data is the only tool
 that goes online. Printer profiles: resource archi://printers; the user's own printer is marked "default": true.
-Scale defaults: archi://scales."""
+Any scale from 1:20 to 1:5000 works (sites 1:100 to 1:5000); plan_print without a scale picks the largest that fits
+the bed, and target_mm picks the scale for a size. Preset defaults: archi://scales."""
 
 mcp = MCPServer(name="archi-print-prep", title="Archi print prep", version=__version__, instructions=INSTRUCTIONS)
 
@@ -99,6 +100,16 @@ class NarrowOpening(BaseModel):
 class ScaleSummary(BaseModel):
     thin_elements: int
     size_mm: list[float]
+    fits_bed: bool
+
+
+class ScaleChoice(BaseModel):
+    scale: int
+    how: str = Field(description="given, longest side <n> mm, or largest that fits the bed")
+    defaults_from: str = Field(description="The preset (1:100, 1:200 or 1:500) whose defaults fill left-out options")
+    standard_scale: int | None = Field(description="Nearest standard scale no bigger than this one")
+    largest_scale_on_bed: int | None = Field(description="Biggest model where every part fits the bed")
+    largest_standard_scale_on_bed: int | None
 
 
 class PlanOut(BaseModel):
@@ -117,6 +128,7 @@ class PlanOut(BaseModel):
     narrow_openings: list[NarrowOpening]
     dropped_by_class: dict[str, int]
     dropped_by_guid: int
+    scale_choice: ScaleChoice
     other_scales: dict[str, ScaleSummary]
     issues: list[str]
     ready: bool = Field(description="True when every part fits the bed")
@@ -218,10 +230,8 @@ async def _run(tool: str, args: dict[str, Any], fn: Callable[..., core.ToolOutpu
     return CallToolResult(content=content, structured_content=structured)
 
 
-Scale = Annotated[Literal[100, 200, 500], Field(description="Scale denominator: 200 means 1:200")]
-Profile = Annotated[str, Field(
-    description="Printer profile id from archi://printers. Use the one marked default (the user's printer) "
-                "unless the user names another")]
+Profile = Annotated[str | None, Field(
+    description="Printer profile id from archi://printers. Leave out for the user's printer (marked default)")]
 SplitByStorey = Annotated[bool | None, Field(
     description="Cut into one part per storey so floors lift off. Default from archi://scales")]
 DropClasses = Annotated[list[str] | None, Field(
@@ -250,28 +260,36 @@ async def inspect_model(
 @mcp.tool(name="plan_print", title="Plan a print", annotations=READ_ONLY)
 async def plan_print(
     path: Annotated[str, Field(description="IFC file inside ARCHI_JOBS_DIR")],
-    scale: Scale,
-    printer_profile: Profile,
+    scale: Annotated[int | None, Field(ge=config.MIN_SCALE, le=config.MAX_SCALE, description=(
+        "Scale denominator, 20 to 5000: 200 means 1:200. Leave out, with target_mm also left out, to use the "
+        "largest scale at which every part fits the bed"))] = None,
+    printer_profile: Profile = None,
     split_by_storey: SplitByStorey = None,
     drop_classes: DropClasses = None,
     drop_guids: DropGuids = None,
     storeys: Storeys = None,
     thin_policy: ThinPolicy = None,
     base_mm: BaseMm = 3.0,
+    target_mm: Annotated[float | None, Field(ge=20, le=3000, description=(
+        "Instead of a scale: the model's longest side in mm, e.g. 300 for a 30 cm model. The plan picks the "
+        "scale"))] = None,
 ) -> Annotated[CallToolResult, PlanOut]:
     """Scales the model, lists every element under the printer's minimum wall, checks that each part
-    fits the bed and counts plates. Writes nothing. Show the result to the user before prepare_model."""
+    fits the bed and counts plates. The scale can be given, follow from target_mm, or be left to the plan:
+    then it is the largest at which every part fits the bed. scale_choice shows how it was chosen and the
+    nearest standard scale. Writes nothing. Show the result to the user before prepare_model."""
     args = {"path": path, "scale": scale, "printer_profile": printer_profile, "split_by_storey": split_by_storey,
             "drop_classes": drop_classes, "drop_guids": drop_guids, "storeys": storeys,
-            "thin_policy": thin_policy, "base_mm": base_mm}
+            "thin_policy": thin_policy, "base_mm": base_mm, "target_mm": target_mm}
     return await _run("plan_print", args, core.plan_print, PlanOut)
 
 
 @mcp.tool(name="prepare_model", title="Prepare a model for printing", annotations=WRITES_NEW)
 async def prepare_model(
     source_path: Annotated[str, Field(description="Exported model inside ARCHI_JOBS_DIR")],
-    scale: Scale,
-    printer_profile: Profile,
+    scale: Annotated[int, Field(ge=config.MIN_SCALE, le=config.MAX_SCALE, description=(
+        "The scale approved at gate 1, exactly as plan_print chose it: 200 means 1:200"))],
+    printer_profile: Profile = None,
     split_by_storey: SplitByStorey = None,
     drop_classes: DropClasses = None,
     drop_guids: DropGuids = None,
@@ -334,7 +352,11 @@ class FetchSiteOut(BaseModel):
     terrain: dict[str, float]
     buildings: dict[str, Any]
     roads: dict[str, int]
-    at_scales: dict[str, dict[str, Any]] = Field(description="Model size, tiles and terrain relief per scale")
+    at_scales: dict[str, dict[str, Any]] = Field(
+        description="Model size, tiles and terrain relief at 1:200, 1:500, 1:1000 and the largest one-tile scale")
+    scale_fit: dict[str, Any] = Field(description=(
+        "largest_scale_one_tile (biggest model on one tile), its standard scale, largest_scale_allowed "
+        "(biggest within max_tiles) and the scale range build_site accepts"))
     sources: list[str]
     warnings: list[str]
     folder: str
@@ -365,13 +387,13 @@ async def fetch_site_data(
     margin_m: Annotated[float, Field(ge=0, le=500, description="Ground shown around a parcel")] = 40.0,
     layers: Annotated[list[Literal["terrain", "buildings", "roads", "parcel"]] | None, Field(
         description="What to download. Default: all. Layers not listed keep what an earlier fetch saved")] = None,
-    printer_profile: Annotated[str | None, Field(
-        description="Printer profile id from archi://printers. Default: the user's printer")] = None,
+    printer_profile: Profile = None,
 ) -> Annotated[CallToolResult, FetchSiteOut]:
     """Downloads a site in Poland into a job's 00-gis folder: terrain heights (GUGiK 1 m elevation model),
     buildings with laser-scanned heights (GUGiK LoD1), carriageways with measured widths (BDOT10k) and the
     parcel outline (ULDK). The only Archi tool that goes online. Give exactly one of parcel_id, address,
-    point or bbox. Returns the model size and tile count at 1:200, 1:500 and 1:1000."""
+    point or bbox. Returns the model size and tile count at 1:200, 1:500 and 1:1000, and in scale_fit the
+    largest scale at which the site fits on one tile."""
     args = {"parcel_id": parcel_id, "address": address, "point": point, "bbox": bbox, "size_m": size_m,
             "margin_m": margin_m, "layers": layers, "printer_profile_id": printer_profile}
     from .site.tools import fetch_site_data as fn
@@ -382,8 +404,10 @@ async def fetch_site_data(
 @mcp.tool(name="build_site", title="Build a site model", annotations=WRITES_NEW)
 async def build_site(
     job_id: Annotated[str, Field(description="Job id returned by fetch_site_data")],
-    scale: Annotated[Literal[200, 500, 1000], Field(description="Scale denominator: 500 means 1:500")],
-    printer_profile: Profile,
+    scale: Annotated[int, Field(ge=100, le=5000, description=(
+        "Scale denominator, 100 to 5000: 500 means 1:500. fetch_site_data's scale_fit gives the largest scale "
+        "on one tile"))],
+    printer_profile: Profile = None,
     terrain: Annotated[Literal["flat", "minimal", "contour", "exact"], Field(description=(
         "flat: level plinth; minimal: 2-3 broad steps; contour: one step per contour interval (default); "
         "exact: smooth surface"))] = "contour",
@@ -447,7 +471,8 @@ def printers_resource() -> str:
 
 
 @mcp.resource("archi://scales", name="scales", title="Scale defaults", mime_type="application/json",
-              description="What each scale drops, merges or thickens by default")
+              description="What the 1:100, 1:200 and 1:500 presets drop, merge or thicken by default. Any other "
+                          "scale uses the nearest preset")
 def scales_resource() -> str:
     return json.dumps(config.scales(), indent=2)
 

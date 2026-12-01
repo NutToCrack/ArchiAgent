@@ -46,8 +46,10 @@ def test_bed_fit(jobs):
 def test_errors_say_what_to_change(jobs):
     with pytest.raises(ArchiError, match="Unknown printer profile"):
         core.plan_print("inbox/house.ifc", 200, "ender-3")
-    with pytest.raises(ArchiError, match="Scale 1:250"):
-        core.plan_print("inbox/house.ifc", 250, "creality-k2-0.4")
+    with pytest.raises(ArchiError, match=r"Scale 1:10 is out of range\. Use 1:20 to 1:5000"):
+        core.plan_print("inbox/house.ifc", 10, "creality-k2-0.4")
+    with pytest.raises(ArchiError, match="either scale or target_mm"):
+        core.plan_print("inbox/house.ifc", 200, "creality-k2-0.4", target_mm=300)
     with pytest.raises(ArchiError, match="outside the jobs folder"):
         core.plan_print("../outside.ifc", 200, "creality-k2-0.4")
     with pytest.raises(ArchiError, match="No file"):

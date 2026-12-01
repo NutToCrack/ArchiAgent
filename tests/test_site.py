@@ -182,10 +182,36 @@ def test_fetch_checks_its_input(jobs):
 
 
 def test_build_checks_its_input(site_job):
-    with pytest.raises(ArchiError, match="1:200, 1:500 or 1:1000"):
-        build_site(site_job, 100, "creality-k2-0.4")
+    with pytest.raises(ArchiError, match=r"out of range\. Use 1:100 to 1:5000"):
+        build_site(site_job, 50, "creality-k2-0.4")
     with pytest.raises(ArchiError, match="No job|no site data"):
         build_site("house-00000000", 500, "creality-k2-0.4")
+
+
+def test_site_scale_fit():
+    from archi_print_prep.site.tools import _at_scales, _site_fit
+
+    bed = [260, 260, 260]  # 250 mm usable per tile
+    fit = _site_fit(120, 120, bed)
+    assert fit["largest_scale_one_tile"] == 480 and fit["largest_standard_scale_one_tile"] == 500
+    assert fit["largest_scale_allowed"] == 100  # 36 tiles would allow 1:80; the range stops at 1:100
+    table = _at_scales(120, 120, 10.0, bed)
+    assert table["1:480"]["tiles"] == 1 and table["1:200"]["tiles"] == 9
+
+
+def test_build_site_at_a_free_scale(site_job):
+    data = build_site(site_job, 750, "creality-k2-0.4", terrain="flat").data
+    assert len(data["parts"]) == 1
+    assert data["parts"][0]["size_mm"][0] == pytest.approx(120 * 1000 / 750, abs=2)  # 160 mm plus base edge
+
+
+def test_build_site_refuses_too_many_tiles(site_job, monkeypatch):
+    from archi_print_prep.site import tools
+
+    monkeypatch.setattr(tools, "MAX_TILES", 4)
+    # 120 m in 2 x 2 tiles of 250 mm needs 1:240 or smaller
+    with pytest.raises(ArchiError, match=r"needs 9 tiles.*Use 1:240"):
+        build_site(site_job, 200, "creality-k2-0.4")
 
 
 @pytest.mark.skipif(os.environ.get("ARCHI_NETWORK_TESTS") != "1", reason="set ARCHI_NETWORK_TESTS=1 to run")

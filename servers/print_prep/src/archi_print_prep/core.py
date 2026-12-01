@@ -105,14 +105,58 @@ def _options(scale, printer_profile, split_by_storey, drop_classes, drop_guids, 
                               thin_policy, base_mm)
 
 
-def plan_print(path: str, scale: int, printer_profile: str, split_by_storey: bool | None = None,
-               drop_classes: list[str] | None = None, drop_guids: list[str] | None = None,
-               storeys: list[str] | None = None, thin_policy: str | None = None, base_mm: float = 3.0) -> ToolOutput:
+MIN_TARGET_MM, MAX_TARGET_MM = 20.0, 3000.0
+
+
+def _choose_scale(make, scale: int | None, target_mm: float | None):
+    """The plan at a given scale, at the scale for a target size, or at the largest scale that fits the bed.
+
+    Which elements are kept and whether storeys split depend on the scale's preset, and the fit depends on
+    those, so the search re-plans until the scale stops moving (two or three rounds at most).
+    """
+    if scale is not None and target_mm is not None:
+        raise ArchiError("Give either scale or target_mm, not both.")
+    if scale is not None:
+        return make(scale), "given"
+    if target_mm is not None:
+        if not MIN_TARGET_MM <= target_mm <= MAX_TARGET_MM:
+            raise ArchiError(f"target_mm is the model's longest side in mm, between {MIN_TARGET_MM:g} and "
+                             f"{MAX_TARGET_MM:g}; got {target_mm:g}.")
+        plan = make(200)
+        for _ in range(4):
+            s = prep.scale_for_size(plan, target_mm)
+            if s == plan.options.scale:
+                break
+            plan = make(s)
+        return plan, f"longest side {target_mm:g} mm"
+    plan = make(200)
+    for _ in range(4):
+        s = prep.largest_scale_on_bed(plan)
+        if s is None:
+            raise ArchiError(f"Part of the model doesn't fit {plan.options.profile['name']} even at 1:{prep.MAX_SCALE}. "
+                             "Print fewer storeys, or give a scale and let the plan list what doesn't fit.")
+        if s == plan.options.scale:
+            break
+        plan = make(s)
+    return plan, "largest that fits the bed"
+
+
+def plan_print(path: str, scale: int | None = None, printer_profile: str | None = None,
+               split_by_storey: bool | None = None, drop_classes: list[str] | None = None,
+               drop_guids: list[str] | None = None, storeys: list[str] | None = None,
+               thin_policy: str | None = None, base_mm: float = 3.0, target_mm: float | None = None) -> ToolOutput:
     limits = env_limits()
     src = require_ifc(path, limits.max_ifc_mb)
     dl = Deadline(limits.max_seconds, "plan_print")
-    opts = _options(scale, printer_profile, split_by_storey, drop_classes, drop_guids, storeys, thin_policy, base_mm)
-    plan = prep.make_plan(load_model(src, limits, dl), opts, dl)
+    model = load_model(src, limits, dl)
+
+    def make(s: int) -> prep.Plan:
+        return prep.make_plan(model, _options(s, printer_profile, split_by_storey, drop_classes, drop_guids, storeys,
+                                              thin_policy, base_mm), dl)
+
+    plan, how = _choose_scale(make, scale, target_mm)
+    opts = plan.options
+    scale = opts.scale
     prof = opts.profile
     placements, too_big = layout.pack(
         [(p.name, *(p.fit.get("size_xy_rotated") or p.fit["size_xy"])) for p in plan.parts], tuple(prof["bed_mm"][:2])
@@ -149,13 +193,21 @@ def plan_print(path: str, scale: int, printer_profile: str, split_by_storey: boo
         "narrow_openings": plan.narrow_openings[:50],
         "dropped_by_class": dict(plan.dropped_by_class),
         "dropped_by_guid": plan.dropped_by_guid,
+        "scale_choice": prep.scale_choice(plan, how),
         "other_scales": prep.other_scales(plan),
         "issues": plan.issues,
         "ready": not too_big and all(p.fit["fits"] for p in plan.parts),
     }
+    choice = data["scale_choice"]
+    if not data["ready"] and choice["largest_scale_on_bed"]:
+        data["issues"].append(f"Every part fits the bed from 1:{choice['largest_scale_on_bed']} "
+                              f"(standard scale 1:{choice['largest_standard_scale_on_bed']}).")
     x, y, z = plan.size_mm
     thin_txt = f"{len(plan.thin)} elements under {prof['min_wall_mm']} mm" if plan.thin else "no thin elements"
-    summary = (f"At 1:{scale} the model is {x:.0f} x {y:.0f} x {z:.0f} mm: {len(plan.parts)} parts on "
+    chosen = "" if how == "given" else f" ({how})"
+    n_parts = len(plan.parts)
+    summary = (f"At 1:{scale}{chosen} the model is {x:.0f} x {y:.0f} x {z:.0f} mm: {n_parts} part"
+               f"{'' if n_parts == 1 else 's'} on "
                f"{data['plates_needed']} plate(s) of {prof['name']}, {thin_txt}."
                + ("" if data["ready"] else " Some parts do not fit the bed."))
     return ToolOutput(data, summary, job_id=job_id_for_source(src))
@@ -164,7 +216,7 @@ def plan_print(path: str, scale: int, printer_profile: str, split_by_storey: boo
 # ----------------------------------------------------------------------------- prepare
 
 
-def prepare_model(source_path: str, scale: int, printer_profile: str, split_by_storey: bool | None = None,
+def prepare_model(source_path: str, scale: int, printer_profile: str | None = None, split_by_storey: bool | None = None,
                   drop_classes: list[str] | None = None, drop_guids: list[str] | None = None,
                   storeys: list[str] | None = None, thin_policy: str | None = None,
                   base_mm: float = 3.0) -> ToolOutput:

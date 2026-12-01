@@ -20,12 +20,16 @@ outside Poland (GUGiK covers Poland only), or legal checks of planning rules.
 ## Ask first (skip what the user already said)
 - Where: a parcel id (e.g. `146510_8.0503.139/1`), an address (`Warszawa, Mokotowska 50`), or a point in EPSG:2180.
 - How much around it: default is 120 m around an address or point (one 1:500 tile), or the parcel plus 40 m.
-- Scale: 1:200, 1:500 or 1:1000. Terrain: `contour` (default), `minimal`, `exact` or `flat`.
+- Scale: any from 1:100 to 1:5000, or a size ("30 cm across"), or "as big as fits on one tile".
+  Terrain: `contour` (default), `minimal`, `exact` or `flat`.
 
 ## Steps
 1. Call `archi-print-prep:fetch_site_data`. The first time in a conversation, say that it sends the location to
    GUGiK's public services. Show: area and parcel, terrain range, number of buildings and roads, warnings, and the
    `at_scales` table (model size, tiles, terrain relief per scale).
+   - "As big as fits": offer `scale_fit.largest_scale_one_tile` and its standard scale.
+   - A size: the scale is the longer side of `size_m` × 1000 / the size in mm, rounded up.
+   - `scale_fit.largest_scale_allowed` is the biggest model build_site will make (at most `max_tiles` tiles).
 2. **GATE 1.** The user picks scale and terrain preset. Point out:
    - more than one tile means gluing tiles together (no alignment pins yet);
    - relief under 2 mm reads as flat: suggest `vertical_exaggeration` 1.5-2, or the `flat` preset;

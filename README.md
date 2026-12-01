@@ -31,8 +31,9 @@ Ask Claude for a terrain or context model of a parcel, an address or an area in 
 
   It's the only Archi tool that goes online, and it sends only the area being modelled. County packages are
   cached in `<jobs folder>/_cache/`.
-- `build_site` turns that into a printable model at 1:200, 1:500 or 1:1000, with `flat`, `minimal`, `contour`
-  (default) or `exact` terrain:
+- `build_site` turns that into a printable model at any scale from 1:100 to 1:5000, in up to 36 tiles
+  (`fetch_site_data` reports the largest scale that fits one tile), with `flat`, `minimal`, `contour` (default)
+  or `exact` terrain:
   - roads are engraved 0.6 mm (or raised);
   - the plot boundary is a 1 mm groove;
   - the model sits on a base;
@@ -148,7 +149,10 @@ The server start from that config is tested; the app's own screens aren't, so me
 ## Use
 
 1. Export IFC from Archicad or Revit into `<jobs folder>/inbox/`. The skill has export steps for both.
-2. Ask Claude, for example: "Prepare my house for printing at 1:200 on the K2, with removable floors."
+2. Ask Claude, for example: "Prepare my house for printing at 1:200 on the K2, with removable floors." The scale
+   can be any from 1:20 to 1:5000, or left to Archi: "as big as fits on my printer" picks the largest scale at
+   which every part fits the bed, and "about 30 cm long" picks the scale for that size. Each plan also offers
+   the nearest standard scale.
 3. Claude stops three times: after the plan (scale and fixes), after the previews (the prepared parts), and,
    once the slicer and printer servers exist, before the print starts.
 
@@ -175,7 +179,7 @@ The server start from that config is tested; the app's own screens aren't, so me
 | Tool | What it does | Hints |
 |---|---|---|
 | `inspect_model` | Finds the newest export; lists storeys, element counts by IFC class, size in metres | read-only |
-| `plan_print` | Scales the model, lists elements under the minimum wall and openings under the minimum gap, checks bed fit, counts plates, compares scales | read-only |
+| `plan_print` | Scales the model (a given scale, the scale for `target_mm`, or with neither the largest that fits the bed), lists elements under the minimum wall and openings under the minimum gap, checks bed fit, counts plates, compares scales | read-only |
 | `prepare_model` | Drops classes, thickens thin elements, merges everything into one solid, cuts storeys and the roof into removable parts, adds a base | new files only, idempotent |
 | `check_printability` | Closed solid, through-thickness, gaps that will fuse, downward faces, pieces off the bed; pass, warn or fail per part with a thickness map | read-only |
 | `render_preview` | Axonometric, top, front, vertical section, exploded storeys, plan cuts | read-only |
@@ -195,6 +199,10 @@ Limits, set in the server's environment: `ARCHI_MAX_IFC_MB` (300), `ARCHI_MAX_TR
 - An `inbox/` folder takes fresh exports; `prepare_model` copies the export into `<job_id>/01-export/`.
 - `drop_classes` defaults per scale (resource `archi://scales`). Windows and doors are dropped at every scale,
   so openings print open.
+- Any scale from 1:20 to 1:5000 works, not only 1:100, 1:200 and 1:500 (sites: 1:100 to 1:5000). Options left
+  out take the defaults of the nearest preset on a log scale, so 1:150 behaves like 1:200 and 1:1000 like
+  1:500. `plan_print` can choose the scale itself, from the bed or from a target size, and names the nearest
+  standard scale next to it.
 - With `split_by_storey`, a roof in the top storey becomes its own part and prints as a lid.
 - `plan_print` takes the same options as `prepare_model`, so gate 1 shows exactly what will be built.
 - Thin elements grow to the target wall (1.2 mm), not the minimum (0.8 mm).
