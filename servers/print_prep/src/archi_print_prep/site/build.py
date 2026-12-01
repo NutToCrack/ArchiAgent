@@ -1,0 +1,401 @@
+"""Turn the downloaded site data into a printable solid.
+
+Two techniques, each used where it is robust:
+
+- Terrain, engraved roads and the plot groove are one height per point, drawn as a fine raster (about
+  0.1-0.2 mm per pixel on the model) and meshed as a closed heightfield. Printability is enforced on the
+  raster with grey-level morphology: an opening with a disk the size of the minimum wall removes ridges
+  and slivers, a closing with a disk the size of the minimum gap fills grooves too tight to print.
+- Buildings are vector prisms with true vertical walls: footprints merged in 2D into blocks, one prism
+  per roof height, unioned onto the terrain.
+
+Model frame: x = (E - E0) * k, y = (N - N0) * k, with (E0, N0) the centre of the area and
+k = 1000 / scale millimetres per metre. Terrain height H maps to
+z = base_mm + (H - H_min) * k * exaggeration. Buildings keep their true height above the ground.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any
+
+import manifold3d as mf
+import numpy as np
+from PIL import Image, ImageDraw
+from scipy import ndimage
+from scipy.interpolate import RegularGridInterpolator
+
+from ..config import ArchiError, Deadline
+
+LAYER_MM = 0.2
+ROAD_DEPTH_MM = 0.6  # three layers: reads clearly, prints without supports
+PARCEL_GROOVE_MM = 1.0
+MAX_PIXELS = 2_500_000  # keeps memory and time modest on an 8 GB laptop
+FINEST_PIXEL_MM = 0.1
+SIMPLIFY_MM = 0.02  # flat roofs and terraces collapse to a few triangles; nothing moves more than this
+TERRAIN_PRESETS = ("flat", "minimal", "contour", "exact")
+SMOOTHING_M = {"contour": 2.0, "minimal": 4.0, "exact": 0.7}  # Gaussian sigma on the ground, per preset
+ROAD_MODES = ("engraved", "raised", "none")
+
+
+@dataclass
+class SiteInput:
+    bbox: tuple[float, float, float, float]  # EPSG:2180
+    es: np.ndarray
+    ns: np.ndarray
+    heights: np.ndarray  # rows = northing, cols = easting, metres
+    buildings: list[dict[str, Any]]  # footprint [[E, N], ...], holes, base_h, top_h
+    roads: list[dict[str, Any]]  # width_m, line [[E, N], ...] or area
+    parcels: list[list[list[list[float]]]]  # polygons -> rings -> points
+
+
+@dataclass
+class SiteOptions:
+    scale: int
+    terrain: str = "contour"
+    contour_interval_m: float | None = None
+    vertical_exaggeration: float = 1.0
+    buildings: bool = True
+    roads: str = "engraved"
+    mark_parcel: bool = True
+    base_mm: float = 3.0
+    min_wall_mm: float = 0.8
+    min_gap_mm: float = 0.5
+
+
+@dataclass
+class TerrainInfo:
+    preset: str
+    h_min: float
+    h_max: float
+    relief_mm: float
+    interval_m: float | None = None
+    step_mm: float | None = None
+    layers_per_step: float | None = None
+    levels: int = 0
+    pixel_mm: float = 0.0
+    notes: list[str] = field(default_factory=list)
+
+
+class Frame:
+    def __init__(self, site: SiteInput, opts: SiteOptions):
+        e0, n0, e1, n1 = site.bbox
+        self.E0, self.N0 = (e0 + e1) / 2, (n0 + n1) / 2
+        self.k = 1000.0 / opts.scale
+        self.h_min = float(np.min(site.heights))
+        self.ex = opts.vertical_exaggeration
+        self.base = opts.base_mm
+
+    def xy(self, pts: np.ndarray) -> np.ndarray:
+        pts = np.asarray(pts, dtype=np.float64)
+        return np.column_stack([(pts[:, 0] - self.E0) * self.k, (pts[:, 1] - self.N0) * self.k])
+
+    def z(self, h: np.ndarray | float) -> np.ndarray:
+        return self.base + (np.asarray(h) - self.h_min) * self.k * self.ex
+
+
+def choose_interval(relief_m: float, k: float, ex: float, requested: float | None, levels_target: int
+                    ) -> tuple[float, float]:
+    """Contour interval in metres and the step it makes on the model, snapped to whole 0.2 mm layers."""
+    if requested:
+        interval = requested
+    else:
+        interval = next((c for c in (0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 50)
+                         if relief_m / c <= levels_target and c * k * ex >= 3 * LAYER_MM), 50.0)
+    step = max(round(interval * k * ex / LAYER_MM), 1) * LAYER_MM
+    return step / (k * ex), step
+
+
+def polyline_band(line: np.ndarray, width: float) -> list[np.ndarray]:
+    """Polygons covering a polyline buffered to the given width: segment rectangles plus round joints."""
+    r = width / 2
+    polys = []
+    for p, q in zip(line[:-1], line[1:]):
+        d = q - p
+        length = float(np.hypot(*d))
+        if length < 1e-9:
+            continue
+        nrm = np.array([-d[1], d[0]]) / length * r
+        polys.append(np.array([p + nrm, q + nrm, q - nrm, p - nrm]))
+    angles = np.linspace(0, 2 * math.pi, 13)[:-1]
+    circle = np.column_stack([np.cos(angles), np.sin(angles)]) * r
+    for p in line:
+        polys.append(circle + p)
+    return polys
+
+
+def _heightfield(xs: np.ndarray, ys: np.ndarray, z: np.ndarray) -> mf.Manifold:
+    """A closed solid under a height grid: top surface, four walls and a flat bottom at z = 0."""
+    ny, nx = z.shape
+    X, Y = np.meshgrid(xs, ys)
+    top = np.column_stack([X.ravel(), Y.ravel(), z.ravel()])
+    idx = np.arange(nx * ny).reshape(ny, nx)
+    a, b, c, d = idx[:-1, :-1], idx[:-1, 1:], idx[1:, 1:], idx[1:, :-1]
+    faces = [np.stack([a, b, c], -1).reshape(-1, 3), np.stack([a, c, d], -1).reshape(-1, 3)]
+    loop = np.concatenate([idx[0, :], idx[1:, -1], idx[-1, -2::-1], idx[-2:0:-1, 0]])  # anticlockwise
+    nb = len(loop)
+    bottom = top[loop].copy()
+    bottom[:, 2] = 0.0
+    b0 = nx * ny + np.arange(nb)
+    b1 = np.roll(b0, -1)
+    t0, t1 = loop, np.roll(loop, -1)
+    faces += [np.column_stack([t0, b0, b1]), np.column_stack([t0, b1, t1])]
+    center = nx * ny + nb
+    faces.append(np.column_stack([np.full(nb, center), b1, b0]))
+    verts = np.vstack([top, bottom, [[X.mean(), Y.mean(), 0.0]]])
+    mesh = mf.Mesh(vert_properties=verts.astype(np.float32), tri_verts=np.vstack(faces).astype(np.uint32))
+    man = mf.Manifold(mesh)
+    if man.status() != mf.Error.NoError:
+        raise ArchiError(f"Could not build the site surface ({man.status()}).")
+    return man
+
+
+def _disk(radius_px: float) -> np.ndarray:
+    r = max(1, int(round(radius_px)))
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    return xx * xx + yy * yy <= r * r
+
+
+class Raster:
+    """The model's footprint as a pixel grid; draws polygons given in model millimetres."""
+
+    def __init__(self, x0: float, y0: float, x1: float, y1: float, max_pixels: int = MAX_PIXELS):
+        self.res = max(FINEST_PIXEL_MM, math.sqrt((x1 - x0) * (y1 - y0) / max_pixels))
+        self.nx = int(round((x1 - x0) / self.res)) + 1
+        self.ny = int(round((y1 - y0) / self.res)) + 1
+        self.x0, self.y0 = x0, y0
+        self.xs = np.linspace(x0, x1, self.nx)
+        self.ys = np.linspace(y0, y1, self.ny)
+
+    def px(self, mm: float) -> float:
+        return mm / self.res
+
+    def coverage(self, polygons: list[np.ndarray], holes: list[np.ndarray] = (), ss: int = 4) -> np.ndarray:
+        """How much of each pixel lies inside the polygons and outside the holes, 0..1.
+
+        Drawn at ss times the resolution in a crop around the shapes, then averaged: edges that run at
+        an angle to the grid become smooth one-pixel slopes instead of a sawtooth of pixel-wide teeth.
+        """
+        out = np.zeros((self.ny, self.nx), dtype=np.float32)
+        if not polygons:
+            return out
+        pts = np.vstack(polygons)
+        c0 = max(int(np.floor((pts[:, 0].min() - self.x0) / self.res)) - 1, 0)
+        r0 = max(int(np.floor((pts[:, 1].min() - self.y0) / self.res)) - 1, 0)
+        c1 = min(int(np.ceil((pts[:, 0].max() - self.x0) / self.res)) + 2, self.nx)
+        r1 = min(int(np.ceil((pts[:, 1].max() - self.y0) / self.res)) + 2, self.ny)
+        if c1 <= c0 or r1 <= r0:
+            return out
+        img = Image.new("L", ((c1 - c0) * ss, (r1 - r0) * ss), 0)
+        draw = ImageDraw.Draw(img)
+        # pixel centres sit on grid points, so pixel (r, c) covers [c - 0.5, c + 0.5) in grid units
+        for fill, group in ((255, polygons), (0, holes)):
+            for poly in group:
+                draw.polygon([(((x - self.x0) / self.res - c0 + 0.5) * ss, ((y - self.y0) / self.res - r0 + 0.5) * ss)
+                              for x, y in poly], fill=fill)
+        a = np.asarray(img, dtype=np.float32).reshape(r1 - r0, ss, c1 - c0, ss).mean(axis=(1, 3)) / 255.0
+        out[r0:r1, c0:c1] = a
+        return out
+
+
+def _ccw(ring: np.ndarray) -> np.ndarray:
+    x, y = ring[:, 0], ring[:, 1]
+    area = np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))
+    return ring if area > 0 else ring[::-1]
+
+
+def _rect(x0: float, y0: float, x1: float, y1: float) -> mf.CrossSection:
+    return mf.CrossSection([np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])])
+
+
+def _unpinch(cs: mf.CrossSection, eps: float = 0.02) -> mf.CrossSection:
+    """Separate outlines that touch at a single point (buildings meeting corner to corner).
+
+    A pinch point extrudes to an edge shared by four faces, which no slicer or checker reads as a
+    closed solid. Shrinking and regrowing by 0.02 mm with rounded joins opens each pinch by a hair.
+    """
+    return cs.offset(-eps, mf.JoinType.Round, circular_segments=8).offset(
+        eps, mf.JoinType.Round, circular_segments=8).simplify(0.005)
+
+
+def _building_prisms(placed: list[tuple[mf.CrossSection, float]], area_in: mf.CrossSection, min_gap: float,
+                     z0: float) -> tuple[list[mf.Manifold], float]:
+    """Prisms for the buildings, joined into blocks the way a model maker would.
+
+    One prism per roof height, covering every footprint at least that tall. Footprints are merged in 2D
+    first, so neighbours sharing a party wall become one block, and the prisms nest instead of touching;
+    each higher level is inset by a hair more than the one below, so nested walls never coincide. Each
+    level is closed by half the minimum gap, so a gap too narrow to print fills up to the lower
+    neighbour's height. Prisms start inside the terrain base (z0), never on the model's bottom face.
+    Returns the prisms and the largest area filled at one level, in mm².
+    """
+    if not placed:
+        return [], 0.0
+    tops = sorted({round(top, 3) for _, top in placed})
+    half = min_gap / 2
+    inset = min(0.001, 0.05 / len(tops))
+    prisms, filled = [], 0.0
+    for i, t in enumerate(tops):
+        members = [cs for cs, top in placed if top >= t - 1e-6]
+        region = mf.CrossSection.batch_boolean(members, mf.OpType.Add)
+        before = region.area()
+        if half > 0:
+            region = region.offset(half, mf.JoinType.Miter).offset(-half, mf.JoinType.Miter)
+        region = _unpinch(region)
+        if i:
+            region = region.offset(-inset * i, mf.JoinType.Miter)
+        region = region ^ area_in
+        filled = max(filled, region.area() - before)
+        if not region.is_empty():
+            prisms.append(region.extrude(t - z0).translate([0.0, 0.0, z0]))
+    return prisms, filled
+
+
+def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline
+                     ) -> tuple[mf.Manifold, Frame, TerrainInfo, dict[str, Any]]:
+    f = Frame(site, opts)
+    xs, ys = (site.es - f.E0) * f.k, (site.ns - f.N0) * f.k
+    grid = Raster(float(xs[0]), float(ys[0]), float(xs[-1]), float(ys[-1]))
+    GY, GX = np.meshgrid(grid.ys, grid.xs, indexing="ij")
+    # generalise the terrain the way a model maker would: laser-scanned heights carry a few centimetres of
+    # noise, which on flat ground breaks contour steps into slivers
+    cell_m = float(site.es[1] - site.es[0]) if len(site.es) > 1 else 1.0
+    sigma_m = SMOOTHING_M.get(opts.terrain, 0.0)
+    heights = ndimage.gaussian_filter(site.heights, sigma=sigma_m / cell_m, mode="nearest") if sigma_m else site.heights
+    h = RegularGridInterpolator((ys, xs), heights, bounds_error=False, fill_value=None)((GY, GX))
+    h_min, h_max = float(site.heights.min()), float(site.heights.max())
+    relief = (h_max - h_min) * f.k * f.ex
+    info = TerrainInfo(opts.terrain, round(h_min, 2), round(h_max, 2), round(relief, 2),
+                       pixel_mm=round(grid.res, 3))
+    counts: dict[str, Any] = {"buildings": 0, "buildings_skipped": 0, "roads": 0, "parcel_marked": False}
+
+    # 1. terrain
+    if opts.terrain == "flat" or relief < LAYER_MM:
+        if opts.terrain != "flat":
+            info.notes.append(f"The site is flat at this scale (relief {relief:.2f} mm), so it prints as a flat "
+                              "plinth. Use vertical_exaggeration to show the slope.")
+        z = np.full(h.shape, f.base)
+    elif opts.terrain == "exact":
+        z = f.z(h)
+        info.notes.append("Smooth terrain shows layer steps on gentle slopes; slice it with variable layer height.")
+    else:
+        target = 3 if opts.terrain == "minimal" else 12
+        req = opts.contour_interval_m
+        if opts.terrain == "minimal" and not req:
+            req = max((h_max - h_min) / 3, 0.1)
+        interval, step = choose_interval(h_max - h_min, f.k, f.ex, req, target)
+        # each step rises over one pixel across the contour line, so step walls are smooth, not toothed
+        slope = np.hypot(*np.gradient(h)) + 1e-6  # metres per pixel
+        z = np.full(h.shape, f.base)
+        for level in np.arange(h_min + interval, h_max + 1e-9, interval):
+            z += step * np.clip((h - level) / slope + 0.5, 0.0, 1.0)
+        info.interval_m, info.step_mm = round(interval, 3), round(step, 2)
+        info.layers_per_step = round(step / LAYER_MM, 1)
+        info.levels = int(np.floor((h_max - h_min) / interval + 1e-9))
+    ground = z.copy()
+    deadline.check()
+
+    # 2. building footprints (vector): clipped just inside the tile, parts thinner than a wall removed
+    x0, y0, x1, y1 = float(xs[0]), float(ys[0]), float(xs[-1]), float(ys[-1])
+    area_in = _rect(x0, y0, x1, y1).offset(-0.05, mf.JoinType.Miter)  # walls never on the tile's side walls
+    ground_at = RegularGridInterpolator((grid.ys, grid.xs), ground, bounds_error=False, fill_value=None)
+    placed: list[tuple[mf.CrossSection, float]] = []
+    if opts.buildings:
+        r = opts.min_wall_mm / 2
+        for b in site.buildings:
+            rings = [f.xy(np.array(b["footprint"]))] + [f.xy(np.array(x)) for x in b.get("holes", [])]
+            inside = mf.CrossSection(rings, mf.FillRule.EvenOdd) ^ area_in  # courtyards stay open
+            kept = inside.offset(-r, mf.JoinType.Miter).offset(r, mf.JoinType.Square).simplify(0.01) ^ area_in
+            if kept.is_empty() or kept.area() < opts.min_wall_mm ** 2:
+                counts["buildings_skipped"] += 1
+                continue
+            # sit on the lowest ground under the footprint, so nothing floats
+            pts = np.vstack([np.asarray(q) for q in kept.to_polygons()])
+            pts = np.clip(np.vstack([pts, pts.mean(axis=0, keepdims=True)]), [x0, y0], [x1, y1])
+            g = float(np.min(ground_at(np.column_stack([pts[:, 1], pts[:, 0]]))))
+            placed.append((kept, g + (b["top_h"] - b["base_h"]) * f.k))
+            counts["buildings"] += 1
+        deadline.check()
+    built = np.zeros(z.shape, dtype=bool)
+    for cs, _ in placed:
+        built |= grid.coverage([np.asarray(q) for q in cs.to_polygons()]) > 0
+    clear = ndimage.uniform_filter(
+        (~ndimage.binary_dilation(built, structure=_disk(grid.px(opts.min_gap_mm)))).astype(np.float32), size=3)
+
+    # 3. roads and the plot boundary on the raster, kept clear of buildings
+    roads = np.zeros(z.shape, dtype=np.float32)
+    if opts.roads != "none" and site.roads:
+        polys = []
+        for road in site.roads:
+            if road.get("area"):
+                polys.append(f.xy(np.array(road["area"])))
+            elif road.get("line"):
+                polys += polyline_band(f.xy(np.array(road["line"])), road["width_m"] * f.k)
+            counts["roads"] += 1
+        roads = grid.coverage(polys) * clear
+    plot = np.zeros(z.shape, dtype=np.float32)
+    if opts.mark_parcel and site.parcels:
+        polys = []
+        for poly in site.parcels:
+            for ring in poly:
+                pts = f.xy(np.array(ring))
+                if not np.allclose(pts[0], pts[-1]):
+                    pts = np.vstack([pts, pts[:1]])
+                polys += polyline_band(pts, PARCEL_GROOVE_MM)
+        plot = grid.coverage(polys) * clear
+        counts["parcel_marked"] = bool((plot > 0.5).any())
+    if opts.roads == "raised":
+        z = z + ROAD_DEPTH_MM * roads * (1.0 - plot) - ROAD_DEPTH_MM * plot
+    else:
+        z = z - ROAD_DEPTH_MM * np.maximum(roads, plot)
+
+    # 4. printability of the terrain: no ridge thinner than a wall, no groove narrower than the gap
+    before = z
+    z = ndimage.grey_opening(z, footprint=_disk(grid.px(opts.min_wall_mm / 2)), mode="nearest")
+    removed = float(((before - z) > 0.05).sum()) * grid.res ** 2
+    opened = z
+    z = ndimage.grey_closing(z, footprint=_disk(grid.px(opts.min_gap_mm / 2)), mode="nearest")
+    filled = float(((z - opened) > 0.05).sum()) * grid.res ** 2
+    deadline.check()
+
+    # 5. mesh the terrain, add the buildings
+    solid = _heightfield(grid.xs, grid.ys, z).simplify(SIMPLIFY_MM)
+    prisms, gaps_closed = _building_prisms(placed, area_in, opts.min_gap_mm, z0=f.base / 2)
+    if prisms:
+        deadline.check()
+        solid = mf.Manifold.batch_boolean([solid, *prisms], mf.OpType.Add)
+        pieces = solid.decompose()
+        if len(pieces) > 1:
+            solid = max(pieces, key=lambda m: m.volume())
+    counts["thin_removed_mm2"] = round(removed, 1)
+    counts["gaps_filled_mm2"] = round(filled + gaps_closed, 1)
+    # collapse sub-micrometre slivers from the 2D offsets; nothing moves more than 0.01 mm
+    return solid.simplify(0.01), f, info, counts
+
+
+def tiles(solid: mf.Manifold, bed: tuple[float, float, float], margin: float) -> list[tuple[str, mf.Manifold]]:
+    """Split the model into the fewest equal tiles that fit the bed."""
+    bb = np.asarray(solid.bounding_box())
+    w, h = bb[3] - bb[0], bb[4] - bb[1]
+    bx, by = bed[0] - 2 * margin, bed[1] - 2 * margin
+    nx, ny = max(1, math.ceil(w / bx - 1e-9)), max(1, math.ceil(h / by - 1e-9))
+    if nx == ny == 1:
+        return [("site", solid)]
+    out = []
+    xs = np.linspace(bb[0], bb[3], nx + 1)
+    ys = np.linspace(bb[1], bb[4], ny + 1)
+    for r in range(ny):
+        for c in range(nx):
+            t = solid
+            if c > 0:
+                t = t.trim_by_plane((1.0, 0.0, 0.0), float(xs[c]))
+            if c < nx - 1:
+                t = t.trim_by_plane((-1.0, 0.0, 0.0), -float(xs[c + 1]))
+            if r > 0:
+                t = t.trim_by_plane((0.0, 1.0, 0.0), float(ys[r]))
+            if r < ny - 1:
+                t = t.trim_by_plane((0.0, -1.0, 0.0), -float(ys[r + 1]))
+            if not t.is_empty():
+                out.append((f"site-r{r + 1}c{c + 1}", t))
+    return out

@@ -1,0 +1,63 @@
+---
+name: preparing-site-models
+description: Builds 3D site models of places in Poland, with terrain, buildings and roads from GUGiK open data, for quick context views and 3D printing. Use for plot, terrain, site or urban context models.
+---
+
+# Preparing site models
+
+Turn a place in Poland into a terrain model with its buildings and roads: first as quick previews, then,
+if the user wants, as a print. Every action is an MCP tool call; this skill only decides the order.
+
+## When to use
+- The user wants to see or print a plot, a terrain, a street or a neighbourhood: "model of the site",
+  "context model", "terrain around parcel 139/1".
+- Polish requests too: "makieta terenu", "model działki z otoczeniem", "ukształtowanie terenu", "zabudowa wokół działki".
+- Early design: checking a plot's slope and neighbours before massing.
+
+Not for: printing the user's own building from Archicad or Revit (use printing-architectural-models), places
+outside Poland (GUGiK covers Poland only), or legal checks of planning rules.
+
+## Ask first (skip what the user already said)
+- Where: a parcel id (e.g. `146510_8.0503.139/1`), an address (`Warszawa, Mokotowska 50`), or a point in EPSG:2180.
+- How much around it: default is 120 m around an address or point (one 1:500 tile), or the parcel plus 40 m.
+- Scale: 1:200, 1:500 or 1:1000. Terrain: `contour` (default), `minimal`, `exact` or `flat`.
+
+## Steps
+1. Call `archi-print-prep:fetch_site_data`. The first time in a conversation, say that it sends the location to
+   GUGiK's public services. Show: area and parcel, terrain range, number of buildings and roads, warnings, and the
+   `at_scales` table (model size, tiles, terrain relief per scale).
+2. **GATE 1.** The user picks scale and terrain preset. Point out:
+   - more than one tile means gluing tiles together (no alignment pins yet);
+   - relief under 2 mm reads as flat: suggest `vertical_exaggeration` 1.5-2, or the `flat` preset;
+   - buildings taller than the bed (260 mm on a K2) cannot print at that scale.
+3. Call `archi-print-prep:build_site` with the chosen options.
+4. Call `archi-print-prep:render_preview` with views `["axo", "top"]` (add `"section"` for steep terrain), and
+   `archi-print-prep:check_printability`. Look at every image before describing it.
+   - Thin spots of a few mm² at sharp building corners or along tile seams are typical for site models; say where
+     they are and let the user decide.
+   - Gaps narrower than the printer can print are filled automatically; the build reports how much.
+5. **GATE 2.** If the user only wanted to look, stop here: the previews are the result. To print, ask for approval.
+6. Call `archi-print-prep:export_job`. It writes one 3MF per plate in the job's `02-prep/` folder. Slicing and
+   printing follow printing-architectural-models (Creality Print by hand until the slicer server exists).
+
+## For Revit, Archicad and other design software
+When the user wants the site to model on, not to print, call `archi-print-prep:export_site_model` after step 1
+(no build needed). It writes the job's `cad/` folder at real size in metres, local origin at the area centre:
+- `site.ifc`: terrain, road surfaces, context buildings, plot outline; georeferenced (EPSG:2180). Revit: Link IFC.
+  Archicad: Open or Merge.
+- `site.dxf`: 3D faces on layers TERRAIN, ROADS, BUILDINGS and the plot as a 3D polyline (layer PLOT). Use it for
+  setbacks: some programs skip IFC annotations.
+- `site.obj`: Blender, Rhino, SketchUp, FreeCAD (z up).
+- `terrain-points.csv`: x, y, z points for terrain tools that build from survey points (Revit Toposolid).
+Tell the user the origin offset from the result, and that `README.txt` in the folder repeats it.
+
+## Rules
+- Never fetch without a location the user gave or confirmed.
+- Reuse the job: `build_site` runs offline from `00-gis/` and is cheap to repeat with other options. To refresh one
+  layer, call `fetch_site_data` again with the same location and `layers=["roads"]` (for example).
+- Never start a print without an explicit yes in this conversation.
+- Data, accuracy and limits: [references/site-data.md](references/site-data.md).
+
+## Final report
+Area and parcel, scale and terrain preset, parts and plates with paths, printability per part, what was trimmed or
+filled, data sources (`archi://jobs/<job_id>/report` lists them with dates and licences).

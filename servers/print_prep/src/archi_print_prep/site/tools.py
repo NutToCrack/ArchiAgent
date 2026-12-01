@@ -1,0 +1,347 @@
+"""fetch_site_data and build_site: plain functions; server.py wraps them for MCP.
+
+A site job is a normal job folder with one more stage:
+
+    <job_id>/00-gis/    site.json, terrain.npz, buildings.json, roads.json, parcel.json, sources.json
+    <job_id>/02-prep/   part STL files and manifest.json, readable by check_printability,
+                        render_preview and export_job like any other job
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from .. import prep
+from ..config import ArchiError, Deadline, env_limits, jobs_dir, printer_profile
+from ..core import ToolOutput, _rel
+from ..jobs import JOB_ID_RE, PREP_DIR, job_dir
+from ..meshutil import fit_on_bed
+from ..report import write_report
+from . import services
+from .build import ROAD_MODES, TERRAIN_PRESETS, SiteInput, SiteOptions, build_site_solid, tiles
+from .geo import in_poland
+
+SITE_SCALES = (200, 500, 1000)
+MAX_SIDE_M = 1500.0
+MIN_SIDE_M = 20.0
+BED_MARGIN_MM = 5.0
+GIS_DIR = "00-gis"
+LAYERS = ("terrain", "buildings", "roads", "parcel")
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower().translate(str.maketrans("ąćęłńóśźż", "acelnoszz"))).strip("-")[:30]
+
+
+def _gis(job_id: str) -> Path:
+    path = job_dir(job_id) / GIS_DIR
+    if not (path / "site.json").is_file():
+        raise ArchiError(f"Job {job_id} has no site data. Run fetch_site_data first.")
+    return path
+
+
+def _at_scales(width_m: float, height_m: float, relief_m: float, bed: list[float]) -> dict[str, Any]:
+    out = {}
+    for s in SITE_SCALES:
+        k = 1000.0 / s
+        w, h = width_m * k, height_m * k
+        nx = max(1, math.ceil(w / (bed[0] - 2 * BED_MARGIN_MM) - 1e-9))
+        ny = max(1, math.ceil(h / (bed[1] - 2 * BED_MARGIN_MM) - 1e-9))
+        out[f"1:{s}"] = {"size_mm": [round(w), round(h)], "tiles": nx * ny, "relief_mm": round(relief_m * k, 1)}
+    return out
+
+
+# ----------------------------------------------------------------------------- fetch
+
+
+def fetch_site_data(parcel_id: str | None = None, address: str | None = None, point: list[float] | None = None,
+                    bbox: list[float] | None = None, size_m: float | None = None, margin_m: float = 40.0,
+                    layers: list[str] | None = None, printer_profile_id: str = "creality-k2-0.4") -> ToolOutput:
+    given = [x is not None for x in (parcel_id, address, point, bbox)]
+    if sum(given) != 1:
+        raise ArchiError("Give exactly one of parcel_id, address, point [easting, northing] or bbox "
+                         "[min_e, min_n, max_e, max_n] (EPSG:2180).")
+    layers = list(layers or LAYERS)
+    bad = [x for x in layers if x not in LAYERS]
+    if bad:
+        raise ArchiError(f"Unknown layer(s) {', '.join(bad)}. Use any of: {', '.join(LAYERS)}.")
+    prof = printer_profile(printer_profile_id)
+    dl = Deadline(env_limits().max_seconds, "fetch_site_data")
+    warnings: list[str] = []
+    parcel = None
+    label = ""
+
+    if parcel_id:
+        parcel = services.parcel_by_id(parcel_id.strip())
+        label = f"parcel {parcel.number}, {parcel.commune}"
+    elif address:
+        e, n, label = services.geocode(address)
+        point = [e, n]
+    if point is not None:
+        e, n = float(point[0]), float(point[1])
+        if not in_poland(e, n):
+            raise ArchiError(f"Point {e:.0f}, {n:.0f} is outside Poland in EPSG:2180 (easting first, then northing).")
+        if "parcel" in layers:
+            try:
+                parcel = services.parcel_at(e, n)
+            except ArchiError as exc:
+                warnings.append(f"No parcel at the point: {exc}")
+        label = label or f"point {e:.0f} {n:.0f}"
+    if parcel is not None and (bbox is None and point is None):
+        rings = np.vstack([ring for poly in parcel.polygons for ring in poly])
+        e, n = (rings.min(axis=0) + rings.max(axis=0)) / 2
+
+    if bbox is not None:
+        e0, n0, e1, n1 = map(float, bbox)
+        label = label or "area"
+    elif size_m:
+        e0, n0, e1, n1 = e - size_m / 2, n - size_m / 2, e + size_m / 2, n + size_m / 2
+    elif parcel is not None:
+        rings = np.vstack([ring for poly in parcel.polygons for ring in poly])
+        (pe0, pn0), (pe1, pn1) = rings.min(axis=0), rings.max(axis=0)
+        e0, n0, e1, n1 = pe0 - margin_m, pn0 - margin_m, pe1 + margin_m, pn1 + margin_m
+    else:
+        side = 120.0  # one 1:500 tile on a 260 mm bed, with room for the bed margins
+        e0, n0, e1, n1 = e - side / 2, n - side / 2, e + side / 2, n + side / 2
+    w, h = e1 - e0, n1 - n0
+    if not (MIN_SIDE_M <= w <= MAX_SIDE_M and MIN_SIDE_M <= h <= MAX_SIDE_M):
+        raise ArchiError(f"The area is {w:.0f} x {h:.0f} m. Keep each side between {MIN_SIDE_M:.0f} and "
+                         f"{MAX_SIDE_M:.0f} m; use size_m or margin_m to change it.")
+    if not (in_poland(e0, n0) and in_poland(e1, n1)):
+        raise ArchiError("The area is outside Poland. Site data comes from GUGiK, which covers Poland only.")
+    area = (round(e0, 2), round(n0, 2), round(e1, 2), round(n1, 2))
+
+    digest = hashlib.sha256(json.dumps(area).encode()).hexdigest()[:8]
+    job_id = f"site-{_slug(label) or 'area'}-{digest}"
+    if not JOB_ID_RE.match(job_id):
+        job_id = f"site-{digest}"
+    gis = jobs_dir() / job_id / GIS_DIR
+    gis.mkdir(parents=True, exist_ok=True)
+    cache = jobs_dir() / "_cache"
+    pkgs = services.building_packages(area) if {"buildings", "roads"} & set(layers) else []
+    counties = [p["teryt"] for p in pkgs]
+    src_file = gis / "sources.json"
+    # layers not asked for keep what an earlier fetch of the same area saved
+    sources: dict[str, Any] = json.loads(src_file.read_text(encoding="utf-8")) if src_file.is_file() else {}
+    now = services.stamp()
+
+    def keep(name: str, default: Any) -> Any:
+        path = gis / name
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else default
+
+    side = max(w, h)
+    resolution = 1.0 if side <= 400 else 2.0 if side <= 800 else 4.0
+    if "terrain" in layers or not (gis / "terrain.npz").is_file():
+        es, ns, grid = services.terrain_grid(area, resolution, dl)
+        np.savez_compressed(gis / "terrain.npz", es=es, ns=ns, heights=grid.astype(np.float32))
+        sources["terrain"] = {**services.SOURCES["terrain"], "fetched": now, "resolution_m": resolution}
+    else:
+        t = np.load(gis / "terrain.npz")
+        grid, resolution = t["heights"], float(t["es"][1] - t["es"][0])
+
+    buildings: list[dict[str, Any]] = keep("buildings.json", [])
+    if "buildings" in layers:
+        found, _ = services.buildings_in(area, cache / "budynki3d", dl, pkgs)
+        buildings = [{"id": b.id, "footprint": b.footprint.round(3).tolist(),
+                      "holes": [h.round(3).tolist() for h in (b.holes or [])], "base_h": round(b.base_h, 2),
+                      "top_h": round(b.top_h, 2), "source": b.source} for b in found]
+        sources["buildings"] = {**services.SOURCES["buildings"], "fetched": now,
+                                "packages": [p["county"] for p in pkgs]}
+        if not pkgs:
+            warnings.append("GUGiK has no 3D building package for this area.")
+    (gis / "buildings.json").write_text(json.dumps(buildings), encoding="utf-8")
+
+    roads: list[dict[str, Any]] = keep("roads.json", [])
+    if "roads" in layers:
+        try:
+            found_roads = services.roads_in(area, counties, cache / "bdot10k", dl)
+            roads = [{"id": r.id, "kind": r.kind, "name": r.name, "surface": r.surface, "width_m": r.width_m,
+                      "width_source": r.width_source, "line": r.line.round(3).tolist()} for r in found_roads]
+            sources["roads"] = {**services.SOURCES["roads"], "fetched": now, "counties": counties}
+        except ArchiError as exc:
+            warnings.append(str(exc))
+    (gis / "roads.json").write_text(json.dumps(roads, ensure_ascii=False), encoding="utf-8")
+
+    parcel_data = keep("parcel.json", None)
+    if parcel is not None and "parcel" in layers:
+        parcel_data = {"id": parcel.id, "number": parcel.number, "region": parcel.region, "commune": parcel.commune,
+                       "county": parcel.county,
+                       "polygons": [[ring.round(3).tolist() for ring in poly] for poly in parcel.polygons]}
+        sources["parcel"] = {**services.SOURCES["parcel"], "fetched": now}
+    (gis / "parcel.json").write_text(json.dumps(parcel_data, ensure_ascii=False), encoding="utf-8")
+    src_file.write_text(json.dumps(sources, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    site = {"job_id": job_id, "label": label, "crs": "EPSG:2180", "height_datum": "PL-KRON86-NH",
+            "bbox": list(area), "size_m": [round(w, 1), round(h, 1)], "fetched": now, "layers": layers,
+            "warnings": warnings}
+    (gis / "site.json").write_text(json.dumps(site, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    heights = [b["top_h"] - b["base_h"] for b in buildings]
+    parcel_area = None
+    if parcel is not None:
+        from .geo import ring_area
+
+        parcel_area = round(sum(abs(ring_area(p[0])) - sum(abs(ring_area(r)) for r in p[1:])
+                                for p in parcel.polygons), 1)
+    data = {
+        "job_id": job_id,
+        "label": label,
+        "bbox": list(area),
+        "size_m": [round(w, 1), round(h, 1)],
+        "parcel": {"id": parcel.id, "number": parcel.number, "area_m2": parcel_area} if parcel else None,
+        "terrain": {"min_h": round(float(grid.min()), 2), "max_h": round(float(grid.max()), 2),
+                    "resolution_m": resolution},
+        "buildings": {"count": len(buildings),
+                      "height_m": [round(min(heights), 1), round(max(heights), 1)] if heights else []},
+        "roads": {"count": len(roads), "width_measured": sum(r["width_source"] == "measured" for r in roads)},
+        "at_scales": _at_scales(w, h, float(grid.max() - grid.min()), prof["bed_mm"]),
+        "sources": sorted(sources),
+        "warnings": warnings,
+        "folder": _rel(gis),
+    }
+    summary = (f"{label}: {w:.0f} x {h:.0f} m, terrain {data['terrain']['min_h']}–{data['terrain']['max_h']} m, "
+               f"{len(buildings)} buildings, {len(roads)} roads" + (f", parcel {parcel.number}" if parcel else "")
+               + (f". {len(warnings)} warning(s)." if warnings else "."))
+    return ToolOutput(data, summary, job_id=job_id)
+
+
+# ----------------------------------------------------------------------------- build
+
+
+def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
+    site = json.loads((gis / "site.json").read_text(encoding="utf-8"))
+    t = np.load(gis / "terrain.npz")
+    parcel = json.loads((gis / "parcel.json").read_text(encoding="utf-8"))
+    return site, SiteInput(
+        bbox=tuple(site["bbox"]),
+        es=t["es"].astype(np.float64), ns=t["ns"].astype(np.float64), heights=t["heights"].astype(np.float64),
+        buildings=json.loads((gis / "buildings.json").read_text(encoding="utf-8")),
+        roads=json.loads((gis / "roads.json").read_text(encoding="utf-8")),
+        parcels=parcel["polygons"] if parcel else [],
+    )
+
+
+def build_site(job_id: str, scale: int, printer_profile_id: str, terrain: str = "contour",
+               contour_interval_m: float | None = None, vertical_exaggeration: float = 1.0,
+               buildings: bool = True, roads: str = "engraved", mark_parcel: bool = True,
+               base_mm: float = 3.0) -> ToolOutput:
+    if scale not in SITE_SCALES:
+        raise ArchiError(f"Site models print at 1:200, 1:500 or 1:1000, not 1:{scale}.")
+    if terrain not in TERRAIN_PRESETS:
+        raise ArchiError(f"terrain must be one of {', '.join(TERRAIN_PRESETS)}, not '{terrain}'.")
+    if roads not in ROAD_MODES:
+        raise ArchiError(f"roads must be one of {', '.join(ROAD_MODES)}, not '{roads}'.")
+    if not 1.0 <= vertical_exaggeration <= 3.0:
+        raise ArchiError("vertical_exaggeration must be between 1.0 and 3.0.")
+    if not 1.0 <= base_mm <= 20.0:
+        raise ArchiError("base_mm must be between 1 and 20 mm; a site model always needs a base.")
+    prof = printer_profile(printer_profile_id)
+    gis = _gis(job_id)
+    site_meta, site = _load(gis)
+    dl = Deadline(env_limits().max_seconds, "build_site")
+    opts = SiteOptions(scale=scale, terrain=terrain, contour_interval_m=contour_interval_m,
+                       vertical_exaggeration=vertical_exaggeration, buildings=buildings, roads=roads,
+                       mark_parcel=mark_parcel, base_mm=base_mm, min_wall_mm=float(prof["min_wall_mm"]),
+                       min_gap_mm=float(prof["min_gap_mm"]))
+    solid, frame, info, counts = build_site_solid(site, opts, dl)
+
+    out = job_dir(job_id) / PREP_DIR
+    out.mkdir(parents=True, exist_ok=True)
+    prep._clear_outputs(out)
+    bed = tuple(prof["bed_mm"])
+    issues = list(info.notes)
+    pieces = tiles(solid, bed, BED_MARGIN_MM)
+    if len(pieces) > 1:
+        issues.append(f"The model is split into {len(pieces)} tiles. They have no alignment pins yet; "
+                      "line them up on a board and glue along the edges.")
+    parts = []
+    for i, (name, man) in enumerate(pieces, start=1):
+        dl.check()
+        tm = prep.manifold_to_trimesh(man)
+        part_name = f"part-{i:02d}-{name}"
+        path = out / f"{part_name}.stl"
+        tm.export(path)
+        size = (tm.bounds[1] - tm.bounds[0]).tolist()
+        fit = fit_on_bed(tm.vertices[:, :2], size[2], bed, BED_MARGIN_MM)
+        parts.append({"name": part_name, "file": path.name, "storeys": ["site"],
+                      "size_mm": [round(v, 1) for v in size], "triangles": int(len(tm.faces)),
+                      "volume_cm3": round(float(man.volume()) / 1000.0, 2), "bodies": len(man.decompose()),
+                      "z_offset_mm": 0.0, "fits_bed": bool(fit["fits"]), "bed_rotation_deg": fit["rotation_deg"]})
+        if not fit["fits"]:
+            issues.append(f"{part_name} is {size[2]:.0f} mm tall and does not fit the {bed[2]} mm bed height.")
+    if counts.get("thin_removed_mm2", 0) > 0.5:
+        issues.append(f"Parts thinner than {prof['min_wall_mm']} mm were trimmed away ({counts['thin_removed_mm2']} mm² "
+                      "seen from above: narrow wings, ridges between grooves, slivers).")
+    if counts.get("gaps_filled_mm2", 0) > 0.5:
+        issues.append(f"Gaps narrower than {prof['min_gap_mm']} mm were filled ({counts['gaps_filled_mm2']} mm² seen "
+                      "from above), since they would close up in the print anyway.")
+    if counts["buildings_skipped"]:
+        issues.append(f"{counts['buildings_skipped']} buildings were too small to print at 1:{scale} and were left out.")
+    issues += site_meta.get("warnings", [])
+    sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
+
+    options = {"scale": scale, "printer_profile": prof["id"], "terrain": terrain,
+               "contour_interval_m": contour_interval_m, "vertical_exaggeration": vertical_exaggeration,
+               "buildings": buildings, "roads": roads, "mark_parcel": mark_parcel, "base_mm": base_mm}
+    manifest = {
+        "kind": "site",
+        "job_id": job_id,
+        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "scale": scale,
+        "printer_profile": prof,
+        "options": options,
+        "mm_per_m": frame.k,
+        "origin_m": [frame.E0, frame.N0, frame.h_min],
+        "site": {"label": site_meta["label"], "bbox": site_meta["bbox"], "size_m": site_meta["size_m"],
+                 "crs": site_meta["crs"], "height_datum": site_meta["height_datum"],
+                 "terrain": info.__dict__, "counts": counts, "sources": sources},
+        "parts": parts,
+        "issues": issues,
+    }
+    prep.write_json(out / "manifest.json", manifest)
+    report = write_report(out)
+    data = {
+        "job_id": job_id,
+        "parts": [{"name": p["name"], "path": _rel(out / p["file"]), "size_mm": p["size_mm"],
+                   "fits_bed": p["fits_bed"]} for p in parts],
+        "terrain": {k: v for k, v in info.__dict__.items() if k != "notes"},
+        "buildings": counts["buildings"],
+        "roads": counts["roads"],
+        "parcel_marked": counts["parcel_marked"],
+        "issues": issues,
+        "report_path": _rel(report),
+    }
+    step = f", steps of {info.step_mm} mm every {info.interval_m} m" if info.step_mm else ""
+    summary = (f"Site {job_id} at 1:{scale}: {len(parts)} part(s), {terrain} terrain{step}, "
+               f"{counts['buildings']} buildings, {counts['roads']} roads.")
+    return ToolOutput(data, summary, job_id=job_id)
+
+
+# ----------------------------------------------------------------------------- export for design software
+
+CAD_DIR = "cad"
+
+
+def export_site_model(job_id: str, formats: list[str] | None = None) -> ToolOutput:
+    from . import cad
+
+    gis = _gis(job_id)
+    site_meta, site = _load(gis)
+    sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
+    out = job_dir(job_id) / CAD_DIR
+    result = cad.export(site, out, site_meta["label"], list(formats or cad.FORMATS), sources)
+    data = {"job_id": job_id, "folder": _rel(out),
+            "paths": [_rel(out / name) for name in result.pop("files")], **result}
+    e0, n0 = result["origin_2180"]
+    summary = (f"Exported {site_meta['label']} at real size in metres to {out}: "
+               f"{result['buildings']} buildings, terrain on a {result['terrain_resolution_m']:g} m grid, "
+               f"local origin E {e0:.0f} N {n0:.0f} (EPSG:2180).")
+    return ToolOutput(data, summary, job_id=job_id)
