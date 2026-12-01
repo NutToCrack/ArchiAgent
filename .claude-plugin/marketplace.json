@@ -1,0 +1,12 @@
+{
+  "name": "archi-tools",
+  "owner": { "name": "Karol Orzechowski" },
+  "description": "Archi: from an Archicad or Revit model to a printed architectural scale model",
+  "plugins": [
+    {
+      "name": "archi",
+      "source": "./",
+      "description": "Archicad and Revit to a printed scale model on Creality"
+    }
+  ]
+}

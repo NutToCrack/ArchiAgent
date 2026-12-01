@@ -1,0 +1,32 @@
+{
+  "name": "archi",
+  "displayName": "Archi",
+  "version": "0.1.0",
+  "description": "Prepare Archicad and Revit models for 3D printing on Creality printers",
+  "author": { "name": "Karol Orzechowski" },
+  "mcpServers": {
+    "archi-print-prep": {
+      "command": "uvx",
+      "args": ["--python", "3.12", "--from", "${CLAUDE_PLUGIN_ROOT}/servers/print_prep", "archi-print-prep"],
+      "env": { "ARCHI_JOBS_DIR": "${user_config.jobs_dir}" }
+    }
+  },
+  "userConfig": {
+    "jobs_dir": {
+      "type": "string",
+      "title": "Jobs folder",
+      "description": "Where Archi keeps exports, prepared parts and sliced files"
+    },
+    "printer_url": {
+      "type": "string",
+      "title": "Printer address",
+      "description": "Moonraker URL, for example http://192.168.1.50:7125"
+    },
+    "printer_api_key": {
+      "type": "string",
+      "title": "Moonraker API key",
+      "description": "Leave empty if Moonraker has no auth",
+      "sensitive": true
+    }
+  }
+}
