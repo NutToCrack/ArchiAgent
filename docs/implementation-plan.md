@@ -249,8 +249,11 @@ What changed from the plan:
   requests.
 - **Buildings:** LoD1 county packages (5–50 MB), cached. LoD2 is not used yet; Warsaw's LoD2 dates from 2012.
 - **Geometry:** a hybrid. Terrain, grooves and the plot line are a height raster with grey-level morphology for
-  printability, meshed as a closed heightfield. Buildings are vector prisms per roof height. Pure vector
-  booleans left touching shells and slivers in dense blocks.
+  printability, meshed as a closed heightfield. Buildings are vector prisms per roof height, nested only
+  within groups of buildings closer than the minimum gap (0.3.1). Pure vector booleans left touching shells and
+  slivers in dense blocks. Nesting across the whole site grew with the square of the building count and
+  stalled a 1,300-building area at 1:2000. A 2.5D raster of the buildings was tried and dropped: it was fast, but
+  walls came out striped even at 0.1 mm pixels.
 
 Still open:
 

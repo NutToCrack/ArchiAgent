@@ -133,6 +133,61 @@ def test_courtyard_and_party_walls(site_job):
     assert roof(-25) - roof(-35) == pytest.approx(3 * k, abs=0.05)
 
 
+def _square(x: float, y: float, side: float = 4.0):
+    import manifold3d as mf
+
+    return mf.CrossSection([np.array([[x, y], [x + side, y], [x + side, y + side], [x, y + side]], float)])
+
+
+def test_buildings_closer_than_the_gap_form_a_group():
+    from archi_print_prep.site.build import _groups
+
+    party_wall = [_square(0, 0), _square(4, 0)]
+    near = _square(8.3, 0)  # 0.3 mm away: closer than the 0.5 mm gap, so the gap fills
+    alone = _square(14, 0)  # 1.7 mm away: free-standing
+    groups = sorted(sorted(g) for g in _groups([*party_wall, near, alone], 0.5))
+    assert groups == [[0, 1, 2], [3]]
+
+
+def test_free_standing_buildings_are_one_prism_each():
+    """Nesting stays inside groups, so geometry grows with the number of buildings, not with its square."""
+    from archi_print_prep.site.build import _building_prisms
+
+    area = _square(-1000, -1000, 2000)
+    # 300 houses 6 mm apart, every roof at a different height, as on sloping ground
+    placed = [(_square(10.0 * (i % 20), 10.0 * (i // 20)), 5.0 + 0.0137 * i) for i in range(300)]
+    prisms, _ = _building_prisms(placed, area, 0.5, 1.0, Deadline(60, "test"))
+    assert len(prisms) == 300
+    # nesting every house into every lower roof would need about 45,000 footprints: some 2 million triangles
+    assert sum(p.num_tri() for p in prisms) < 300 * 100
+    tops = [p.bounding_box()[5] for p in prisms]
+    assert all(abs(t / 0.2 - round(t / 0.2)) < 1e-6 for t in tops)  # roofs on whole 0.2 mm layers
+
+
+def test_build_site_refuses_a_union_too_big(site_job, monkeypatch):
+    monkeypatch.setenv("ARCHI_MAX_TRIANGLES", "50")
+    with pytest.raises(ArchiError, match="ARCHI_MAX_TRIANGLES"):
+        build_site(site_job, 500, "creality-k2-0.4", terrain="flat")
+
+
+def test_deadline_stops_a_cancelled_call():
+    import threading
+
+    from archi_print_prep import config
+
+    cancelled = threading.Event()
+    config.set_cancel_event(cancelled)
+    try:
+        deadline = Deadline(60, "build_site")
+    finally:
+        config.set_cancel_event(None)
+    deadline.check()
+    cancelled.set()
+    with pytest.raises(ArchiError, match="cancelled"):
+        deadline.check()
+    assert Deadline(60, "other thread").cancel is None
+
+
 def test_tiles_when_bigger_than_bed(site_job):
     data = build_site(site_job, 200, "creality-k2-0.4", terrain="flat").data
     assert len(data["parts"]) == 9  # 120 m at 1:200 is 600 mm; 250 mm of usable bed needs 3 x 3 tiles

@@ -1,7 +1,7 @@
 {
   "name": "archi",
   "displayName": "Archi",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Prepare Archicad and Revit models for 3D printing on Creality printers",
   "author": { "name": "Karol Orzechowski" },
   "mcpServers": {

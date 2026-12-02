@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 import time
 from typing import Annotated, Any, Callable, Literal
 
 import anyio
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
@@ -206,21 +208,59 @@ class ExportOut(BaseModel):
 # ----------------------------------------------------------------------------- shared wrapper
 
 
+HEARTBEAT_S = 15.0  # Claude Code stops waiting after 30 minutes with neither a reply nor a progress update
+
+
 async def _run(tool: str, args: dict[str, Any], fn: Callable[..., core.ToolOutput],
-               model: type[BaseModel]) -> CallToolResult:
+               model: type[BaseModel], ctx: Context | None = None) -> CallToolResult:
+    """Run a tool in a worker thread. While it works, send a progress update every HEARTBEAT_S so the client
+    keeps waiting; if the client cancels or gives up, the work stops at its next deadline check."""
     start = time.monotonic()
     log_job = args.get("job_id")
+    cancel = threading.Event()
+    done = anyio.Event()
+    result: dict[str, Any] = {}
+
+    def work() -> core.ToolOutput:
+        config.set_cancel_event(cancel)
+        try:
+            return fn(**args)
+        finally:
+            config.set_cancel_event(None)
+
+    async def worker() -> None:
+        try:
+            result["out"] = await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
+        except Exception as exc:  # noqa: BLE001 - reported below
+            result["exc"] = exc
+        finally:
+            done.set()
+
     try:
-        out = await anyio.to_thread.run_sync(lambda: fn(**args))
-    except ArchiError as exc:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(worker)
+            while not done.is_set():
+                with anyio.move_on_after(HEARTBEAT_S):
+                    await done.wait()
+                if not done.is_set() and ctx is not None:
+                    seconds = time.monotonic() - start
+                    try:
+                        await ctx.report_progress(seconds, message=f"{tool}: working, {seconds:.0f} s")
+                    except Exception:  # noqa: BLE001 - a lost update must not stop the work
+                        pass
+    finally:
+        cancel.set()  # stops a cancelled call at its next deadline check; harmless after a normal finish
+    exc = result.get("exc")
+    if isinstance(exc, ArchiError):
         append_log(log_job, {"tool": tool, "args": args, "ok": False, "error": str(exc),
                              "seconds": round(time.monotonic() - start, 2)})
         raise ToolError(str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001 - report, don't crash the server
+    if exc is not None:  # report, don't crash the server
         append_log(log_job, {"tool": tool, "args": args, "ok": False, "error": repr(exc),
                              "seconds": round(time.monotonic() - start, 2)})
         raise ToolError(f"{tool} failed unexpectedly ({type(exc).__name__}: {exc}). "
                         "This is a bug in archi-print-prep; the call is logged in the jobs folder.") from exc
+    out = result["out"]
     structured = model.model_validate(out.data).model_dump(mode="json")
     append_log(out.job_id or log_job, {"tool": tool, "args": args, "ok": True, "summary": out.summary,
                                        "seconds": round(time.monotonic() - start, 2)})
@@ -253,10 +293,11 @@ JobId = Annotated[str, Field(description="Job id returned by prepare_model")]
 async def inspect_model(
     path: Annotated[str | None, Field(
         description="IFC file inside ARCHI_JOBS_DIR. Leave out to use the newest export")] = None,
+    ctx: Context | None = None,
 ) -> Annotated[CallToolResult, InspectOut]:
     """Lists storeys, element counts by IFC class and the overall size in metres of an IFC export.
     With no path, finds the newest .ifc in the jobs folder; found=false means there is no export yet."""
-    return await _run("inspect_model", {"path": path}, core.inspect_model, InspectOut)
+    return await _run("inspect_model", {"path": path}, core.inspect_model, InspectOut, ctx)
 
 
 @mcp.tool(name="plan_print", title="Plan a print", annotations=READ_ONLY)
@@ -275,6 +316,7 @@ async def plan_print(
     target_mm: Annotated[float | None, Field(ge=20, le=3000, description=(
         "Instead of a scale: the model's longest side in mm, e.g. 300 for a 30 cm model. The plan picks the "
         "scale"))] = None,
+    ctx: Context | None = None,
 ) -> Annotated[CallToolResult, PlanOut]:
     """Scales the model, lists every element under the printer's minimum wall, checks that each part
     fits the bed and counts plates. The scale can be given, follow from target_mm, or be left to the plan:
@@ -283,7 +325,7 @@ async def plan_print(
     args = {"path": path, "scale": scale, "printer_profile": printer_profile, "split_by_storey": split_by_storey,
             "drop_classes": drop_classes, "drop_guids": drop_guids, "storeys": storeys,
             "thin_policy": thin_policy, "base_mm": base_mm, "target_mm": target_mm}
-    return await _run("plan_print", args, core.plan_print, PlanOut)
+    return await _run("plan_print", args, core.plan_print, PlanOut, ctx)
 
 
 @mcp.tool(name="prepare_model", title="Prepare a model for printing", annotations=WRITES_NEW)
@@ -298,6 +340,7 @@ async def prepare_model(
     storeys: Storeys = None,
     thin_policy: ThinPolicy = None,
     base_mm: BaseMm = 3.0,
+    ctx: Context | None = None,
 ) -> Annotated[CallToolResult, PrepareOut]:
     """Turns an exported IFC model into printable parts at a scale: drops interiors and MEP, thickens thin
     walls, merges everything into one solid, cuts it into storeys and adds a base. Writes new files in the
@@ -305,15 +348,15 @@ async def prepare_model(
     args = {"source_path": source_path, "scale": scale, "printer_profile": printer_profile,
             "split_by_storey": split_by_storey, "drop_classes": drop_classes, "drop_guids": drop_guids,
             "storeys": storeys, "thin_policy": thin_policy, "base_mm": base_mm}
-    return await _run("prepare_model", args, core.prepare_model, PrepareOut)
+    return await _run("prepare_model", args, core.prepare_model, PrepareOut, ctx)
 
 
 @mcp.tool(name="check_printability", title="Check printability", annotations=READ_ONLY)
-async def check_printability(job_id: JobId) -> Annotated[CallToolResult, CheckOut]:
+async def check_printability(job_id: JobId, ctx: Context | None = None) -> Annotated[CallToolResult, CheckOut]:
     """Checks each prepared part: closed solid, through-thickness against the minimum wall, gaps that will
     fuse, faces that need support, pieces that don't touch the bed. Returns pass, warn or fail per part and
     a thickness map image. Writes only printability.json and the image in the job folder."""
-    return await _run("check_printability", {"job_id": job_id}, core.check_printability, CheckOut)
+    return await _run("check_printability", {"job_id": job_id}, core.check_printability, CheckOut, ctx)
 
 
 @mcp.tool(name="render_preview", title="Render previews", annotations=READ_ONLY)
@@ -321,17 +364,18 @@ async def render_preview(
     job_id: JobId,
     views: Annotated[list[Literal["axo", "top", "front", "section", "exploded", "plans"]] | None, Field(
         description="Views to render. Default: axo, top, section")] = None,
+    ctx: Context | None = None,
 ) -> Annotated[CallToolResult, PreviewOut]:
     """Renders small PNG previews of the prepared parts: axonometric, top, front, a vertical section,
     exploded storeys or plan cuts per part. Writes only the images in the job's previews folder."""
-    return await _run("render_preview", {"job_id": job_id, "views": views}, core.render_preview, PreviewOut)
+    return await _run("render_preview", {"job_id": job_id, "views": views}, core.render_preview, PreviewOut, ctx)
 
 
 @mcp.tool(name="export_job", title="Export plates", annotations=WRITES_NEW)
-async def export_job(job_id: JobId) -> Annotated[CallToolResult, ExportOut]:
+async def export_job(job_id: JobId, ctx: Context | None = None) -> Annotated[CallToolResult, ExportOut]:
     """Lays the prepared parts out on the printer bed and writes one 3MF per plate
     (02-prep/plate-1.3mf, ...), ready for the slicer."""
-    return await _run("export_job", {"job_id": job_id}, core.export_job, ExportOut)
+    return await _run("export_job", {"job_id": job_id}, core.export_job, ExportOut, ctx)
 
 
 # ----------------------------------------------------------------------------- site models
@@ -390,6 +434,7 @@ async def fetch_site_data(
     layers: Annotated[list[Literal["terrain", "buildings", "roads", "parcel"]] | None, Field(
         description="What to download. Default: all. Layers not listed keep what an earlier fetch saved")] = None,
     printer_profile: Profile = None,
+    ctx: Context | None = None,
 ) -> Annotated[CallToolResult, FetchSiteOut]:
     """Downloads a site in Poland into a job's 00-gis folder: terrain heights (GUGiK 1 m elevation model),
     buildings with laser-scanned heights (GUGiK LoD1), carriageways with measured widths (BDOT10k) and the
@@ -400,7 +445,7 @@ async def fetch_site_data(
             "margin_m": margin_m, "layers": layers, "printer_profile_id": printer_profile}
     from .site.tools import fetch_site_data as fn
 
-    return await _run("fetch_site_data", args, fn, FetchSiteOut)
+    return await _run("fetch_site_data", args, fn, FetchSiteOut, ctx)
 
 
 @mcp.tool(name="build_site", title="Build a site model", annotations=WRITES_NEW)
@@ -421,6 +466,7 @@ async def build_site(
         description="Carriageways as 0.6 mm grooves (default), raised strips, or not shown")] = "engraved",
     mark_parcel: Annotated[bool, Field(description="Engrave the plot boundary as a 1 mm groove")] = True,
     base_mm: Annotated[float, Field(ge=1, le=20, description="Base thickness under the lowest terrain")] = 3.0,
+    ctx: Context | None = None,
 ) -> Annotated[CallToolResult, BuildSiteOut]:
     """Builds a printable site model from the job's 00-gis data: terrain in the chosen preset, buildings joined
     into blocks, engraved roads and plot boundary, on a base; split into tiles when larger than the bed.
@@ -430,7 +476,7 @@ async def build_site(
             "buildings": buildings, "roads": roads, "mark_parcel": mark_parcel, "base_mm": base_mm}
     from .site.tools import build_site as fn
 
-    return await _run("build_site", args, fn, BuildSiteOut)
+    return await _run("build_site", args, fn, BuildSiteOut, ctx)
 
 
 class ExportSiteOut(BaseModel):
@@ -451,6 +497,7 @@ async def export_site_model(
     job_id: Annotated[str, Field(description="Job id returned by fetch_site_data")],
     formats: Annotated[list[Literal["ifc", "dxf", "obj", "csv"]] | None, Field(
         description="Files to write. Default: all four")] = None,
+    ctx: Context | None = None,
 ) -> Annotated[CallToolResult, ExportSiteOut]:
     """Writes the site at real size, in metres, for design software: terrain, road surfaces, context buildings
     and the plot outline. IFC4 (georeferenced, for Revit, Archicad, FreeCAD, Bonsai), DXF with 3D faces, OBJ,
@@ -458,7 +505,7 @@ async def export_site_model(
     README.txt. Writes into the job's cad/ folder. Runs offline from 00-gis."""
     from .site.tools import export_site_model as fn
 
-    return await _run("export_site_model", {"job_id": job_id, "formats": formats}, fn, ExportSiteOut)
+    return await _run("export_site_model", {"job_id": job_id, "formats": formats}, fn, ExportSiteOut, ctx)
 
 
 # ----------------------------------------------------------------------------- resources

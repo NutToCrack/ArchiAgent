@@ -7,7 +7,7 @@ Two techniques, each used where it is robust:
   raster with grey-level morphology: an opening with a disk the size of the minimum wall removes ridges
   and slivers, a closing with a disk the size of the minimum gap fills grooves too tight to print.
 - Buildings are vector prisms with true vertical walls: footprints merged in 2D into blocks, one prism
-  per roof height, unioned onto the terrain.
+  per roof height within each group of touching buildings, unioned onto the terrain.
 
 Model frame: x = (E - E0) * k, y = (N - N0) * k, with (E0, N0) the centre of the area and
 k = 1000 / scale millimetres per metre. Terrain height H maps to
@@ -220,40 +220,78 @@ def _unpinch(cs: mf.CrossSection, eps: float = 0.02) -> mf.CrossSection:
         eps, mf.JoinType.Round, circular_segments=8).simplify(0.005)
 
 
+def _groups(regions: list[mf.CrossSection], gap: float) -> list[list[int]]:
+    """Indices of footprints closer to each other than the gap, directly or through neighbours."""
+    grown = [cs.offset(gap / 2 + 1e-3, mf.JoinType.Miter) for cs in regions]
+    bb = np.array([g.bounds() for g in grown]).reshape(-1, 4)  # x0, y0, x1, y1
+    order = np.argsort(bb[:, 0], kind="stable")
+    starts = bb[order, 0]
+    parent = list(range(len(regions)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for k, i in enumerate(order):
+        # boxes that start before this one ends along x, then overlap it along y, then really touch it
+        cand = order[k + 1:np.searchsorted(starts, bb[i, 2], side="right")]
+        cand = cand[(bb[cand, 1] <= bb[i, 3]) & (bb[i, 1] <= bb[cand, 3])]
+        for j in cand:
+            if root(i) != root(j) and not (grown[i] ^ grown[j]).is_empty():
+                parent[root(i)] = root(j)
+    groups: dict[int, list[int]] = {}
+    for i in range(len(regions)):
+        groups.setdefault(root(i), []).append(i)
+    return list(groups.values())
+
+
 def _building_prisms(placed: list[tuple[mf.CrossSection, float]], area_in: mf.CrossSection, min_gap: float,
-                     z0: float) -> tuple[list[mf.Manifold], float]:
+                     z0: float, deadline: Deadline | None = None) -> tuple[list[mf.Manifold], float]:
     """Prisms for the buildings, joined into blocks the way a model maker would.
 
-    One prism per roof height, covering every footprint at least that tall. Footprints are merged in 2D
-    first, so neighbours sharing a party wall become one block, and the prisms nest instead of touching;
-    each higher level is inset by a hair more than the one below, so nested walls never coincide. Each
-    level is closed by half the minimum gap, so a gap too narrow to print fills up to the lower
-    neighbour's height. Prisms start inside the terrain base (z0), never on the model's bottom face.
+    Buildings closer than the minimum gap form a group, such as a terrace or a block with party walls; a
+    free-standing building is a group of one. Within a group there is one prism per roof height, covering
+    every footprint of the group at least that tall. Footprints are merged in 2D first, so neighbours sharing a
+    party wall become one block, and the prisms nest instead of touching; each higher level is inset by a hair
+    more than the one below, so nested walls never coincide. Each level is closed by half the minimum gap, so
+    a gap too narrow to print fills up to the lower neighbour's height. Roofs are rounded to whole print
+    layers, which is as fine as the printer goes. Prisms start inside the terrain base (z0), never on the
+    model's bottom face.
+
+    Nesting only within groups keeps the geometry in proportion to the number of buildings. Nesting every
+    building into every lower roof height of the whole site grew with its square: 1,300 buildings gave 59
+    million triangles, and a 3D union too big to finish.
     Returns the prisms and the largest area filled at one level, in mm².
     """
     if not placed:
         return [], 0.0
-    tops = sorted({round(top, 3) for _, top in placed})
+    placed = [(cs, round(top / LAYER_MM) * LAYER_MM) for cs, top in placed]
     half = min_gap / 2
-    inset = min(0.001, 0.05 / len(tops))
     prisms, filled = [], 0.0
-    for i, t in enumerate(tops):
-        members = [cs for cs, top in placed if top >= t - 1e-6]
-        region = mf.CrossSection.batch_boolean(members, mf.OpType.Add)
-        before = region.area()
-        if half > 0:
-            region = region.offset(half, mf.JoinType.Miter).offset(-half, mf.JoinType.Miter)
-        region = _unpinch(region)
-        if i:
-            region = region.offset(-inset * i, mf.JoinType.Miter)
-        region = region ^ area_in
-        filled = max(filled, region.area() - before)
-        if not region.is_empty():
-            prisms.append(region.extrude(t - z0).translate([0.0, 0.0, z0]))
+    for members in _groups([cs for cs, _ in placed], min_gap):
+        if deadline:
+            deadline.check()
+        group = [placed[i] for i in members]
+        tops = sorted({round(top, 3) for _, top in group})
+        inset = min(0.001, 0.05 / len(tops))
+        for i, t in enumerate(tops):
+            region = mf.CrossSection.batch_boolean([cs for cs, top in group if top >= t - 1e-6], mf.OpType.Add)
+            before = region.area()
+            if half > 0:
+                region = region.offset(half, mf.JoinType.Miter).offset(-half, mf.JoinType.Miter)
+            region = _unpinch(region)
+            if i:
+                region = region.offset(-inset * i, mf.JoinType.Miter)
+            region = region ^ area_in
+            filled = max(filled, region.area() - before)
+            if not region.is_empty():
+                prisms.append(region.extrude(t - z0).translate([0.0, 0.0, z0]))
     return prisms, filled
 
 
-def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline
+def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max_triangles: int | None = None
                      ) -> tuple[mf.Manifold, Frame, TerrainInfo, dict[str, Any]]:
     f = Frame(site, opts)
     xs, ys = (site.es - f.E0) * f.k, (site.ns - f.N0) * f.k
@@ -361,9 +399,16 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline
 
     # 5. mesh the terrain, add the buildings
     solid = _heightfield(grid.xs, grid.ys, z).simplify(SIMPLIFY_MM)
-    prisms, gaps_closed = _building_prisms(placed, area_in, opts.min_gap_mm, z0=f.base / 2)
+    prisms, gaps_closed = _building_prisms(placed, area_in, opts.min_gap_mm, f.base / 2, deadline)
     if prisms:
         deadline.check()
+        # the union runs in one native call that no deadline can interrupt: refuse one that is too big
+        triangles = sum(p.num_tri() for p in prisms)
+        if max_triangles and triangles > max_triangles:
+            raise ArchiError(
+                f"The {len(placed)} buildings would need {triangles:,} triangles, more than the "
+                f"{max_triangles:,} Archi joins in one go. Use a smaller area or a smaller scale (a larger "
+                "denominator), leave buildings out, or raise ARCHI_MAX_TRIANGLES.")
         solid = mf.Manifold.batch_boolean([solid, *prisms], mf.OpType.Add)
         pieces = solid.decompose()
         if len(pieces) > 1:

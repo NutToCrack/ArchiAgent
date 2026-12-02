@@ -3,10 +3,13 @@
 import json
 import os
 import sys
+import threading
+import time
 
 import anyio
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from pydantic import BaseModel
 
 TOOLS = {"inspect_model", "plan_print", "prepare_model", "check_printability", "render_preview", "export_job",
          "fetch_site_data", "build_site", "export_site_model"}
@@ -33,6 +36,7 @@ def test_tools_resources_and_calls(jobs):
             assert tool.annotations.destructive_hint is False, name
             assert tool.annotations.open_world_hint == (name in ONLINE), name
             assert tool.description
+            assert "ctx" not in tool.input_schema.get("properties", {}), name
         plan_schema = tools["plan_print"].input_schema
         assert {"scale", "target_mm"} <= set(plan_schema["properties"])
         assert plan_schema["required"] == ["path"]  # no scale: the plan picks the largest that fits the bed
@@ -62,3 +66,62 @@ def test_tools_resources_and_calls(jobs):
     job = anyio.run(_session, jobs, run)
     log = (jobs / job / "log.jsonl").read_text(encoding="utf-8").splitlines()
     assert {json.loads(line)["tool"] for line in log} >= {"prepare_model", "render_preview"}
+
+
+class _Out(BaseModel):
+    job_id: str
+
+
+class _Ctx:
+    """Stands in for the request context: records progress updates."""
+
+    def __init__(self):
+        self.updates = []
+
+    async def report_progress(self, progress, total=None, message=None):
+        self.updates.append((progress, message))
+
+
+def test_long_calls_send_progress(jobs, monkeypatch):
+    """Claude Code stops waiting after 30 minutes of silence; a working tool keeps telling it so."""
+    from archi_print_prep import server
+    from archi_print_prep.core import ToolOutput
+
+    monkeypatch.setattr(server, "HEARTBEAT_S", 0.05)
+    ctx = _Ctx()
+
+    def slow():
+        time.sleep(0.4)
+        return ToolOutput({"job_id": "x"}, "done")
+
+    res = anyio.run(server._run, "build_site", {}, slow, _Out, ctx)
+    assert res.content[0].text == "done"
+    assert len(ctx.updates) >= 3
+    assert all(m.startswith("build_site: working") for _, m in ctx.updates)
+    progress = [p for p, _ in ctx.updates]
+    assert all(a < b for a, b in zip(progress, progress[1:]))  # MCP wants each update higher than the last
+
+
+def test_a_cancelled_call_stops_working(jobs, monkeypatch):
+    """When the client cancels or gives up, the worker thread stops at its next deadline check."""
+    from archi_print_prep import server
+    from archi_print_prep.config import ArchiError, Deadline
+
+    stopped = threading.Event()
+
+    def endless():
+        deadline = Deadline(30, "endless")
+        try:
+            while True:
+                deadline.check()
+                time.sleep(0.01)
+        except ArchiError:
+            stopped.set()
+            raise
+
+    async def call_then_give_up():
+        with anyio.move_on_after(0.2):
+            await server._run("endless", {}, endless, _Out, _Ctx())
+
+    anyio.run(call_then_give_up)
+    assert stopped.wait(5)

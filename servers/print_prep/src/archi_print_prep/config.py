@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import threading
 import time
 from dataclasses import dataclass
 from functools import lru_cache
@@ -53,20 +54,31 @@ def env_limits() -> Limits:
     )
 
 
-class Deadline:
-    """Run-time limit. Long loops call check() so a call can't run forever."""
+_call = threading.local()
 
-    def __init__(self, seconds: float, what: str):
+
+def set_cancel_event(event: threading.Event | None) -> None:
+    """Called by the server in the worker thread of a tool call: Deadlines made in this thread also stop when
+    the event is set, which the server does when the client cancels or stops waiting for the call."""
+    _call.cancel = event
+
+
+class Deadline:
+    """Run-time limit. Long loops call check() so a call can't run forever, or on after it was cancelled."""
+
+    def __init__(self, seconds: float, what: str,
+                 hint: str = "Print fewer storeys, drop more element classes, or raise ARCHI_MAX_SECONDS."):
         self.end = time.monotonic() + seconds
         self.seconds = seconds
         self.what = what
+        self.hint = hint
+        self.cancel: threading.Event | None = getattr(_call, "cancel", None)
 
     def check(self) -> None:
+        if self.cancel is not None and self.cancel.is_set():
+            raise ArchiError(f"{self.what} was stopped because the call was cancelled.")
         if time.monotonic() > self.end:
-            raise ArchiError(
-                f"{self.what} took longer than {self.seconds:.0f} s and was stopped. "
-                "Print fewer storeys, drop more element classes, or raise ARCHI_MAX_SECONDS."
-            )
+            raise ArchiError(f"{self.what} took longer than {self.seconds:.0f} s and was stopped. {self.hint}")
 
 
 DEFAULT_JOBS_DIR = Path.home() / "Archi" / "jobs"

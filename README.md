@@ -59,7 +59,9 @@ How it's built:
 - **Terrain, grooves and the plot line:** a fine height raster, filtered with grey-level morphology so nothing is
   thinner than the minimum wall and no groove is narrower than the minimum gap. It's then meshed as a closed
   heightfield, so it's watertight and one piece by construction.
-- **Buildings:** vertical prisms merged into blocks (one prism per roof height), unioned on top.
+- **Buildings:** vertical prisms, unioned on top. Buildings that touch or nearly touch merge into blocks, with one
+  nested prism per roof height inside each block. Free-standing buildings are one prism each, so a dense area of
+  1,300 buildings builds in seconds. Roofs are rounded to whole 0.2 mm layers.
 
 Known limits:
 
@@ -213,8 +215,10 @@ Resources: `archi://printers` (built-in profiles plus the user's own from `print
 the user's printer is marked `"default": true`), `archi://scales` (defaults per scale), `archi://settings`
 (language of the files, printer, jobs folder), `archi://jobs/{job_id}/report`.
 
-Limits, set in the server's environment: `ARCHI_MAX_IFC_MB` (300), `ARCHI_MAX_TRIANGLES` (3,000,000),
-`ARCHI_MAX_SECONDS` (900). Paths outside `ARCHI_JOBS_DIR` are refused.
+Limits, set in the server's environment: `ARCHI_MAX_IFC_MB` (300), `ARCHI_MAX_TRIANGLES` (3,000,000, also the
+most building triangles `build_site` joins onto the terrain), `ARCHI_MAX_SECONDS` (900). Paths outside
+`ARCHI_JOBS_DIR` are refused. A call that runs long sends a progress update every 15 s, so Claude keeps
+waiting. A call Claude cancels stops at its next check instead of running on.
 
 ## Decisions that differ from the spec
 

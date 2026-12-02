@@ -292,12 +292,14 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
                          f"{prof['name']}; Archi builds up to {MAX_TILES}. "
                          + (f"Use 1:{largest} or a larger denominator, or a smaller area." if largest
                             else "Fetch a smaller area."))
-    dl = Deadline(env_limits().max_seconds, "build_site")
+    limits = env_limits()
+    dl = Deadline(limits.max_seconds, "build_site",
+                  "Use a smaller area or a smaller scale (a larger denominator), or raise ARCHI_MAX_SECONDS.")
     opts = SiteOptions(scale=scale, terrain=terrain, contour_interval_m=contour_interval_m,
                        vertical_exaggeration=vertical_exaggeration, buildings=buildings, roads=roads,
                        mark_parcel=mark_parcel, base_mm=base_mm, min_wall_mm=float(prof["min_wall_mm"]),
                        min_gap_mm=float(prof["min_gap_mm"]))
-    solid, frame, info, counts = build_site_solid(site, opts, dl)
+    solid, frame, info, counts = build_site_solid(site, opts, dl, limits.max_triangles)
 
     out = job_dir(job_id) / PREP_DIR
     out.mkdir(parents=True, exist_ok=True)
