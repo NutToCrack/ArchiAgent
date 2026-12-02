@@ -22,9 +22,9 @@ into `<jobs folder>/_cache/`; later fetches in the same county are fast. Cached 
   Neighbours that share a party wall merge into one block; gaps between buildings narrower than the minimum gap
   are filled up to the lower roof. Dense areas build in seconds: a 1,300-building area at 1:2000 takes under 10 s.
 - Tiles are cut so no strip thinner than a wall is left along a seam: buildings that barely cross a seam are
-  trimmed back from it. Where a wall crosses a seam at an angle, the tip of the cut can stay just under the
-  minimum wall, so check_printability may mark a tile red for a few mm² along its seams. Tell the user that
-  these spots are small cut tips, not broken geometry.
+  trimmed back from it, and walls crossing a seam at an angle end square to it. In dense areas a few tiles can
+  still keep 2-4 mm² just under the minimum wall near a seam, and check_printability marks them red. Tell the
+  user these are small spots at the cut, not broken geometry.
 - Roads are 0.6 mm grooves (three 0.2 mm layers), kept at least one minimum gap away from buildings.
 - Contour steps are whole 0.2 mm layers. At 1:500 a 0.5 m contour is a 1 mm step.
 

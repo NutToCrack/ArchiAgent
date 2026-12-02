@@ -63,15 +63,16 @@ How it's built:
   nested prism per roof height inside each block. Free-standing buildings are one prism each, so a dense area of
   1,300 buildings builds in seconds. Roofs are rounded to whole 0.2 mm layers.
 - **Tile seams:** placed before anything is built. A building that crosses a seam by less than a wall is
-  trimmed back from it, and the terrain filter treats each tile's edges as edges, so a cut doesn't leave a strip
-  too thin to print.
+  trimmed back from it. Where a wall crosses a seam at an angle, the building ends square to the seam instead
+  of in a thin wedge. The terrain gets the same rule along each tile's edges, after the other filters so none
+  can undo it. A cut doesn't leave a strip too thin to print.
 
 Known limits:
 
 - LoD1 has one flat roof per building.
 - Tiles have no alignment pins.
-- Where a building wall crosses a tile seam at an angle, the tip the cut leaves can stay just under the
-  minimum wall. That's usually 1–5 mm² per tile, enough for `check_printability` to mark the tile red.
+- In dense areas a few tiles can keep 2–4 mm² of surface just under the minimum wall near a seam, enough
+  for `check_printability` to mark them red. The other tiles stay under its 2 mm² limit.
 - Poland only, 20–1500 m per side.
 
 Details are in [site-data.md](skills/preparing-site-models/references/site-data.md).

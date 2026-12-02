@@ -220,6 +220,49 @@ def _rect(x0: float, y0: float, x1: float, y1: float) -> mf.CrossSection:
 
 
 SEAM_CLEARANCE_MM = 0.05  # as at the outer edges: a trimmed building's wall never lies on a tile's side wall
+EDGE_PASSES = 20  # at most, for the tile-edge rule on the ground to settle
+SQUASH = 50.0  # see _open_along
+
+
+def _open(cs: mf.CrossSection, r: float) -> mf.CrossSection:
+    """Remove whatever is narrower than 2r, keeping square corners square."""
+    if cs.is_empty():
+        return cs
+    return cs.offset(-r, mf.JoinType.Miter).offset(r, mf.JoinType.Miter) ^ cs
+
+
+def _open_along(cs: mf.CrossSection, axis: int, length: float) -> mf.CrossSection:
+    """Remove what reaches less than length along one axis (0 = x, 1 = y), measured in straight lines.
+
+    Squashed SQUASH times along the axis, a round opening of radius length / 2 / SQUASH works like a flat
+    one: in real size a 0.8 mm by 0.016 mm ellipse that must fit inside the outline. A wall-thick piece
+    keeps its corners; the tip of a wedge, where straight lines across it are short, goes.
+    """
+    sx, sy = (1 / SQUASH, 1.0) if axis == 0 else (1.0, 1 / SQUASH)
+    r = length / 2 / SQUASH
+    squashed = cs.scale((sx, sy))
+    opened = squashed.offset(-r, mf.JoinType.Round, circular_segments=8).offset(r, mf.JoinType.Round,
+                                                                               circular_segments=8)
+    return opened.scale((1 / sx, 1 / sy)) ^ cs
+
+
+def _square_off(piece: mf.CrossSection, cell: tuple[float, float, float, float], seam_sides: tuple[bool, ...],
+                min_wall: float) -> mf.CrossSection:
+    """Square off a tile's piece of a building where it meets a seam.
+
+    Where a wall crosses a seam at an angle, the cut leaves a wedge whose tip is thinner than a wall. Within a
+    wall's width of each seam side of the cell, every straight line across the seam must reach a wall's width
+    into the building, or that part goes: the piece then ends in a short face square to the seam.
+    seam_sides: (left, bottom, right, top), True where that side of the cell is a seam.
+    """
+    x0, y0, x1, y1 = cell
+    big = 1e4
+    bands = [(0, _rect(x0, -big, x0 + min_wall, big)), (1, _rect(-big, y0, big, y0 + min_wall)),
+             (0, _rect(x1 - min_wall, -big, x1, big)), (1, _rect(-big, y1 - min_wall, big, y1))]
+    for (axis, band), is_seam in zip(bands, seam_sides):
+        if is_seam and not piece.is_empty():
+            piece = (piece - band) + (_open_along(piece, axis, min_wall) ^ band)
+    return piece
 
 
 def _trim_at_seams(cs: mf.CrossSection, xs: np.ndarray, ys: np.ndarray, min_wall: float) -> mf.CrossSection:
@@ -227,10 +270,11 @@ def _trim_at_seams(cs: mf.CrossSection, xs: np.ndarray, ys: np.ndarray, min_wall
 
     Where a building crosses a seam by less than the minimum wall, even along part of the seam (a corner of a
     rotated block, a wing), the cut would leave a strip on that tile too thin to print. So each tile's piece
-    keeps SEAM_CLEARANCE_MM back from the seam, as at the model's outer edge, and loses whatever is narrower
-    than a wall. A building well across a seam keeps both pieces, and the gap between them closes again with
-    the other gaps under the minimum gap (see _building_prisms), so it is simply cut there. A building
-    narrower than a wall on every tile is left as it was, for the printability check to report.
+    keeps SEAM_CLEARANCE_MM back from the seam, as at the model's outer edge, loses whatever is narrower than
+    a wall, and is squared off where a wall crosses the seam at an angle. A building well across a seam keeps
+    both pieces, and the gap between them closes again with the other gaps under the minimum gap (see
+    _building_prisms), so it is simply cut there. A building narrower than a wall on every tile is left as it
+    was, for the printability check to report.
     """
     if cs.is_empty():  # its bounds would span everything
         return cs
@@ -245,12 +289,15 @@ def _trim_at_seams(cs: mf.CrossSection, xs: np.ndarray, ys: np.ndarray, min_wall
     pieces = []
     for i in range(len(ex) - 1):
         for j in range(len(ey) - 1):
-            cell = _rect(ex[i] + (c if i else 0.0), ey[j] + (c if j else 0.0),
-                         ex[i + 1] - (c if i < len(ex) - 2 else 0.0), ey[j + 1] - (c if j < len(ey) - 2 else 0.0))
-            piece = cs ^ cell
+            seam_sides = (i > 0, j > 0, i < len(ex) - 2, j < len(ey) - 2)  # left, bottom, right, top
+            cell = (ex[i] + (c if seam_sides[0] else 0.0), ey[j] + (c if seam_sides[1] else 0.0),
+                    ex[i + 1] - (c if seam_sides[2] else 0.0), ey[j + 1] - (c if seam_sides[3] else 0.0))
+            piece = cs ^ _rect(*cell)
             if piece.is_empty():
                 continue
-            wide = piece.offset(-r, mf.JoinType.Miter).offset(r, mf.JoinType.Miter) ^ piece
+            wide = _open(piece, r)
+            for _ in range(2):  # squaring off can leave a fin across the seam narrower than a wall: open again
+                wide = _open(_square_off(wide, cell, seam_sides, min_wall), r)
             if not wide.is_empty():
                 pieces.append(wide)
     return mf.CrossSection.batch_boolean(pieces, mf.OpType.Add) if pieces else cs
@@ -271,6 +318,30 @@ def _open_at_edges(z: np.ndarray, n: int) -> np.ndarray:
                        ((slice(0, n), slice(None)), down), ((slice(-n, None), slice(None)), down)):
         out[sl] = np.minimum(out[sl], opened[sl])
     return out
+
+
+def _printable_ground(z: np.ndarray, wall_r_px: float, gap_r_px: float, cols: list[int], rows: list[int]
+                      ) -> tuple[np.ndarray, int, int]:
+    """Ground with no ridge thinner than a wall and no groove narrower than the gap, and, per tile along its
+    edges, no strip that the cut leaves thinner than a wall. Returns it and the pixels lowered and raised.
+
+    The edge rule goes last: it only lowers ground, and ground it lowers at a seam looks like a groove that
+    filling would raise again.
+    """
+    opened = ndimage.grey_opening(z, footprint=_disk(wall_r_px), mode="nearest")
+    closed = ndimage.grey_closing(opened, footprint=_disk(gap_r_px), mode="nearest")
+    n = 2 * max(1, int(round(wall_r_px))) + 1
+    out = closed
+    # lowering a seam line can leave the neighbouring tile a short strip in turn: repeat until nothing changes
+    # (each pass only lowers, so it settles; a few passes in practice)
+    for _ in range(EDGE_PASSES):
+        nxt = _per_tile(lambda b: _open_at_edges(b, n), out, cols, rows)
+        settled = np.abs(nxt - out).max() < 1e-9
+        out = nxt
+        if settled:
+            break
+    lowered = int((((z - opened) > 0.05) | ((closed - out) > 0.05)).sum())
+    return out, lowered, int(((closed - opened) > 0.05).sum())
 
 
 def _per_tile(fn, z: np.ndarray, cols: list[int], rows: list[int]) -> np.ndarray:
@@ -475,16 +546,10 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     else:
         z = z - ROAD_DEPTH_MM * np.maximum(roads, plot)
 
-    # 4. printability of the terrain: no ridge thinner than a wall, no groove narrower than the gap. Then per
-    # tile, along its edges: no strip of ground that the cut leaves thinner than a wall
-    before = z
-    z = ndimage.grey_opening(z, footprint=_disk(grid.px(opts.min_wall_mm / 2)), mode="nearest")
-    n = 2 * max(1, int(round(grid.px(opts.min_wall_mm / 2)))) + 1
-    z = _per_tile(lambda b: _open_at_edges(b, n), z, cols, rows)
-    removed = float(((before - z) > 0.05).sum()) * grid.res ** 2
-    opened = z
-    z = ndimage.grey_closing(z, footprint=_disk(grid.px(opts.min_gap_mm / 2)), mode="nearest")
-    filled = float(((z - opened) > 0.05).sum()) * grid.res ** 2
+    # 4. printability of the terrain
+    z, removed_px, filled_px = _printable_ground(z, grid.px(opts.min_wall_mm / 2), grid.px(opts.min_gap_mm / 2),
+                                                 cols, rows)
+    removed, filled = removed_px * grid.res ** 2, filled_px * grid.res ** 2
     deadline.check()
 
     # 5. mesh the terrain, add the buildings

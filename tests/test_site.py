@@ -177,7 +177,7 @@ def test_buildings_barely_crossing_a_seam_are_trimmed_back():
     assert b[1] == pytest.approx(10.0 + SEAM_CLEARANCE_MM) and b[3] == pytest.approx(14.7)
     # well across: both pieces print; the hair between them closes again with the other narrow gaps
     across = _trim_at_seams(_square(5, 0, 10), seam, none, 0.8)
-    assert across.area() == pytest.approx(100.0 - 10 * 2 * SEAM_CLEARANCE_MM)
+    assert across.area() == pytest.approx(100.0 - 10 * 2 * SEAM_CLEARANCE_MM, abs=0.02)
     assert len(across.decompose()) == 2
     # narrower than a wall on both sides: left as it was, for the printability check to report
     assert _trim_at_seams(_square(9.7, 0, 0.6), seam, none, 0.8).area() == pytest.approx(0.36)
@@ -190,6 +190,23 @@ def test_buildings_barely_crossing_a_seam_are_trimmed_back():
     # a building entirely outside the area arrives empty, and stays so
     empty = _square(0, 0) ^ _square(50, 50)
     assert _trim_at_seams(empty, seam, seam, 0.8).is_empty()
+
+
+def test_a_wall_crossing_a_seam_at_an_angle_ends_square():
+    """The wedge a slanting wall leaves at a seam would taper below a wall; its tip goes."""
+    import manifold3d as mf
+
+    from archi_print_prep.site.build import _rect, _square_off
+
+    t = np.tan(np.radians(15))
+    wedge = mf.CrossSection([np.array([[0, 0], [0, 10], [-10 * t, 10]])])  # left of a seam side at x = 0
+    out = _square_off(wedge, (-20.0, -20.0, 0.0, 20.0), (False, False, True, False), 0.8)
+    for y in np.arange(0.05, 10, 0.1):  # every straight line in from the seam reaches a wall deep, or nothing
+        row = out ^ _rect(-20, y, 0, y + 1e-3)
+        assert row.is_empty() or -row.bounds()[0] >= 0.79, y
+    assert out.bounds()[1] == pytest.approx(0.8 / t, abs=0.05)  # the tip ends where the wedge is a wall wide
+    rect = _rect(-5, 0, 0, 4)  # a building square to the seam keeps its shape
+    assert _square_off(rect, (-20.0, -20.0, 0.0, 20.0), (False, False, True, False), 0.8).area() == pytest.approx(20, abs=0.01)
 
 
 def test_terrain_filters_treat_seams_as_edges():
@@ -218,11 +235,54 @@ def test_no_thin_strips_where_tiles_are_cut(jobs):
     # at 1:200 the 120 m site is three tiles across, with seams 20 m either side of the centre
     buildings.append({"id": "b7", "footprint": _box(E0 + 10, N0 - 58, 10.1, 8), "holes": [], "base_h": 110.0,
                       "top_h": 120.0, "source": "synthetic"})
+    # and a 12 x 6 m block turned 20 degrees, across the same seam: its walls cross it at an angle
+    a = np.radians(20)
+    corners = np.array([[-6, -3], [6, -3], [6, 3], [-6, 3]]) @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]])
+    buildings.append({"id": "b8", "footprint": (corners + [E0 + 21, N0 - 40]).tolist(), "holes": [], "base_h": 110.0,
+                      "top_h": 120.0, "source": "synthetic"})
     (gis / "buildings.json").write_text(json.dumps(buildings), encoding="utf-8")
     data = build_site(job, 200, "creality-k2-0.4", terrain="flat", roads="none", mark_parcel=False).data
-    assert len(data["parts"]) == 9 and data["buildings"] == 7
+    assert len(data["parts"]) == 9 and data["buildings"] == 8
     parts = core.check_printability(job).data["parts"]
     assert sum(p["thin_area_mm2"] for p in parts) < 1.0, [(p["name"], p["thin_area_mm2"]) for p in parts]
+    # the check measures from the middle of each triangle and can miss a thin tip on a big one, so measure the
+    # tiles themselves: halfway up the buildings, every straight line in from the seam at x = 100 mm reaches
+    # a wall's width into a building, or doesn't meet one
+    import trimesh
+
+    from archi_print_prep.jobs import prep_dir
+    from archi_print_prep.render import mesh_to_manifold
+    from archi_print_prep.site.build import _rect
+
+    short = []
+    for name, inward in (("part-02-site-r1c2", -1), ("part-03-site-r1c3", 1)):  # left and right of the seam
+        section = mesh_to_manifold(trimesh.load_mesh(prep_dir(job) / f"{name}.stl")).slice(28.0)
+        for y in np.arange(-295.0, -160.0, 0.05):
+            strip = _rect(100.0 + min(0, 5 * inward), y, 100.0 + max(0, 5 * inward), y + 0.01)
+            for run in (section ^ strip).decompose():
+                b = run.bounds()
+                if min(abs(b[0] - 100.0), abs(b[2] - 100.0)) < 0.1:  # starts at the seam
+                    reach = b[2] - b[0]
+                    if reach < 0.76:
+                        short.append((name, round(float(y), 2), round(reach, 3)))
+    assert not short, short[:10]
+
+
+def test_no_filter_undoes_the_edge_rule():
+    """On rough ground, the printable ground already meets the tile-edge rule: nothing after it raised a strip
+    along a seam again (filling grooves once did, at the dips the edge rule leaves at seams)."""
+    from scipy import ndimage
+
+    from archi_print_prep.site.build import _open_at_edges, _per_tile, _printable_ground
+
+    rng = np.random.default_rng(7)
+    cols, rows = [0, 60, 120, 180], [0, 60, 119]
+    for _ in range(5):
+        z = ndimage.gaussian_filter(rng.normal(size=(120, 181)), 1.5) * 8 + 10
+        out, _, _ = _printable_ground(z, 2.0, 1.25, cols, rows)
+        again = _per_tile(lambda b: _open_at_edges(b, 5), out, cols, rows)
+        assert np.abs(again - out).max() < 1e-9
+        assert (out <= z + 1e-9).sum() > 0.5 * z.size  # still the same ground, not flattened
 
 
 def test_build_site_refuses_a_union_too_big(site_job, monkeypatch):
