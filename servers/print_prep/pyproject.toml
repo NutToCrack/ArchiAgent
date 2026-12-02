@@ -1,6 +1,6 @@
 [project]
 name = "archi-print-prep"
-version = "0.3.1"
+version = "0.3.2"
 description = "MCP server that turns Archicad and Revit IFC exports into printable scale-model parts"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

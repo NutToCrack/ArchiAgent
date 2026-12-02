@@ -63,6 +63,7 @@ class SiteOptions:
     base_mm: float = 3.0
     min_wall_mm: float = 0.8
     min_gap_mm: float = 0.5
+    tile_mm: tuple[float, float] | None = None  # usable bed per tile; None builds one piece
 
 
 @dataclass
@@ -159,12 +160,20 @@ def _disk(radius_px: float) -> np.ndarray:
 
 
 class Raster:
-    """The model's footprint as a pixel grid; draws polygons given in model millimetres."""
+    """The model's footprint as a pixel grid; draws polygons given in model millimetres.
 
-    def __init__(self, x0: float, y0: float, x1: float, y1: float, max_pixels: int = MAX_PIXELS):
-        self.res = max(FINEST_PIXEL_MM, math.sqrt((x1 - x0) * (y1 - y0) / max_pixels))
-        self.nx = int(round((x1 - x0) / self.res)) + 1
-        self.ny = int(round((y1 - y0) / self.res)) + 1
+    With divisions (tiles across, tiles down), each tile gets a whole number of pixels, so every tile seam
+    runs exactly along a column or row of grid points.
+    """
+
+    def __init__(self, x0: float, y0: float, x1: float, y1: float, max_pixels: int = MAX_PIXELS,
+                 divisions: tuple[int, int] = (1, 1)):
+        res = max(FINEST_PIXEL_MM, math.sqrt((x1 - x0) * (y1 - y0) / max_pixels))
+        dx, dy = divisions
+        self.nx = dx * max(1, math.ceil((x1 - x0) / res / dx - 1e-9)) + 1
+        self.ny = dy * max(1, math.ceil((y1 - y0) / res / dy - 1e-9)) + 1
+        self.rx, self.ry = (x1 - x0) / (self.nx - 1), (y1 - y0) / (self.ny - 1)
+        self.res = (self.rx + self.ry) / 2
         self.x0, self.y0 = x0, y0
         self.xs = np.linspace(x0, x1, self.nx)
         self.ys = np.linspace(y0, y1, self.ny)
@@ -182,10 +191,10 @@ class Raster:
         if not polygons:
             return out
         pts = np.vstack(polygons)
-        c0 = max(int(np.floor((pts[:, 0].min() - self.x0) / self.res)) - 1, 0)
-        r0 = max(int(np.floor((pts[:, 1].min() - self.y0) / self.res)) - 1, 0)
-        c1 = min(int(np.ceil((pts[:, 0].max() - self.x0) / self.res)) + 2, self.nx)
-        r1 = min(int(np.ceil((pts[:, 1].max() - self.y0) / self.res)) + 2, self.ny)
+        c0 = max(int(np.floor((pts[:, 0].min() - self.x0) / self.rx)) - 1, 0)
+        r0 = max(int(np.floor((pts[:, 1].min() - self.y0) / self.ry)) - 1, 0)
+        c1 = min(int(np.ceil((pts[:, 0].max() - self.x0) / self.rx)) + 2, self.nx)
+        r1 = min(int(np.ceil((pts[:, 1].max() - self.y0) / self.ry)) + 2, self.ny)
         if c1 <= c0 or r1 <= r0:
             return out
         img = Image.new("L", ((c1 - c0) * ss, (r1 - r0) * ss), 0)
@@ -193,7 +202,7 @@ class Raster:
         # pixel centres sit on grid points, so pixel (r, c) covers [c - 0.5, c + 0.5) in grid units
         for fill, group in ((255, polygons), (0, holes)):
             for poly in group:
-                draw.polygon([(((x - self.x0) / self.res - c0 + 0.5) * ss, ((y - self.y0) / self.res - r0 + 0.5) * ss)
+                draw.polygon([(((x - self.x0) / self.rx - c0 + 0.5) * ss, ((y - self.y0) / self.ry - r0 + 0.5) * ss)
                               for x, y in poly], fill=fill)
         a = np.asarray(img, dtype=np.float32).reshape(r1 - r0, ss, c1 - c0, ss).mean(axis=(1, 3)) / 255.0
         out[r0:r1, c0:c1] = a
@@ -208,6 +217,74 @@ def _ccw(ring: np.ndarray) -> np.ndarray:
 
 def _rect(x0: float, y0: float, x1: float, y1: float) -> mf.CrossSection:
     return mf.CrossSection([np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])])
+
+
+SEAM_CLEARANCE_MM = 0.05  # as at the outer edges: a trimmed building's wall never lies on a tile's side wall
+
+
+def _trim_at_seams(cs: mf.CrossSection, xs: np.ndarray, ys: np.ndarray, min_wall: float) -> mf.CrossSection:
+    """A footprint as the tiles will hold it: cut at the seams, with nothing narrower than a wall on any tile.
+
+    Where a building crosses a seam by less than the minimum wall, even along part of the seam (a corner of a
+    rotated block, a wing), the cut would leave a strip on that tile too thin to print. So each tile's piece
+    keeps SEAM_CLEARANCE_MM back from the seam, as at the model's outer edge, and loses whatever is narrower
+    than a wall. A building well across a seam keeps both pieces, and the gap between them closes again with
+    the other gaps under the minimum gap (see _building_prisms), so it is simply cut there. A building
+    narrower than a wall on every tile is left as it was, for the printability check to report.
+    """
+    if cs.is_empty():  # its bounds would span everything
+        return cs
+    b = cs.bounds()
+    c = SEAM_CLEARANCE_MM
+    cx = [float(s) for s in xs if b[0] - c < s < b[2] + c]
+    cy = [float(s) for s in ys if b[1] - c < s < b[3] + c]
+    if not cx and not cy:
+        return cs
+    ex, ey = [b[0] - 1.0, *cx, b[2] + 1.0], [b[1] - 1.0, *cy, b[3] + 1.0]
+    r = min_wall / 2
+    pieces = []
+    for i in range(len(ex) - 1):
+        for j in range(len(ey) - 1):
+            cell = _rect(ex[i] + (c if i else 0.0), ey[j] + (c if j else 0.0),
+                         ex[i + 1] - (c if i < len(ex) - 2 else 0.0), ey[j + 1] - (c if j < len(ey) - 2 else 0.0))
+            piece = cs ^ cell
+            if piece.is_empty():
+                continue
+            wide = piece.offset(-r, mf.JoinType.Miter).offset(r, mf.JoinType.Miter) ^ piece
+            if not wide.is_empty():
+                pieces.append(wide)
+    return mf.CrossSection.batch_boolean(pieces, mf.OpType.Add) if pieces else cs
+
+
+def _open_at_edges(z: np.ndarray, n: int) -> np.ndarray:
+    """Lower ground that reaches less than n pixels in from an edge of this block to the level beside it.
+
+    A straight run of n pixels across, and one down, must fit under the ground with nothing beyond the edge;
+    a strip narrower than that along an edge is what a tile cut would leave thinner than a wall. Only the
+    band of n pixels along the edges changes, and a wide area keeps its corners.
+    """
+    out = z.copy()
+    low = float(z.min()) - 1e3
+    across = ndimage.grey_opening(z, size=(1, n), mode="constant", cval=low)
+    down = ndimage.grey_opening(z, size=(n, 1), mode="constant", cval=low)
+    for sl, opened in (((slice(None), slice(0, n)), across), ((slice(None), slice(-n, None)), across),
+                       ((slice(0, n), slice(None)), down), ((slice(-n, None), slice(None)), down)):
+        out[sl] = np.minimum(out[sl], opened[sl])
+    return out
+
+
+def _per_tile(fn, z: np.ndarray, cols: list[int], rows: list[int]) -> np.ndarray:
+    """Apply a raster filter to each tile on its own, so it treats tile seams as edges.
+
+    Neighbouring tiles share the grid points on their seam; there the lower result wins, so no tile keeps a
+    strip of its neighbour's higher ground.
+    """
+    out = np.full(z.shape, np.inf)
+    for r0, r1 in zip(rows[:-1], rows[1:]):
+        for c0, c1 in zip(cols[:-1], cols[1:]):
+            sl = (slice(r0, r1 + 1), slice(c0, c1 + 1))
+            out[sl] = np.minimum(out[sl], fn(z[sl]))
+    return out
 
 
 def _unpinch(cs: mf.CrossSection, eps: float = 0.02) -> mf.CrossSection:
@@ -292,10 +369,19 @@ def _building_prisms(placed: list[tuple[mf.CrossSection, float]], area_in: mf.Cr
 
 
 def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max_triangles: int | None = None
-                     ) -> tuple[mf.Manifold, Frame, TerrainInfo, dict[str, Any]]:
+                     ) -> tuple[mf.Manifold, Frame, TerrainInfo, dict[str, Any], tuple[np.ndarray, np.ndarray]]:
+    """The whole site as one closed solid, and the tile edges to cut it along (see tiles).
+
+    Tile seams are known from the start, so nothing thinner than a wall is left along them: buildings that
+    barely cross a seam are trimmed back to it, and the terrain filters treat each tile's edges as edges.
+    """
     f = Frame(site, opts)
     xs, ys = (site.es - f.E0) * f.k, (site.ns - f.N0) * f.k
-    grid = Raster(float(xs[0]), float(ys[0]), float(xs[-1]), float(ys[-1]))
+    edges = tile_edges(float(xs[0]), float(ys[0]), float(xs[-1]), float(ys[-1]), opts.tile_mm)
+    grid = Raster(float(xs[0]), float(ys[0]), float(xs[-1]), float(ys[-1]),
+                  divisions=(len(edges[0]) - 1, len(edges[1]) - 1))
+    cols = [int(round((e - grid.x0) / grid.rx)) for e in edges[0]]  # grid columns on the tile edges
+    rows = [int(round((e - grid.y0) / grid.ry)) for e in edges[1]]
     GY, GX = np.meshgrid(grid.ys, grid.xs, indexing="ij")
     # generalise the terrain the way a model maker would: laser-scanned heights carry a few centimetres of
     # noise, which on flat ground breaks contour steps into slivers
@@ -345,6 +431,7 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
             rings = [f.xy(np.array(b["footprint"]))] + [f.xy(np.array(x)) for x in b.get("holes", [])]
             inside = mf.CrossSection(rings, mf.FillRule.EvenOdd) ^ area_in  # courtyards stay open
             kept = inside.offset(-r, mf.JoinType.Miter).offset(r, mf.JoinType.Square).simplify(0.01) ^ area_in
+            kept = _trim_at_seams(kept, edges[0][1:-1], edges[1][1:-1], opts.min_wall_mm)
             if kept.is_empty() or kept.area() < opts.min_wall_mm ** 2:
                 counts["buildings_skipped"] += 1
                 continue
@@ -388,9 +475,12 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     else:
         z = z - ROAD_DEPTH_MM * np.maximum(roads, plot)
 
-    # 4. printability of the terrain: no ridge thinner than a wall, no groove narrower than the gap
+    # 4. printability of the terrain: no ridge thinner than a wall, no groove narrower than the gap. Then per
+    # tile, along its edges: no strip of ground that the cut leaves thinner than a wall
     before = z
     z = ndimage.grey_opening(z, footprint=_disk(grid.px(opts.min_wall_mm / 2)), mode="nearest")
+    n = 2 * max(1, int(round(grid.px(opts.min_wall_mm / 2)))) + 1
+    z = _per_tile(lambda b: _open_at_edges(b, n), z, cols, rows)
     removed = float(((before - z) > 0.05).sum()) * grid.res ** 2
     opened = z
     z = ndimage.grey_closing(z, footprint=_disk(grid.px(opts.min_gap_mm / 2)), mode="nearest")
@@ -416,20 +506,24 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     counts["thin_removed_mm2"] = round(removed, 1)
     counts["gaps_filled_mm2"] = round(filled + gaps_closed, 1)
     # collapse sub-micrometre slivers from the 2D offsets; nothing moves more than 0.01 mm
-    return solid.simplify(0.01), f, info, counts
+    return solid.simplify(0.01), f, info, counts, edges
 
 
-def tiles(solid: mf.Manifold, bed: tuple[float, float, float], margin: float) -> list[tuple[str, mf.Manifold]]:
-    """Split the model into the fewest equal tiles that fit the bed."""
-    bb = np.asarray(solid.bounding_box())
-    w, h = bb[3] - bb[0], bb[4] - bb[1]
-    bx, by = bed[0] - 2 * margin, bed[1] - 2 * margin
-    nx, ny = max(1, math.ceil(w / bx - 1e-9)), max(1, math.ceil(h / by - 1e-9))
+def tile_edges(x0: float, y0: float, x1: float, y1: float, tile_mm: tuple[float, float] | None
+               ) -> tuple[np.ndarray, np.ndarray]:
+    """Edges of the fewest equal tiles of at most tile_mm that cover the model; one tile when tile_mm is None."""
+    nx = max(1, math.ceil((x1 - x0) / tile_mm[0] - 1e-9)) if tile_mm else 1
+    ny = max(1, math.ceil((y1 - y0) / tile_mm[1] - 1e-9)) if tile_mm else 1
+    return np.linspace(x0, x1, nx + 1), np.linspace(y0, y1, ny + 1)
+
+
+def tiles(solid: mf.Manifold, edges: tuple[np.ndarray, np.ndarray]) -> list[tuple[str, mf.Manifold]]:
+    """Split the model along the tile edges build_site_solid used."""
+    xs, ys = edges
+    nx, ny = len(xs) - 1, len(ys) - 1
     if nx == ny == 1:
         return [("site", solid)]
     out = []
-    xs = np.linspace(bb[0], bb[3], nx + 1)
-    ys = np.linspace(bb[1], bb[4], ny + 1)
     for r in range(ny):
         for c in range(nx):
             t = solid

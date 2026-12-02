@@ -164,6 +164,67 @@ def test_free_standing_buildings_are_one_prism_each():
     assert all(abs(t / 0.2 - round(t / 0.2)) < 1e-6 for t in tops)  # roofs on whole 0.2 mm layers
 
 
+def test_buildings_barely_crossing_a_seam_are_trimmed_back():
+    from archi_print_prep.site.build import SEAM_CLEARANCE_MM, _trim_at_seams
+
+    seam = np.array([10.0])
+    none = np.array([])
+    # 0.3 mm over the seam: that strip goes, and the building stops just short of the seam
+    b = _trim_at_seams(_square(0, 0, 10.3), seam, none, 0.8).bounds()
+    assert b[2] == pytest.approx(10.0 - SEAM_CLEARANCE_MM) and b[0] == 0
+    # the same across a horizontal seam, from the other side
+    b = _trim_at_seams(_square(0, 9.7, 5), none, seam, 0.8).bounds()
+    assert b[1] == pytest.approx(10.0 + SEAM_CLEARANCE_MM) and b[3] == pytest.approx(14.7)
+    # well across: both pieces print; the hair between them closes again with the other narrow gaps
+    across = _trim_at_seams(_square(5, 0, 10), seam, none, 0.8)
+    assert across.area() == pytest.approx(100.0 - 10 * 2 * SEAM_CLEARANCE_MM)
+    assert len(across.decompose()) == 2
+    # narrower than a wall on both sides: left as it was, for the printability check to report
+    assert _trim_at_seams(_square(9.7, 0, 0.6), seam, none, 0.8).area() == pytest.approx(0.36)
+    # a block whose wing is deep on the left tile, but whose main part reaches only 0.4 mm over the seam:
+    # the wing stays, the strip along the seam goes
+    block = _square(9.6, 0, 6) + _square(5, 0, 5)  # main part 9.6..15.6 x 0..6, wing 5..10 x 0..5
+    left = _trim_at_seams(block, seam, none, 0.8) ^ _square(0, -1, 10)
+    assert left.bounds()[3] == pytest.approx(5.0, abs=0.01)  # only the wing, nothing of y 5..6 along the seam
+    assert left.area() == pytest.approx(5 * (5 - SEAM_CLEARANCE_MM), abs=0.01)
+    # a building entirely outside the area arrives empty, and stays so
+    empty = _square(0, 0) ^ _square(50, 50)
+    assert _trim_at_seams(empty, seam, seam, 0.8).is_empty()
+
+
+def test_terrain_filters_treat_seams_as_edges():
+    from archi_print_prep.site.build import _open_at_edges, _per_tile
+
+    z = np.full((21, 41), 3.0)
+    z[:, 18:] = 5.0  # high ground that reaches 3 pixels into the left tile, across the seam at column 20
+    edges = lambda b: _open_at_edges(b, 5)  # noqa: E731 - a wall is 5 pixels here
+    one_tile = _per_tile(edges, z, [0, 40], [0, 20])
+    assert (one_tile == z).all()  # in one piece the strip is part of a wide plateau, and every corner stays
+    tiled = _per_tile(edges, z, [0, 20, 40], [0, 20])
+    assert (tiled[:, 18:21] == 3.0).all()  # cut at column 20 it is a 3-pixel ridge on the left tile's edge: gone
+    assert (tiled[:, 21:] == 5.0).all()  # the plateau keeps its edges and corners
+    assert (tiled[:, :18] == 3.0).all()  # nothing ever goes below the ground beside it
+
+
+def test_no_thin_strips_where_tiles_are_cut(jobs):
+    """A building that crosses a tile seam by 0.5 mm used to leave a strip that thin on the next tile."""
+    import json
+
+    from fixtures.make_site import E0, N0, _box
+
+    job = "site-synthetic-seam0000"
+    gis = write_site(jobs / job)
+    buildings = json.loads((gis / "buildings.json").read_text(encoding="utf-8"))
+    # at 1:200 the 120 m site is three tiles across, with seams 20 m either side of the centre
+    buildings.append({"id": "b7", "footprint": _box(E0 + 10, N0 - 58, 10.1, 8), "holes": [], "base_h": 110.0,
+                      "top_h": 120.0, "source": "synthetic"})
+    (gis / "buildings.json").write_text(json.dumps(buildings), encoding="utf-8")
+    data = build_site(job, 200, "creality-k2-0.4", terrain="flat", roads="none", mark_parcel=False).data
+    assert len(data["parts"]) == 9 and data["buildings"] == 7
+    parts = core.check_printability(job).data["parts"]
+    assert sum(p["thin_area_mm2"] for p in parts) < 1.0, [(p["name"], p["thin_area_mm2"]) for p in parts]
+
+
 def test_build_site_refuses_a_union_too_big(site_job, monkeypatch):
     monkeypatch.setenv("ARCHI_MAX_TRIANGLES", "50")
     with pytest.raises(ArchiError, match="ARCHI_MAX_TRIANGLES"):

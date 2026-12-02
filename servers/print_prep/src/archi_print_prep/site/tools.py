@@ -298,15 +298,16 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
     opts = SiteOptions(scale=scale, terrain=terrain, contour_interval_m=contour_interval_m,
                        vertical_exaggeration=vertical_exaggeration, buildings=buildings, roads=roads,
                        mark_parcel=mark_parcel, base_mm=base_mm, min_wall_mm=float(prof["min_wall_mm"]),
-                       min_gap_mm=float(prof["min_gap_mm"]))
-    solid, frame, info, counts = build_site_solid(site, opts, dl, limits.max_triangles)
+                       min_gap_mm=float(prof["min_gap_mm"]),
+                       tile_mm=(prof["bed_mm"][0] - 2 * BED_MARGIN_MM, prof["bed_mm"][1] - 2 * BED_MARGIN_MM))
+    solid, frame, info, counts, edges = build_site_solid(site, opts, dl, limits.max_triangles)
 
     out = job_dir(job_id) / PREP_DIR
     out.mkdir(parents=True, exist_ok=True)
     prep._clear_outputs(out)
     bed = tuple(prof["bed_mm"])
     issues = list(info.notes)
-    pieces = tiles(solid, bed, BED_MARGIN_MM)
+    pieces = tiles(solid, edges)
     if len(pieces) > 1:
         issues.append(tr("site.tiles", n=len(pieces)))
     parts = []
