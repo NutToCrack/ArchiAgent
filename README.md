@@ -60,8 +60,9 @@ tools do the work:
   | `site.obj` | Grouped meshes | Blender, Rhino, SketchUp |
   | `terrain-points.csv` | Terrain points | Revit Toposolid from points |
 
-- `make_site_map` draws the site as a map to scale, offline, into the job's `map/` folder: `site-map.pdf`
-  (A4 to A0; printed at 100 % it is true to scale) and a PNG preview per page. The scale is the largest standard
+- `make_site_map` draws the site as a map to scale, offline, into the job's `map/` folder: one PDF per sheet,
+  named after its paper and scale (`site-map-A3-1-1000.pdf`; A4 to A0; printed at 100 % it is true to scale),
+  and a PNG preview per page. Drawing another sheet keeps the ones before. The scale is the largest standard
   one at which the area fits the sheet, or the one you ask for.
   - **Site plan:** terrain shading and contours, every parcel with its number, road parcels and carriageways,
     paths and railways, buildings, green areas and water, the plot in red, grid crosses in PL-1992.
@@ -146,7 +147,8 @@ write in.
 7. Run `claude mcp list` and check that `plugin:archi:archi-print-prep` shows Connected. The first start
    downloads Python packages and can take a minute or two. If uvx isn't found because uv was just
    installed, say so; the restart in step 8 fixes it.
-8. Tell me to restart Claude Code so the plugin loads, and give me one example request to try.
+8. Tell me to restart Claude Code so the plugin loads, and to start Archi work after the restart: until then
+   this chat runs the previous version. Give me one example request to try.
 ```
 
 Tested on Windows with Claude Code 2.1.332: the install from GitHub, the jobs folder setting and the server
@@ -212,7 +214,7 @@ data gave in December 2026; it changes as GUGiK and OpenStreetMap update.
 **1. Fetch a site.**
 
 ```text
-Fetch site data for Warszawa, Mokotowska 50, 200 m around it.
+Fetch site data for Warszawa, Mokotowska 50, a 200 × 200 m area around it.
 ```
 
 Claude says the location goes to GUGiK and OpenFreeMap, then reports, after about 20 s: plot 173, terrain
@@ -235,7 +237,7 @@ one until the city adopts it.
 Draw a site map on A3 with parcel numbers and zoning, and show me the pages.
 ```
 
-In about 2 s, `make_site_map` writes `map/site-map.pdf` in the job folder at 1:1000: a site plan and a page
+In about 2 s, `make_site_map` writes `map/site-map-A3-1-1000.pdf` in the job folder: a site plan and a page
 for the draft general plan. Printed at 100 %, it's true to scale.
 
 **4. Change the sheet.**
@@ -243,6 +245,8 @@ for the draft general plan. Printed at 100 %, it's true to scale.
 ```text
 Redraw only the site plan at 1:500 on A2.
 ```
+
+It goes to `site-map-A2-1-500.pdf`, next to the A3 sheet.
 
 **5. Build a model.**
 

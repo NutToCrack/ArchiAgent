@@ -53,7 +53,9 @@ def zoning_summary(meta: dict[str, Any] | None) -> dict[str, Any] | None:
     out: dict[str, Any] = {
         "local_plans": [{k: p[k] for k in ("name", "resolution", "adopted", "text_url") if k in p}
                         for p in meta.get("plans", [])][:6],
-        "local_plan_coverage": layers.get("mpzp", {}).get("coverage", 0.0),
+        # the drawing is outlines and symbols, so its pixels say nothing about how much of the area the plans
+        # cover; only whether they reach it
+        "local_plans_drawn": "mpzp" in layers,
         "general_plan": "adopted" if "pog" in layers else "draft" if "pog_draft" in layers else None,
     }
     if plot.get("local_plans"):
@@ -74,6 +76,8 @@ def zoning_sentence(z: dict[str, Any] | None) -> str:
     parts = []
     if z["local_plans"]:
         parts.append(tr("fetch.local_plans", n=len(z["local_plans"])))
+    elif z.get("local_plans_drawn"):  # e.g. Warsaw: drawn, but its service answers no queries
+        parts.append(tr("fetch.local_plans_unnamed"))
     if z["general_plan"] == "adopted":
         zones = ", ".join(q.get("designation") or q.get("symbol", "") for q in z.get("plot_zones", []))
         parts.append(tr("fetch.general_plan", zones=zones) if zones else tr("fetch.general_plan_area"))
@@ -289,7 +293,7 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
     (gis / "parcels.json").write_text(json.dumps(land, ensure_ascii=False), encoding="utf-8")
 
     parcel_data = keep("parcel.json", None)
-    if parcel is not None and "parcel" in layers:
+    if parcel is not None and ("parcel" in layers or parcel_data is None):
         parcel_data = {"id": parcel.id, "number": parcel.number, "region": parcel.region, "commune": parcel.commune,
                        "county": parcel.county,
                        "polygons": [[ring.round(3).tolist() for ring in poly] for poly in parcel.polygons]}
@@ -311,24 +315,28 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
             warnings.append(tr("site.zoning_failed", error=str(exc)))
     src_file.write_text(json.dumps(sources, indent=2, ensure_ascii=False), encoding="utf-8")
 
+    old_site = keep("site.json", {})
+    fetched_layers = [x for x in LAYERS if x in layers or x in old_site.get("layers", [])]
     site = {"job_id": job_id, "label": label, "crs": "EPSG:2180", "height_datum": "PL-KRON86-NH",
-            "bbox": list(area), "size_m": [round(w, 1), round(h, 1)], "fetched": now, "layers": layers,
+            "bbox": list(area), "size_m": [round(w, 1), round(h, 1)], "fetched": now, "layers": fetched_layers,
             "warnings": warnings}
     (gis / "site.json").write_text(json.dumps(site, indent=2, ensure_ascii=False), encoding="utf-8")
 
     heights = [b["top_h"] - b["base_h"] for b in buildings]
+    # the plot this fetch found, or the one an earlier fetch of the same area saved (layers=["zoning"] and the like)
+    plot = parcel_data
     parcel_area = None
-    if parcel is not None:
+    if plot:
         from .geo import ring_area
 
-        parcel_area = round(sum(abs(ring_area(p[0])) - sum(abs(ring_area(r)) for r in p[1:])
-                                for p in parcel.polygons), 1)
+        polys = [[np.asarray(r, dtype=float) for r in poly] for poly in plot["polygons"]]
+        parcel_area = round(sum(abs(ring_area(p[0])) - sum(abs(ring_area(r)) for r in p[1:]) for p in polys), 1)
     data = {
         "job_id": job_id,
         "label": label,
         "bbox": list(area),
         "size_m": [round(w, 1), round(h, 1)],
-        "parcel": {"id": parcel.id, "number": parcel.number, "area_m2": parcel_area} if parcel else None,
+        "parcel": {"id": plot["id"], "number": plot["number"], "area_m2": parcel_area} if plot else None,
         "terrain": {"min_h": round(float(grid.min()), 2), "max_h": round(float(grid.max()), 2),
                     "resolution_m": resolution},
         "buildings": {"count": len(buildings),
@@ -348,7 +356,7 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
     summary = (tr("fetch.summary", label=label, w=float(w), h=float(h), min=data["terrain"]["min_h"],
                  max=data["terrain"]["max_h"], buildings=tr("n.buildings", n=len(buildings)),
                  n_buildings=len(buildings), roads=tr("n.roads", n=n_roads), n_roads=n_roads,
-                 parcel=tr("fetch.parcel", number=parcel.number) if parcel else "")
+                 parcel=tr("fetch.parcel", number=plot["number"]) if plot else "")
                + (tr("fetch.parcels", n=len(land)) if land else "")
                + zoning_sentence(data["zoning"])
                + (tr("fetch.warnings", n=len(warnings)) if warnings else ""))

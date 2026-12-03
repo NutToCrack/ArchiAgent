@@ -523,8 +523,9 @@ async def make_site_map(
 ) -> Annotated[CallToolResult, SiteMapOut]:
     """Draws the site as a map to scale from the job's 00-gis data: a site plan (terrain shading and contours,
     every parcel with its number, street space and carriageways, buildings, green areas and water, the plot)
-    and zoning pages in the plans' colours with a legend and the plot's limits. Writes site-map.pdf and PNG
-    previews into the job's map/ folder. Runs offline."""
+    and zoning pages in the plans' colours with a legend and the plot's limits. Writes
+    site-map-<paper>-1-<scale>.pdf and PNG previews into the job's map/ folder; other sheets drawn before stay.
+    Runs offline."""
     from .site.sitemap import make_site_map as fn
 
     return await _run("make_site_map", {"job_id": job_id, "scale": scale, "paper": paper, "pages": pages}, fn,

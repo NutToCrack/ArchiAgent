@@ -209,6 +209,45 @@ def test_a_wall_crossing_a_seam_at_an_angle_ends_square():
     assert _square_off(rect, (-20.0, -20.0, 0.0, 20.0), (False, False, True, False), 0.8).area() == pytest.approx(20, abs=0.01)
 
 
+def test_a_wall_cut_at_an_angle_by_the_model_edge_ends_square():
+    """The area's outer edge cuts buildings as a seam does: no wedge tapering below a wall along it."""
+    import manifold3d as mf
+
+    from archi_print_prep.site.build import SEAM_CLEARANCE_MM, _rect, _trim_at_seams
+
+    none = np.array([])
+    outer = (0.0, 0.0, 20.0, 20.0)
+    edge = 20.0 - SEAM_CLEARANCE_MM  # buildings arrive clipped this far inside the area
+    t = np.tan(np.radians(15))
+    wedge = mf.CrossSection([np.array([[edge, 2], [edge, 12], [edge - 10 * t, 12]])])
+    out = _trim_at_seams(wedge, none, none, 0.8, outer)
+    assert not out.is_empty()
+    for y in np.arange(2.05, 12, 0.1):  # every straight line in from the edge reaches a wall deep, or nothing
+        row = out ^ _rect(0, y, edge, y + 1e-3)
+        assert row.is_empty() or edge - row.bounds()[0] >= 0.79, y
+    # a building square to the edge keeps its shape, and one away from every edge is left alone
+    square = _rect(edge - 5, 5, edge, 9)
+    assert _trim_at_seams(square, none, none, 0.8, outer).area() == pytest.approx(20, abs=0.01)
+    inside = _rect(5, 5, 7, 6)
+    assert _trim_at_seams(inside, none, none, 0.8, outer).area() == pytest.approx(2, abs=1e-6)
+
+
+def test_check_advice_for_site_tiles_names_site_options():
+    """prepare_model's thin_policy means nothing to a site tile: the advice names what build_site can change."""
+    import trimesh
+
+    from archi_print_prep import checks
+
+    fin = trimesh.creation.box(extents=[10.0, 0.5, 10.0])
+    fin.apply_translation([0, 0, 5.0])
+    prof = {"min_wall_mm": 0.8, "target_wall_mm": 1.2, "min_gap_mm": 0.5}
+    building, _ = checks.check_part(fin, prof, True)
+    site, _ = checks.check_part(fin, prof, True, site=True)
+    assert building["status"] == site["status"] == "fail"
+    assert any("thin_policy" in n for n in building["notes"])
+    assert not any("thin_policy" in n for n in site["notes"]) and any("larger scale" in n for n in site["notes"])
+
+
 def test_terrain_filters_treat_seams_as_edges():
     from archi_print_prep.site.build import _open_at_edges, _per_tile
 

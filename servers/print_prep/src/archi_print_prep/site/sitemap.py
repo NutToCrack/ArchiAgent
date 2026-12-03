@@ -732,6 +732,11 @@ def write_pdf(pages: list[Image.Image], path: Path, dpi: float) -> None:
     tmp.replace(path)
 
 
+def sheet_stem(paper: str, scale: int) -> str:
+    """File name of a sheet without extension, e.g. site-map-A3-1-2000."""
+    return f"site-map-{paper}-1-{scale}"
+
+
 def make_site_map(job_id: str, scale: int | None = None, paper: str = "A3", pages: list[str] | None = None
                   ) -> ToolOutput:
     from .tools import GIS_DIR, zoning_summary
@@ -768,15 +773,18 @@ def make_site_map(job_id: str, scale: int | None = None, paper: str = "A3", page
 
     out = job_dir(job_id) / MAP_DIR
     out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("site-map*"):
+    # each sheet keeps its own files, so drawing another paper or scale never overwrites the last one;
+    # drawing the same sheet again replaces it, pages and all
+    stem = sheet_stem(paper, sheet.scale)
+    for old in [*out.glob(f"{stem}.pdf"), *out.glob(f"{stem}-*.png")]:
         old.unlink()
-    pdf = out / "site-map.pdf"
+    pdf = out / f"{stem}.pdf"
     write_pdf([r[2] for r in rendered], pdf, sheet.dpi)
     previews = []
     for i, (name, title, img) in enumerate(rendered, 1):
         k = PREVIEW_PX / max(img.size)
         small = img.resize((max(1, int(img.width * k)), max(1, int(img.height * k))), Image.LANCZOS)
-        path = out / f"site-map-{i}-{name.replace('_', '-')}.png"
+        path = out / f"{stem}-{i}-{name.replace('_', '-')}.png"
         small.save(path, optimize=True)
         previews.append({"name": name, "title": title, "preview": _rel(path)})
     data = {

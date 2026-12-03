@@ -25,18 +25,22 @@ and the binding text is the plan resolution.
 
 ## Ask first (skip what the user already said)
 - Where: a parcel id (e.g. `146510_8.0503.139/1`), an address (`Warszawa, Mokotowska 50`), or a point in EPSG:2180.
-- How much around it: default is 120 m around an address or point (one 1:500 tile), or the parcel plus 40 m.
+- How much around it: the area is a square and `size_m` is its side. Default: a 120 m square around an address
+  or point (one 1:500 tile), or the parcel plus 40 m. Read "200 m around" as the side (`size_m` 200) and say
+  so in one line ("a 200 × 200 m square"); a radius doubles the side and quadruples the data.
 - Scale: any from 1:100 to 1:5000, or a size ("30 cm across"), or "as big as fits on one tile".
   Terrain: `contour` (default), `minimal`, `exact` or `flat`.
 
 ## Steps
-1. Call `archi-print-prep:fetch_site_data`. The first time in a conversation, say that it sends the location to
-   GUGiK's public services and to OpenFreeMap (OpenStreetMap map tiles). Show: area and parcel, terrain range,
+1. Call `archi-print-prep:fetch_site_data`. Before the first call in a conversation, say that it sends the
+   location to GUGiK's public services and to OpenFreeMap (OpenStreetMap map tiles). Show: area and parcel, terrain range,
    number of buildings, roads and parcels, warnings, and the `at_scales` table (model size, tiles, terrain relief
    per scale).
    - Zoning, when `zoning` has it: the local plans over the area (name, resolution, date, link to the text) and
      the general plan, adopted or draft. For the plot, give the zone and its limits from `plot_zones`: height,
      intensity, site coverage, biologically active area. A draft binds no one yet; say so.
+   - `local_plans_drawn` with no `local_plans`: plans reach the area and show on the map's local plan page, but
+     the commune's service gives no names (Warsaw does this). Say so; their names are on the city's own map site.
    - "As big as fits": offer `scale_fit.largest_scale_one_tile` and its standard scale.
    - A size: the scale is the longer side of `size_m` × 1000 / the size in mm, rounded up.
    - `scale_fit.largest_scale_allowed` is the biggest model build_site will make (at most `max_tiles` tiles).
@@ -57,8 +61,9 @@ and the binding text is the plan resolution.
 
 ## Site maps
 When the user wants a map rather than a model, or both, call `archi-print-prep:make_site_map` after step 1 (no
-build needed). It writes `site-map.pdf` (true to scale when printed at 100 %) and one PNG preview per page into
-the job's `map/` folder:
+build needed). It writes a PDF named after the sheet, such as `site-map-A3-1-2000.pdf` (true to scale when
+printed at 100 %), and one PNG preview per page into the job's `map/` folder. Each paper and scale gets its own
+files, so earlier sheets stay; no need to copy them aside:
 - `plan`: terrain shading and contours, every parcel with its number, road parcels and carriageways, buildings,
   green areas and water, the plot in red;
 - `zoning`: one page per plan kind over the area (local plans, general plan or its draft), in the plans' colours.
@@ -80,6 +85,9 @@ Tell the user the origin offset from the result, and that `README.txt` in the fo
 
 ## Rules
 - Never fetch without a location the user gave or confirmed.
+- This skill can be newer than the running tools: the app loads a plugin update into its tool server only on
+  restart. If `make_site_map` is missing, or `fetch_site_data` returns no `parcels` and no `zoning` keys, say the
+  app still runs the previous Archi and offer a restart before promising maps, parcels or zoning.
 - Reuse the job: `build_site` and `make_site_map` run offline from `00-gis/` and are cheap to repeat with other
   options. To refresh one layer, call `fetch_site_data` again with the same location and `layers=["roads"]` (for
   example). Jobs fetched before parcels and zoning existed need `layers=["roads", "parcels", "landcover",

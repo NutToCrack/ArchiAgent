@@ -270,13 +270,15 @@ def _square_off(piece: mf.CrossSection, cell: tuple[float, float, float, float],
     return piece
 
 
-def _trim_at_seams(cs: mf.CrossSection, xs: np.ndarray, ys: np.ndarray, min_wall: float) -> mf.CrossSection:
+def _trim_at_seams(cs: mf.CrossSection, xs: np.ndarray, ys: np.ndarray, min_wall: float,
+                   outer: tuple[float, float, float, float] | None = None) -> mf.CrossSection:
     """A footprint as the tiles will hold it: cut at the seams, with nothing narrower than a wall on any tile.
 
     Where a building crosses a seam by less than the minimum wall, even along part of the seam (a corner of a
     rotated block, a wing), the cut would leave a strip on that tile too thin to print. So each tile's piece
-    keeps SEAM_CLEARANCE_MM back from the seam, as at the model's outer edge, loses whatever is narrower than
-    a wall, and is squared off where a wall crosses the seam at an angle. A building well across a seam keeps
+    keeps SEAM_CLEARANCE_MM back from the seam, loses whatever is narrower than a wall, and is squared off
+    where a wall crosses the seam at an angle. The model's outer edges (outer: x0, y0, x1, y1) are treated the
+    same way: the area boundary cuts buildings just like a seam does. A building well across a seam keeps
     both pieces, and the gap between them closes again with the other gaps under the minimum gap (see
     _building_prisms), so it is simply cut there. A building narrower than a wall on every tile is left as it
     was, for the printability check to report.
@@ -287,14 +289,21 @@ def _trim_at_seams(cs: mf.CrossSection, xs: np.ndarray, ys: np.ndarray, min_wall
     c = SEAM_CLEARANCE_MM
     cx = [float(s) for s in xs if b[0] - c < s < b[2] + c]
     cy = [float(s) for s in ys if b[1] - c < s < b[3] + c]
-    if not cx and not cy:
+    # left, bottom, right, top: True where the footprint reaches the model's outer edge on that side
+    edge = [False] * 4
+    if outer is not None:
+        edge = [b[0] <= outer[0] + 2 * c, b[1] <= outer[1] + 2 * c, b[2] >= outer[2] - 2 * c,
+                b[3] >= outer[3] - 2 * c]
+    if not cx and not cy and not any(edge):
         return cs
-    ex, ey = [b[0] - 1.0, *cx, b[2] + 1.0], [b[1] - 1.0, *cy, b[3] + 1.0]
+    ex = [outer[0] if edge[0] else b[0] - 1.0, *cx, outer[2] if edge[2] else b[2] + 1.0]
+    ey = [outer[1] if edge[1] else b[1] - 1.0, *cy, outer[3] if edge[3] else b[3] + 1.0]
     r = min_wall / 2
     pieces = []
     for i in range(len(ex) - 1):
         for j in range(len(ey) - 1):
-            seam_sides = (i > 0, j > 0, i < len(ex) - 2, j < len(ey) - 2)  # left, bottom, right, top
+            seam_sides = (i > 0 or edge[0], j > 0 or edge[1],  # left, bottom, right, top
+                          i < len(ex) - 2 or edge[2], j < len(ey) - 2 or edge[3])
             cell = (ex[i] + (c if seam_sides[0] else 0.0), ey[j] + (c if seam_sides[1] else 0.0),
                     ex[i + 1] - (c if seam_sides[2] else 0.0), ey[j + 1] - (c if seam_sides[3] else 0.0))
             piece = cs ^ _rect(*cell)
@@ -508,7 +517,7 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
             rings = [f.xy(np.array(b["footprint"]))] + [f.xy(np.array(x)) for x in b.get("holes", [])]
             inside = mf.CrossSection(rings, mf.FillRule.EvenOdd) ^ area_in  # courtyards stay open
             kept = inside.offset(-r, mf.JoinType.Miter).offset(r, mf.JoinType.Square).simplify(0.01) ^ area_in
-            kept = _trim_at_seams(kept, edges[0][1:-1], edges[1][1:-1], opts.min_wall_mm)
+            kept = _trim_at_seams(kept, edges[0][1:-1], edges[1][1:-1], opts.min_wall_mm, (x0, y0, x1, y1))
             if kept.is_empty() or kept.area() < opts.min_wall_mm ** 2:
                 counts["buildings_skipped"] += 1
                 continue

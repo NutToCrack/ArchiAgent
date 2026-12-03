@@ -55,7 +55,8 @@ Zainstaluj mi plugin Archi z https://github.com/NutToCrack/ArchiAgent. Rozmawiaj
 7. Uruchom `claude mcp list` i sprawdź, czy `plugin:archi:archi-print-prep` ma stan Connected. Pierwsze
    uruchomienie pobiera pakiety Pythona i może potrwać minutę lub dwie. Jeśli uvx nie jest widoczny, bo uv
    dopiero co się zainstalował, powiedz mi o tym; naprawi to restart z kroku 8.
-8. Powiedz mi, żebym zrestartował Claude Code, żeby plugin się wczytał, i podaj jedno przykładowe polecenie.
+8. Powiedz mi, żebym zrestartował Claude Code, żeby plugin się wczytał, i żebym z Archi pracował dopiero po
+   restarcie: do tego czasu ta rozmowa używa poprzedniej wersji. Podaj jedno przykładowe polecenie.
 ```
 
 Drukarki bez wbudowanego profilu trafiają do `printers.json` w folderze zadań. Format i to, jak z dyszy
@@ -122,7 +123,8 @@ To jedyne narzędzie Archi, które łączy się z internetem, i wysyła tylko mo
 
 - buduje makietę do druku w skali od 1:100 do 1:5000; ulice mają dwa poziomy: pas drogowy z działek drogowych
   wgłębiony 0,2 mm i jezdnie 0,6 mm z zaokrąglonymi narożnikami;
-- rysuje mapę w skali (`site-map.pdf`, A4 do A0, w druku 100 % zgodna ze skalą): plan sytuacyjny z działkami i
+- rysuje mapę w skali (jeden PDF na arkusz, nazwany od formatu i skali, np. `site-map-A3-1-1000.pdf`; A4 do A0,
+  w druku 100 % zgodna ze skalą; kolejny arkusz nie nadpisuje poprzednich): plan sytuacyjny z działkami i
   numerami, drogami, budynkami, warstwicami i zielenią oraz strony z planami miejscowymi i planem ogólnym w ich
   kolorach, z legendą i wskaźnikami dla działki. To mapa poglądowa z otwartych danych, nie mapa do celów
   projektowych;
@@ -142,7 +144,7 @@ grudnia 2026 r.; zmieniają się, gdy GUGiK i OpenStreetMap je aktualizują.
 **1. Pobierz teren.**
 
 ```text
-Pobierz dane terenu dla adresu Warszawa, Mokotowska 50, 200 m wokół.
+Pobierz dane terenu dla adresu Warszawa, Mokotowska 50, obszar 200 × 200 m wokół.
 ```
 
 Claude mówi, że lokalizacja trafia do GUGiK i OpenFreeMap, a po około 20 s podaje: działkę 173, teren
@@ -166,7 +168,7 @@ To projekt, więc nikogo nie wiąże, dopóki miasto go nie uchwali.
 Narysuj mapę na arkuszu A3 z numerami działek i planami, i pokaż mi strony.
 ```
 
-W około 2 s `make_site_map` zapisuje w folderze zadania `map/site-map.pdf` w skali 1:1000: plan sytuacyjny i
+W około 2 s `make_site_map` zapisuje w folderze zadania `map/site-map-A3-1-1000.pdf`: plan sytuacyjny i
 stronę z projektem planu ogólnego. Wydrukowana w 100 % jest zgodna ze skalą.
 
 **4. Zmień arkusz.**
@@ -174,6 +176,8 @@ stronę z projektem planu ogólnego. Wydrukowana w 100 % jest zgodna ze skalą.
 ```text
 Narysuj jeszcze raz tylko plan sytuacyjny w skali 1:500 na A2.
 ```
+
+Trafia do `site-map-A2-1-500.pdf`, obok arkusza A3.
 
 **5. Zbuduj makietę.**
 

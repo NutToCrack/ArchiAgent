@@ -335,6 +335,21 @@ def test_site_map_in_polish(jobs, site_job, monkeypatch):
     assert out.summary.startswith("Mapa") and [p["name"] for p in out.data["pages"]] == ["mpzp", "pog_draft"]
 
 
+def test_each_sheet_keeps_its_own_files(jobs, site_job):
+    """Another paper or scale never overwrites a sheet drawn before; the same sheet again replaces its pages."""
+    a3 = sitemap.make_site_map(site_job, scale=1000, paper="A3").data
+    a2 = sitemap.make_site_map(site_job, scale=500, paper="A2", pages=["plan"]).data
+    assert a3["pdf"].endswith("map/site-map-A3-1-1000.pdf") and a2["pdf"].endswith("map/site-map-A2-1-500.pdf")
+    for d in (a3, a2):
+        assert (jobs / d["pdf"]).is_file() and all((jobs / p["preview"]).is_file() for p in d["pages"])
+    again = sitemap.make_site_map(site_job, scale=1000, paper="A3", pages=["plan"]).data
+    folder = jobs / site_job / sitemap.MAP_DIR
+    assert sorted(f.name for f in folder.glob("site-map-A3-1-1000*")) == [
+        "site-map-A3-1-1000-1-plan.png", "site-map-A3-1-1000.pdf"]
+    assert again["pages"][0]["preview"].endswith("site-map-A3-1-1000-1-plan.png")
+    assert (folder / "site-map-A2-1-500.pdf").is_file()
+
+
 def test_site_map_without_zoning(jobs):
     job = "site-synthetic-nozoning-00000000"
     gis = write_site(jobs / job)
@@ -389,6 +404,22 @@ def test_fetch_saves_every_layer(jobs, monkeypatch):
         services.LandParcel("1.0001.7", "7", "0001", "Test", [], None, [[ring.astype(float)]])])
     again = fetch_site_data(point=[E0 + 10, N0 + 10], size_m=100, layers=["parcels"]).data
     assert any("land use" in w for w in again["warnings"])  # Warsaw publishes none: carriageways only
+    # a refetch of some layers still reports the plot an earlier fetch saved, and the layers it holds
+    assert again["parcel"] == {"id": "1.0001.7", "number": "7", "area_m2": 400.0}
+    assert "parcel 7" in fetch_site_data(point=[E0 + 10, N0 + 10], size_m=100, layers=["zoning"]).summary
+    assert set(json.loads((gis / "site.json").read_text(encoding="utf-8"))["layers"]) >= {"terrain", "parcel",
+                                                                                          "zoning"}
+
+
+def test_local_plans_drawn_without_names():
+    """Warsaw draws its local plans but answers no queries: say they are there, with no made-up share."""
+    from archi_print_prep.site.tools import zoning_sentence, zoning_summary
+
+    meta = {"layers": {"mpzp": {"file": "mpzp.png", "coverage": 0.015}}, "plans": [], "plot": {}}
+    z = zoning_summary(meta)
+    assert z["local_plans"] == [] and z["local_plans_drawn"] is True and "local_plan_coverage" not in z
+    assert "no plan names" in zoning_sentence(z)
+    assert "No local or general plan" in zoning_sentence(zoning_summary({"layers": {}, "plans": [], "plot": {}}))
 
 
 @pytest.mark.skipif(os.environ.get("ARCHI_NETWORK_TESTS") != "1", reason="set ARCHI_NETWORK_TESTS=1 to run")

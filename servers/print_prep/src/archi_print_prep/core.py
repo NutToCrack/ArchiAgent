@@ -337,7 +337,7 @@ def check_printability(job_id: str) -> ToolOutput:
     results, layers_in = [], []
     for p, mesh in parts:
         dl.check()
-        res, colors = checks.check_part(mesh, prof, p["fits_bed"])
+        res, colors = checks.check_part(mesh, prof, p["fits_bed"], site=manifest.get("kind") == "site")
         results.append({"name": p["name"], **res})
         layers_in.append((mesh, colors))
     order = ["pass", "warn", "fail"]

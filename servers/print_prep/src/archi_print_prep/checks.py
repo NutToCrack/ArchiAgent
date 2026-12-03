@@ -17,8 +17,12 @@ OVERHANG_COS = np.cos(np.radians(45))  # faces steeper than 45 degrees past vert
 BED_CONTACT_MM = 0.3
 
 
-def check_part(mesh: trimesh.Trimesh, profile: dict[str, Any], fits_bed: bool) -> tuple[dict[str, Any], np.ndarray]:
-    """Return the result for one part and per-face colours for the thickness map."""
+def check_part(mesh: trimesh.Trimesh, profile: dict[str, Any], fits_bed: bool, site: bool = False
+               ) -> tuple[dict[str, Any], np.ndarray]:
+    """Return the result for one part and per-face colours for the thickness map.
+
+    site: the part is a site model tile, so the advice names build_site's options, not prepare_model's.
+    """
     min_wall, target, min_gap = profile["min_wall_mm"], profile["target_wall_mm"], profile["min_gap_mm"]
     notes: list[str] = []
     watertight = bool(mesh.is_watertight)
@@ -59,13 +63,14 @@ def check_part(mesh: trimesh.Trimesh, profile: dict[str, Any], fits_bed: bool) -
     status = "pass"
     if not watertight or not volume_ok:
         status = "fail"
-        notes.append(tr("check.not_closed"))
+        notes.append(tr("check.not_closed_site" if site else "check.not_closed"))
     if not fits_bed:
         status = "fail"
         notes.append(tr("check.not_fit"))
     if thin_area > THIN_FAIL_AREA_MM2:
         status = "fail"
-        notes.append(tr("check.thin_fail", area=float(thin_area), min=float(min_wall)))
+        notes.append(tr("check.thin_fail_site" if site else "check.thin_fail", area=float(thin_area),
+                        min=float(min_wall)))
     elif thin_area > 0:
         status = "warn" if status == "pass" else status
         notes.append(tr("check.thin_warn", area=float(thin_area), min=float(min_wall)))
