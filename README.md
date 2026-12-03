@@ -14,6 +14,7 @@ step that can't be undone. It runs on a Claude Pro plan through local MCP server
 | Skill `printing-architectural-models` | Done |
 | Skill `preparing-site-models` | Prototype |
 | MCP server `archi-print-prep`: 6 building tools, 4 site tools, 4 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
+| Archi viewer (results in the chat) | Tested against a mock host in Edge; not yet seen in the Claude desktop app |
 | MCP server `archi-slicer` | Not built. Until then, slice the plate files in Creality Print |
 | MCP server `archi-printer` (Moonraker) | Not built. Printer settings in the plugin are unused until then |
 | Post-print feedback loop | Not built |
@@ -191,6 +192,22 @@ Chat doesn't take plugins: it needs the MCP server in the app's config and the s
    Rerun step 1 and upload again after changing a skill.
 
 The server start from that config is tested; the app's own screens aren't, so menu names may differ.
+
+## Results in the chat
+
+In apps that show MCP Apps (the Claude desktop app, claude.ai), the results of `build_site`, `prepare_model`,
+`check_printability`, `render_preview`, `make_site_map` and `export_job` also open the Archi viewer under the
+tool call, so you don't need to open the job folder to see them:
+
+- the model in 3D: drag to turn, wheel to zoom, Axo/Top/Front views, spread a building's storeys apart;
+- after a check, the same model coloured by thickness (red under the minimum wall, blue for gaps that fuse);
+- the preview images, and each map page with buttons to open the PDF or show it in its folder;
+- the plates, with a button that opens a plate in your slicer.
+
+The viewer loads its data through three tools only it can call (`viewer_mesh`, `viewer_file`, `viewer_open`).
+They are hidden from Claude, so nothing the viewer shows uses tokens, and from apps without MCP Apps, such as
+the terminal. Big models come in with fewer triangles (at most 150,000); the files keep every one. The app may
+ask once before it shows the viewer.
 
 ## Use
 
@@ -413,6 +430,9 @@ waiting. A call Claude cancels stops at its next check instead of running on.
   can't be read.
 - Beyond the spec: every parcel around the plot (EGiB), zoning (local and general plans) and `make_site_map`,
   which draws the site plan and zoning maps the plan's glance page (C1) asked for.
+- Results show in the chat through an MCP App (the `io.modelcontextprotocol/ui` extension), not A2UI. A2UI
+  reaches Claude only through MCP Apps anyway, and there it would need a renderer bundle and the model to write
+  the interface as JSON (more output tokens); the viewer is a fixed page the server ships.
 - The MCP server is declared in `plugin.json`, not in a root `.mcp.json`. Claude Code would also read a root
   `.mcp.json` as this repo's own project config, where `${CLAUDE_PLUGIN_ROOT}` isn't set and the server fails
   to start. It lists only `archi-print-prep` until the other two servers exist.

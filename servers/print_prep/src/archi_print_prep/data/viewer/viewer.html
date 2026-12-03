@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archi viewer</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: var(--color-background-primary, #ffffff);
+    --bg2: var(--color-background-secondary, #f4f3ef);
+    --fg: var(--color-text-primary, #1f1e1b);
+    --fg2: var(--color-text-secondary, #6b6860);
+    --line: var(--color-border-primary, #dcd9d2);
+    --accent: #c25a2c;
+    --radius: var(--border-radius-md, 8px);
+    --font: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+    --pass: #2f8f4e; --warn: #c88400; --fail: #d23c3d;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: var(--color-background-primary, #1f1f1e);
+    --bg2: var(--color-background-secondary, #2a2a28);
+    --fg: var(--color-text-primary, #ecebe6);
+    --fg2: var(--color-text-secondary, #a5a29a);
+    --line: var(--color-border-primary, #3b3a37);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 var(--font); }
+  #app { padding: 12px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0; }
+  .meta { color: var(--fg2); font-size: 13px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
+  .bar .grow { flex: 1; }
+  button, .tab { font: inherit; font-size: 13px; color: var(--fg); background: var(--bg2); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 4px 10px; cursor: pointer; }
+  button:hover, .tab:hover { border-color: var(--fg2); }
+  button.on, .tab.on { border-color: var(--accent); color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .stage { position: relative; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
+    background: var(--bg2); }
+  canvas { display: block; width: 100%; height: 440px; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .over { position: absolute; left: 10px; bottom: 8px; right: 10px; color: var(--fg2); font-size: 12px; pointer-events: none;
+    display: flex; gap: 12px; flex-wrap: wrap; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--fg2); margin-top: 6px; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .note { color: var(--fg2); font-size: 13px; margin: 6px 0; }
+  .error { color: var(--fail); white-space: pre-wrap; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 8px; }
+  td, th { text-align: left; padding: 4px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--fg2); font-weight: 500; }
+  .badge { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 12px; color: #fff; }
+  .pass { background: var(--pass); } .warn { background: var(--warn); } .fail { background: var(--fail); }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+  figure { margin: 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: #fff; }
+  figure img { display: block; width: 100%; height: auto; cursor: zoom-in; }
+  figure.big { grid-column: 1 / -1; }
+  figure.big img { cursor: zoom-out; }
+  figcaption { font-size: 12px; color: #555; padding: 3px 8px; background: #fafaf8; }
+  .page img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+  ul { margin: 4px 0; padding-left: 18px; }
+  details { margin-top: 8px; font-size: 13px; }
+  summary { cursor: pointer; color: var(--fg2); }
+  a { color: var(--accent); }
+  .muted { color: var(--fg2); }
+</style>
+</head>
+<body>
+<div id="app"><p class="note" id="status">…</p></div>
+<script>
+(() => {
+"use strict";
+const VERSION = "__ARCHI_VERSION__";
+const LANG = "__ARCHI_LANG__";
+const STRINGS = {
+  en: {
+    working: "Archi is working…", cancelled: "The tool call was cancelled.",
+    loading_model: "Loading the model… {pct} %", loading_image: "Loading…",
+    model_failed: "The model couldn't load in the chat ({error}). The files are in {path}.",
+    image_failed: "This image couldn't load in the chat ({error}).",
+    no_webgl: "This window can't draw in 3D.",
+    show_folder: "Show in folder", open_pdf: "Open PDF", open_slicer: "Open in slicer", open_file: "Open",
+    axo: "Axo", top: "Top", front: "Front", fit: "Fit", explode: "Spread parts", fullscreen: "Full screen",
+    inline: "Back to chat", thickness: "Thickness", plain: "Plain", parts: "Parts", plates: "Plates",
+    plate: "Plate {n}", fits: "fits the bed", too_big: "too big for the bed", notes: "Notes ({n})",
+    status_pass: "pass", status_warn: "warn", status_fail: "fail",
+    triangles: "{shown} of {total} triangles shown", all_triangles: "{total} triangles",
+    hint: "Drag to turn · right-drag or Shift-drag to move · wheel to zoom · double-click to fit",
+    cropped: "Cropped to the plot's surroundings: the whole area doesn't fit this sheet at this scale.",
+    zone: "Plot zone", plans: "Local plans", draft: "draft, not binding yet",
+    open_failed: "Couldn't open it ({error}).",
+    title_model: "Model", title_check: "Printability", title_previews: "Previews", title_map: "Site map",
+    title_plates: "Plates", parts_n: "{n} part(s)", height: "up to {v} m", intensity: "intensity up to {v}",
+    coverage: "site coverage up to {v} %", bio: "at least {v} % biologically active",
+  },
+  pl: {
+    working: "Archi pracuje…", cancelled: "Wywołanie narzędzia zostało przerwane.",
+    loading_model: "Wczytuję model… {pct} %", loading_image: "Wczytuję…",
+    model_failed: "Nie udało się wczytać modelu w czacie ({error}). Pliki są w {path}.",
+    image_failed: "Nie udało się wczytać obrazu w czacie ({error}).",
+    no_webgl: "To okno nie rysuje w 3D.",
+    show_folder: "Pokaż w folderze", open_pdf: "Otwórz PDF", open_slicer: "Otwórz w slicerze", open_file: "Otwórz",
+    axo: "Aksonometria", top: "Z góry", front: "Z przodu", fit: "Dopasuj", explode: "Rozsuń części",
+    fullscreen: "Pełny ekran", inline: "Wróć do czatu", thickness: "Grubość", plain: "Bez kolorów",
+    parts: "Części", plates: "Płyty", plate: "Płyta {n}", fits: "mieści się na stole", too_big: "za duża na stół",
+    notes: "Uwagi ({n})", status_pass: "OK", status_warn: "uwagi", status_fail: "błąd",
+    triangles: "pokazano {shown} z {total} trójkątów", all_triangles: "{total} trójkątów",
+    hint: "Przeciągnij, by obrócić · prawym przyciskiem albo z Shiftem, by przesunąć · kółko przybliża · dwuklik dopasowuje",
+    cropped: "Przycięte do otoczenia działki: cały obszar nie mieści się na tym arkuszu w tej skali.",
+    zone: "Strefa działki", plans: "Plany miejscowe", draft: "projekt, jeszcze nie obowiązuje",
+    open_failed: "Nie udało się otworzyć ({error}).",
+    title_model: "Model", title_check: "Drukowalność", title_previews: "Podglądy", title_map: "Mapa",
+    title_plates: "Płyty", parts_n: "części: {n}", height: "do {v} m", intensity: "intensywność do {v}",
+    coverage: "powierzchnia zabudowy do {v} %", bio: "co najmniej {v} % powierzchni biologicznie czynnej",
+  },
+};
+let lang = STRINGS[LANG] ? LANG : "en";
+function t(key, values) {
+  let s = (STRINGS[lang] && STRINGS[lang][key]) || STRINGS.en[key] || key;
+  for (const [k, v] of Object.entries(values || {})) s = s.split("{" + k + "}").join(String(v));
+  return s;
+}
+function num(v) { return lang === "pl" ? String(v).replace(".", ",") : String(v); }
+
+// ------------------------------------------------------------------ host bridge (MCP Apps, protocol 2026-01-26)
+let nextId = 1;
+const pending = new Map();
+let hostContext = {};
+function post(msg) { window.parent.postMessage(msg, "*"); }
+function request(method, params) {
+  const id = nextId++;
+  post({ jsonrpc: "2.0", id, method, params });
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+function notify(method, params) { post({ jsonrpc: "2.0", method, params: params || {} }); }
+
+window.addEventListener("message", (ev) => {
+  if (ev.source !== window.parent) return;
+  const m = ev.data;
+  if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id !== undefined && m.method === undefined) {
+    const p = pending.get(m.id);
+    if (!p) return;
+    pending.delete(m.id);
+    if (m.error) p.reject(new Error(m.error.message || "error")); else p.resolve(m.result || {});
+    return;
+  }
+  if (m.id !== undefined) {  // a request from the host
+    if (m.method === "ui/resource-teardown" || m.method === "ping") post({ jsonrpc: "2.0", id: m.id, result: {} });
+    else post({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
+    return;
+  }
+  if (m.method === "ui/notifications/tool-result") show(m.params || {});
+  else if (m.method === "ui/notifications/tool-cancelled") setStatus(t("cancelled"));
+  else if (m.method === "ui/notifications/host-context-changed") applyContext(m.params || {});
+});
+
+function applyContext(ctx) {
+  hostContext = Object.assign(hostContext, ctx);
+  if (ctx.theme) document.documentElement.dataset.theme = ctx.theme;
+  for (const f of onResize) f();
+  const vars = ctx.styles && ctx.styles.variables;
+  if (vars) for (const [k, v] of Object.entries(vars)) if (v) document.documentElement.style.setProperty(k, v);
+  if (ctx.displayMode) { document.body.dataset.mode = ctx.displayMode; for (const f of onResize) f(); }
+}
+
+function textOf(result) {
+  return (result.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+}
+async function callTool(name, args) {
+  const r = await request("tools/call", { name, arguments: args });
+  if (r.isError) throw new Error(textOf(r) || "error");
+  return r.structuredContent || {};
+}
+function b64ToBytes(s) {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+async function fetchChunks(tool, args, progress) {
+  let offset = 0, total = 1, header = null;
+  const parts = [], b64 = [];
+  while (offset < total) {
+    const r = await callTool(tool, Object.assign({}, args, { offset }));
+    if (r.header) header = r.header;
+    total = r.total;
+    const bytes = b64ToBytes(r.data || "");
+    if (!bytes.length && offset < total) throw new Error("empty chunk");
+    parts.push(bytes); b64.push(r.data);
+    offset += bytes.length;
+    if (progress) progress(Math.min(1, offset / Math.max(total, 1)));
+  }
+  const all = new Uint8Array(total);
+  let o = 0;
+  for (const p of parts) { all.set(p, o); o += p.length; }
+  return { header, bytes: all, base64: b64.join("") };  // chunks are whole multiples of 3 bytes, so base64 joins
+}
+async function openFile(jobId, path, reveal, note) {
+  try { await callTool("viewer_open", { job_id: jobId, path, reveal: !!reveal }); if (note) note.textContent = ""; }
+  catch (e) { if (note) note.textContent = t("open_failed", { error: e.message }); }
+}
+
+// ------------------------------------------------------------------ page helpers
+const app = document.getElementById("app");
+const onResize = [];
+function isDark() { return document.documentElement.dataset.theme === "dark"; }
+// until the host says, follow the system
+if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.dataset.theme = "dark";
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v; else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+function setStatus(text, error) {
+  app.replaceChildren(el("p", { class: error ? "note error" : "note", text }));
+}
+function head(title, meta) {
+  return el("header", {}, el("h1", { text: title }), meta ? el("span", { class: "meta", text: meta }) : null);
+}
+function folderOf(path) { return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : path; }
+function actions(jobId, buttons) {
+  const note = el("span", { class: "note" });
+  const bar = el("div", { class: "bar" });
+  for (const [label, path, reveal] of buttons) bar.append(el("button", { text: label, onclick: () => openFile(jobId, path, reveal, note) }));
+  bar.append(note);
+  return bar;
+}
+function notesBlock(items) {
+  if (!items || !items.length) return null;
+  return el("details", {}, el("summary", { text: t("notes", { n: items.length }) }), el("ul", {}, ...items.map((s) => el("li", { text: s }))));
+}
+function badge(status) { return el("span", { class: "badge " + status, text: t("status_" + status) }); }
+
+// ------------------------------------------------------------------ what a result shows
+function show(result) {
+  try {
+    if (result.isError) { setStatus(textOf(result), true); return; }
+    const d = result.structuredContent || {};
+    const images = (result.content || []).filter((c) => c.type === "image");
+    if (d.pages && d.pdf) return showMap(d);
+    if (d.plates) return showPlates(d);
+    if (d.overall && d.parts) return showCheck(d, images);
+    if (d.images && d.job_id) return showPreviews(d, images);
+    if (d.parts && d.job_id) return showModel(d);
+    setStatus(textOf(result));
+  } catch (e) {
+    setStatus(String(e && e.message || e), true);
+  }
+}
+
+function showModel(d) {
+  const n = d.parts.length;
+  app.replaceChildren(head(t("title_model") + " · " + d.job_id, t("parts_n", { n })));
+  const stage = modelStage(d.job_id, "model", d.parts[0] ? folderOf(d.parts[0].path) : d.job_id);
+  app.append(stage);
+  const rows = d.parts.map((p) => el("tr", {},
+    el("td", { text: p.name }), el("td", { text: p.size_mm.map((v) => num(Math.round(v * 10) / 10)).join(" × ") + " mm" }),
+    el("td", { class: p.fits_bed ? "" : "error", text: p.fits_bed ? t("fits") : t("too_big") })));
+  app.append(el("table", {}, el("tbody", {}, ...rows)));
+  if (d.parts[0]) app.append(actions(d.job_id, [[t("show_folder"), d.parts[0].path, true]]));
+  const notes = notesBlock(d.issues);
+  if (notes) app.append(notes);
+}
+
+function showCheck(d, images) {
+  app.replaceChildren(head(t("title_check") + " · " + d.job_id, null));
+  app.lastChild.append(badge(d.overall));
+  const heat = images[0] ? "data:" + (images[0].mimeType || "image/png") + ";base64," + images[0].data : null;
+  app.append(modelStage(d.job_id, "check", folderOf(d.heatmap_path || d.job_id), heat));
+  const rows = d.parts.map((p) => el("tr", {}, el("td", { text: p.name }), el("td", {}, badge(p.status)),
+    el("td", {}, ...(p.notes || []).map((s) => el("div", { text: s })))));
+  app.append(el("table", {}, el("tbody", {}, ...rows)));
+}
+
+function showPreviews(d, images) {
+  app.replaceChildren(head(t("title_previews") + " · " + d.job_id, null));
+  const grid = el("div", { class: "gallery" });
+  d.images.forEach((img, i) => {
+    const fig = el("figure", {});
+    const pic = el("img", { alt: img.view, onclick: () => fig.classList.toggle("big") });
+    fig.append(pic, el("figcaption", { text: img.view }));
+    grid.append(fig);
+    if (images[i]) pic.src = "data:" + (images[i].mimeType || "image/png") + ";base64," + images[i].data;
+    else loadImage(d.job_id, img.path, pic, fig);
+  });
+  app.append(grid);
+  if (d.images[0]) app.append(actions(d.job_id, [[t("show_folder"), d.images[0].path, true]]));
+}
+
+function showMap(d) {
+  app.replaceChildren(head(t("title_map") + " · " + d.job_id, "1:" + d.scale + " · " + d.paper));
+  const tabs = el("div", { class: "bar" });
+  const page = el("div", { class: "page" });
+  const pics = {};
+  d.pages.forEach((p, i) => {
+    const tab = el("span", { class: "tab", text: p.title, onclick: () => pick(i) });
+    tabs.append(tab);
+  });
+  function pick(i) {
+    [...tabs.children].forEach((c, k) => c.classList.toggle("on", k === i));
+    const p = d.pages[i];
+    if (!pics[i]) { pics[i] = el("img", { alt: p.title }); loadImage(d.job_id, p.preview, pics[i], page); }
+    page.replaceChildren(pics[i]);
+  }
+  app.append(tabs, page);
+  pick(0);
+  if (d.cropped) app.append(el("p", { class: "note", text: t("cropped") }));
+  app.append(actions(d.job_id, [[t("open_pdf"), d.pdf, false], [t("show_folder"), d.pdf, true]]));
+  const z = d.zoning;
+  if (z && (z.plot_zones || z.centre_zones)) {
+    const zones = z.plot_zones || z.centre_zones;
+    const list = el("ul", {});
+    for (const q of zones) {
+      const lim = [];
+      if (q.max_height_m != null) lim.push(t("height", { v: num(q.max_height_m) }));
+      if (q.max_intensity != null) lim.push(t("intensity", { v: num(q.max_intensity) }));
+      if (q.max_site_coverage_pct != null) lim.push(t("coverage", { v: num(q.max_site_coverage_pct) }));
+      if (q.min_biologically_active_pct != null) lim.push(t("bio", { v: num(q.min_biologically_active_pct) }));
+      list.append(el("li", { text: (q.designation || q.symbol || "") + (q.name ? " · " + q.name : "") + (lim.length ? ": " + lim.join(", ") : "") }));
+    }
+    app.append(el("p", { class: "note", text: t("zone") + (z.general_plan === "draft" ? " (" + t("draft") + ")" : "") }), list);
+  }
+  if (z && z.local_plans && z.local_plans.length) {
+    const list = el("ul", {});
+    for (const p of z.local_plans) {
+      const li = el("li", { text: (p.name || "") + (p.resolution ? " · " + p.resolution : "") + " " });
+      if (p.text_url) li.append(el("a", { href: "#", text: "↗", onclick: (e) => { e.preventDefault(); request("ui/open-link", { url: p.text_url }).catch(() => {}); } }));
+      list.append(li);
+    }
+    app.append(el("p", { class: "note", text: t("plans") }), list);
+  }
+  const notes = notesBlock(d.issues);
+  if (notes) app.append(notes);
+}
+
+function showPlates(d) {
+  app.replaceChildren(head(t("title_plates") + " · " + d.job_id, d.bed_mm ? d.bed_mm.join(" × ") + " mm" : null));
+  const rows = d.plates.map((p) => {
+    const note = el("span", { class: "note" });
+    return el("tr", {}, el("td", { text: t("plate", { n: p.index }) }), el("td", { text: p.parts.join(", ") }),
+      el("td", {}, el("button", { text: t("open_slicer"), onclick: () => openFile(d.job_id, p.path, false, note) }), " ",
+        el("button", { text: t("show_folder"), onclick: () => openFile(d.job_id, p.path, true, note) }), note));
+  });
+  app.append(el("table", {}, el("tbody", {}, ...rows)));
+}
+
+async function loadImage(jobId, path, img, box) {
+  const wait = el("p", { class: "note", text: t("loading_image") });
+  box.append(wait);
+  try {
+    const r = await fetchChunks("viewer_file", { job_id: jobId, path });
+    img.src = "data:" + ((r.header && r.header.mime) || "image/png") + ";base64," + r.base64;
+    wait.remove();
+  } catch (e) {
+    wait.textContent = t("image_failed", { error: e.message });
+    wait.className = "note error";
+  }
+}
+
+// ------------------------------------------------------------------ the 3D model
+function modelStage(jobId, colors, folder, fallbackImage) {
+  const wrap = el("div", {});
+  const stage = el("div", { class: "stage" });
+  const canvas = el("canvas", {});
+  const over = el("div", { class: "over" });
+  const status = el("p", { class: "note", text: t("loading_model", { pct: 0 }) });
+  stage.append(canvas, over);
+  wrap.append(status, stage);
+  stage.style.display = "none";
+  (async () => {
+    try {
+      if (typeof DecompressionStream === "undefined") throw new Error("no DecompressionStream");
+      const r = await fetchChunks("viewer_mesh", { job_id: jobId, colors },
+        (f) => { status.textContent = t("loading_model", { pct: Math.round(f * 100) }); });
+      const buf = await new Response(new Blob([r.bytes]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer();
+      const mesh = parseMesh(r.header, buf);
+      stage.style.display = "";
+      const view = makeView(canvas, mesh);
+      if (!view) throw new Error(t("no_webgl"));
+      status.remove();
+      wrap.prepend(toolbar(view, mesh, r.header));
+      const n = r.header.faces, total = r.header.faces_total;
+      over.append(el("span", { text: n < total ? t("triangles", { shown: n.toLocaleString(), total: total.toLocaleString() })
+        : t("all_triangles", { total: total.toLocaleString() }) }), el("span", { text: t("hint") }));
+      if (r.header.legend) {
+        wrap.append(el("div", { class: "legend" }, ...r.header.legend.map((g) =>
+          el("span", {}, el("span", { class: "sw", style: "background: rgb(" + g.rgb.join(",") + ")" }), g.label))));
+      }
+    } catch (e) {
+      stage.remove();
+      status.textContent = t("model_failed", { error: e.message, path: folder });
+      status.className = "note error";
+      if (fallbackImage) wrap.append(el("figure", {}, el("img", { src: fallbackImage, alt: "" })));
+    }
+  })();
+  return wrap;
+}
+
+function toolbar(view, mesh, header) {
+  const bar = el("div", { class: "bar" });
+  for (const v of ["axo", "top", "front"]) bar.append(el("button", { text: t(v), onclick: () => view.preset(v) }));
+  bar.append(el("button", { text: t("fit"), onclick: () => view.preset(null) }));
+  if (mesh.parts > 1 && header.kind !== "site") {
+    const range = el("input", { type: "range", min: "0", max: "1", step: "0.01", value: "0", title: t("explode"),
+      oninput: () => view.explode(Number(range.value)), onchange: () => view.preset(null) });
+    bar.append(el("label", { class: "meta" }, t("explode") + " ", range));
+  }
+  if (mesh.check) {
+    const btn = el("button", { class: "on", text: t("thickness") });
+    btn.addEventListener("click", () => { const on = !btn.classList.contains("on"); btn.classList.toggle("on", on); view.colors(on); });
+    bar.append(btn);
+  }
+  bar.append(el("span", { class: "grow" }));
+  const modes = hostContext.availableDisplayModes || [];
+  if (modes.includes("fullscreen")) {
+    const fs = el("button", { text: t("fullscreen") });
+    fs.addEventListener("click", async () => {
+      const want = document.body.dataset.mode === "fullscreen" ? "inline" : "fullscreen";
+      try { const r = await request("ui/request-display-mode", { mode: want }); applyContext({ displayMode: r.mode || want }); } catch (e) { /* host said no */ }
+      fs.textContent = document.body.dataset.mode === "fullscreen" ? t("inline") : t("fullscreen");
+    });
+    bar.append(fs);
+  }
+  return bar;
+}
+
+const PALETTE = [[0.93, 0.92, 0.89], [0.86, 0.89, 0.93], [0.93, 0.88, 0.84], [0.87, 0.92, 0.86], [0.92, 0.87, 0.92]];
+
+function parseMesh(h, buf) {
+  const V = h.vertices, F = h.faces;
+  const q = new Uint16Array(buf, 0, V * 3);
+  let off = V * 6;
+  off += (4 - (off % 4)) % 4;
+  const idx = new Uint32Array(buf, off, F * 3);
+  off += F * 12;
+  const col = h.colors ? new Uint8Array(buf, off, F * 3) : null;
+  const lo = h.bounds[0], hi = h.bounds[1];
+  const s = [0, 1, 2].map((k) => (hi[k] - lo[k]) / 65535);
+  const owner = new Uint16Array(F);
+  h.parts.forEach((p, k) => owner.fill(k, p.faces[0], p.faces[0] + p.faces[1]));
+  const pos = new Float32Array(F * 9), nrm = new Float32Array(F * 9), plain = new Float32Array(F * 9);
+  const check = col ? new Float32Array(F * 9) : null, part = new Float32Array(F * 3);
+  const P = (i, k) => lo[k] + q[i * 3 + k] * s[k];
+  for (let f = 0; f < F; f++) {
+    const a = idx[f * 3], b = idx[f * 3 + 1], c = idx[f * 3 + 2];
+    const ax = P(a, 0), ay = P(a, 1), az = P(a, 2), bx = P(b, 0), by = P(b, 1), bz = P(b, 2), cx = P(c, 0), cy = P(c, 1), cz = P(c, 2);
+    let nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay), ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az), nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    const len = Math.hypot(nx, ny, nz) || 1; nx /= len; ny /= len; nz /= len;
+    const o = f * 9;
+    pos.set([ax, ay, az, bx, by, bz, cx, cy, cz], o);
+    nrm.set([nx, ny, nz, nx, ny, nz, nx, ny, nz], o);
+    const pc = PALETTE[owner[f] % PALETTE.length];
+    plain.set([pc[0], pc[1], pc[2], pc[0], pc[1], pc[2], pc[0], pc[1], pc[2]], o);
+    if (check) { const r = col[f * 3] / 255, g = col[f * 3 + 1] / 255, bb = col[f * 3 + 2] / 255; check.set([r, g, bb, r, g, bb, r, g, bb], o); }
+    part[f * 3] = part[f * 3 + 1] = part[f * 3 + 2] = owner[f];
+  }
+  const tall = Math.max(...h.parts.map((p) => (p.size_mm && p.size_mm[2]) || 0), 1);
+  return { pos, nrm, plain, check, part, count: F * 3, lo, hi, parts: h.parts.length, tall };
+}
+
+// small column-major 4x4 matrices
+function persp(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+  return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0];
+}
+function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+function norm(a) { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
+function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+function lookAt(eye, at, up) {
+  const z = norm(sub(eye, at)), x = norm(cross(up, z)), y = cross(z, x);
+  return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1];
+}
+function mul(a, b) {
+  const o = new Array(16).fill(0);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+  return o;
+}
+
+function makeView(canvas, mesh) {
+  const gl = canvas.getContext("webgl", { antialias: true }) || canvas.getContext("experimental-webgl");
+  if (!gl) return null;
+  const vs = `attribute vec3 p; attribute vec3 n; attribute vec3 c; attribute float k;
+    uniform mat4 m; uniform float e; varying vec3 vc; varying float s;
+    void main() { vec3 q = p; q.z += k * e; gl_Position = m * vec4(q, 1.0);
+      vec3 l1 = normalize(vec3(0.35, -0.55, 0.78)); vec3 l2 = normalize(vec3(-0.6, 0.45, 0.25));
+      s = 0.34 + 0.56 * max(dot(n, l1), 0.0) + 0.16 * max(dot(n, l2), 0.0); vc = c; }`;
+  const fs = `precision mediump float; varying vec3 vc; varying float s; void main() { gl_FragColor = vec4(vc * s, 1.0); }`;
+  function shader(type, src) {
+    const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    return sh;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+  function attrib(name, data, size) {
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, name); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+    return b;
+  }
+  attrib("p", mesh.pos, 3); attrib("n", mesh.nrm, 3); attrib("k", mesh.part, 1);
+  const plainBuf = attrib("c", mesh.plain, 3);
+  let checkBuf = null;
+  if (mesh.check) { checkBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, checkBuf); gl.bufferData(gl.ARRAY_BUFFER, mesh.check, gl.STATIC_DRAW); }
+  const cLoc = gl.getAttribLocation(prog, "c");
+  function useColors(check) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, check && checkBuf ? checkBuf : plainBuf);
+    gl.vertexAttribPointer(cLoc, 3, gl.FLOAT, false, 0, 0);
+  }
+  useColors(!!checkBuf);
+  const uM = gl.getUniformLocation(prog, "m"), uE = gl.getUniformLocation(prog, "e");
+  gl.enable(gl.DEPTH_TEST);
+
+  const radius = Math.max(1, Math.hypot(mesh.hi[0] - mesh.lo[0], mesh.hi[1] - mesh.lo[1], mesh.hi[2] - mesh.lo[2]) / 2);
+  // the box the model fills now: spreading the parts raises the top
+  function box() { const hi = mesh.hi.slice(); hi[2] += Math.max(0, mesh.parts - 1) * explode; return [mesh.lo, hi]; }
+  const fov = 35 * Math.PI / 180;
+  let target, dist, yaw, pitch, explode = 0, dirty = true;
+  function fitDistance() {
+    // the closest camera that still shows every corner of the box, with a small margin
+    const tv = Math.tan(fov / 2) * 0.9, th = tv * (canvas.clientWidth || 1) / Math.max(canvas.clientHeight || 1, 1);
+    const e = [Math.cos(pitch) * Math.cos(yaw), Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch)];
+    const f = [-e[0], -e[1], -e[2]], r = norm(cross(f, [0, 0, 1])), u = cross(r, f);
+    let best = 0;
+    const [lo, hi] = box();
+    for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) {
+      const c = [x - target[0], y - target[1], z - target[2]];
+      const along = dot(c, f);
+      best = Math.max(best, Math.abs(dot(c, u)) / tv - along, Math.abs(dot(c, r)) / th - along);
+    }
+    return Math.max(best, radius * 0.2);
+  }
+  function preset(name) {
+    const [lo, hi] = box();
+    target = [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2);
+    if (name === "top") { yaw = -Math.PI / 2; pitch = 89.4 * Math.PI / 180; }
+    else if (name === "front") { yaw = -Math.PI / 2; pitch = 4 * Math.PI / 180; }
+    else if (name === "axo" || yaw === undefined) { yaw = -2.3; pitch = 0.6; }
+    dist = fitDistance();
+    dirty = true;
+  }
+  preset("axo");
+  function eye() {
+    return [target[0] + dist * Math.cos(pitch) * Math.cos(yaw), target[1] + dist * Math.cos(pitch) * Math.sin(yaw), target[2] + dist * Math.sin(pitch)];
+  }
+  function size() {
+    const dpr = window.devicePixelRatio || 1;
+    const fsMode = document.body.dataset.mode === "fullscreen";
+    canvas.style.height = fsMode ? Math.max(300, window.innerHeight - 140) + "px" : "440px";
+    const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    dirty = true;
+  }
+  onResize.push(size);
+  window.addEventListener("resize", size);
+  function draw() {
+    if (dirty) {
+      dirty = false;
+      if (!canvas.clientWidth) size();
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      const dark = isDark();
+      gl.clearColor(dark ? 0.16 : 0.955, dark ? 0.16 : 0.95, dark ? 0.155 : 0.935, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      const proj = persp(fov, canvas.width / Math.max(canvas.height, 1), dist / 200, dist + radius * 4);
+      gl.uniformMatrix4fv(uM, false, new Float32Array(mul(proj, lookAt(eye(), target, [0, 0, 1]))));
+      gl.uniform1f(uE, explode);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    }
+    requestAnimationFrame(draw);
+  }
+  size();
+  requestAnimationFrame(draw);
+
+  // turning, moving, zooming
+  const pointers = new Map();
+  let lastPinch = 0;
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }); });
+  canvas.addEventListener("pointerup", (e) => { pointers.delete(e.pointerId); lastPinch = 0; });
+  canvas.addEventListener("pointercancel", (e) => { pointers.delete(e.pointerId); lastPinch = 0; });
+  canvas.addEventListener("pointermove", (e) => {
+    const p = pointers.get(e.pointerId);
+    if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    p.x = e.clientX; p.y = e.clientY;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (lastPinch) dist = Math.min(radius * 20, Math.max(radius * 0.05, dist * lastPinch / d));
+      lastPinch = d;
+    } else if (p.pan) {
+      const k = 2 * dist * Math.tan(fov / 2) / canvas.clientHeight;
+      const f = norm(sub(target, eye())), r = norm(cross(f, [0, 0, 1])), u = cross(r, f);
+      for (let i = 0; i < 3; i++) target[i] += (-dx * r[i] + dy * u[i]) * k;
+    } else {
+      yaw -= dx * 0.008;
+      pitch = Math.min(1.56, Math.max(-0.2, pitch + dy * 0.008));
+    }
+    dirty = true;
+  });
+  canvas.addEventListener("wheel", (e) => { e.preventDefault(); dist = Math.min(radius * 20, Math.max(radius * 0.05, dist * Math.exp(e.deltaY * 0.0012))); dirty = true; }, { passive: false });
+  canvas.addEventListener("dblclick", () => preset(null));
+
+  return {
+    preset,
+    explode(f) { explode = f * mesh.tall * 0.9; dirty = true; },
+    colors(on) { useColors(on); dirty = true; },
+  };
+}
+
+// ------------------------------------------------------------------ start
+new ResizeObserver(() => {
+  const r = document.documentElement.getBoundingClientRect();
+  notify("ui/notifications/size-changed", { width: Math.ceil(r.width), height: Math.ceil(document.body.scrollHeight) });
+}).observe(document.body);
+
+setStatus(t("working"));
+request("ui/initialize", {
+  protocolVersion: "2026-01-26",
+  appInfo: { name: "Archi viewer", version: VERSION },
+  appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
+}).then((r) => {
+  applyContext((r && r.hostContext) || {});
+  if (!STRINGS[LANG] && hostContext.locale && STRINGS[hostContext.locale.slice(0, 2)]) lang = hostContext.locale.slice(0, 2);
+  notify("ui/notifications/initialized", {});
+}).catch((e) => setStatus(String(e.message || e), true));
+})();
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 [project]
 name = "archi-print-prep"
-version = "0.4.1"
+version = "0.5.0"
 description = "MCP server that turns Archicad and Revit IFC exports into printable scale-model parts"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
@@ -32,4 +32,5 @@ packages = ["src/archi_print_prep"]
 [tool.uv]
 # uvx caches the build of a local folder and by default rebuilds only when pyproject.toml changes.
 # Rebuild when the code or its data files change too, so the plugin never runs stale code.
-cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }, { file = "src/**/*.json" }, { file = "src/**/*.ttf" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }, { file = "src/**/*.json" }, { file = "src/**/*.ttf" },
+              { file = "src/**/*.html" }]

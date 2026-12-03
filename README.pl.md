@@ -18,6 +18,7 @@ specyfikacji, praca nad kodem) są w angielskim [README.md](README.md).
 | Skill `printing-architectural-models` (druk budynków) | Gotowy |
 | Skill `preparing-site-models` (modele terenu) | Prototyp |
 | Serwer MCP `archi-print-prep` | Narzędzia do budynków sprawdzone na wygenerowanych modelach IFC; narzędzia terenowe na danych syntetycznych, dwóch miejscach w Warszawie i jednym w Markach |
+| Przeglądarka Archi (wyniki w czacie) | Sprawdzona z atrapą aplikacji w Edge; jeszcze nie widziana w aplikacji desktopowej Claude |
 | Serwer MCP `archi-slicer` | Jeszcze nie ma. Do tego czasu pliki płyt kroi się w Creality Print |
 | Serwer MCP `archi-printer` (Moonraker) | Jeszcze nie ma. Do tego czasu ustawienia drukarki w pluginie nie są używane |
 
@@ -89,6 +90,24 @@ Czat nie obsługuje pluginów: potrzebuje serwera MCP w konfiguracji aplikacji i
    aplikację całkowicie (także z ikony w zasobniku) i uruchom ją ponownie.
 3. W Settings > Capabilities włącz wykonywanie kodu (skille go potrzebują), a potem wgraj oba pliki zip w
    sekcji Skills.
+
+## Wyniki w czacie
+
+W aplikacjach, które pokazują MCP Apps (aplikacja desktopowa Claude, claude.ai), wyniki `build_site`,
+`prepare_model`, `check_printability`, `render_preview`, `make_site_map` i `export_job` otwierają też
+przeglądarkę Archi pod wywołaniem narzędzia, więc nie trzeba zaglądać do folderu zadania:
+
+- model w 3D: przeciągnij, by obrócić, kółkiem przybliż, widoki aksonometria, z góry i z przodu, rozsuwanie
+  kondygnacji budynku;
+- po kontroli ten sam model pokolorowany grubością (czerwone poniżej minimalnej ścianki, niebieskie szczeliny,
+  które się zleją);
+- podglądy oraz każda strona mapy z przyciskami, które otwierają PDF albo pokazują go w folderze;
+- płyty z przyciskiem, który otwiera płytę w slicerze.
+
+Przeglądarka pobiera dane przez trzy narzędzia, które tylko ona może wywołać (`viewer_mesh`, `viewer_file`,
+`viewer_open`). Claude ich nie widzi, więc to, co pokazuje przeglądarka, nie zużywa tokenów; nie widzą ich też
+aplikacje bez MCP Apps, np. terminal. Duże modele przychodzą z mniejszą liczbą trójkątów (najwyżej 150 000);
+pliki zachowują wszystkie. Aplikacja może raz zapytać o zgodę, zanim pokaże przeglądarkę.
 
 ## Użycie
 

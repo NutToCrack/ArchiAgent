@@ -19,7 +19,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
 
-from . import __version__, config, core, i18n
+from . import __version__, config, core, i18n, viewer
 from .config import ArchiError
 from .jobs import append_log
 
@@ -34,10 +34,16 @@ Files live in ARCHI_JOBS_DIR/<job_id>/. Source exports are never changed. fetch_
 that goes online. Printer profiles: resource archi://printers; the user's own printer is marked "default": true.
 Any scale from 1:20 to 1:5000 works (sites 1:100 to 1:5000); plan_print without a scale picks the largest that fits
 the bed, and target_mm picks the scale for a size. Preset defaults: archi://scales.
+Where the host shows MCP Apps, the results of build_site, prepare_model, check_printability, render_preview,
+make_site_map and export_job also open the Archi viewer for the user (3D model, thickness colours, images, map
+pages, buttons that open files); still report the result in words.
 Summaries, issues, reports and previews are in the user's language setting (archi://settings); talk to the user in
 their own language whatever it is, and translate tool text when the setting has no checked translation."""
 
-mcp = MCPServer(name="archi-print-prep", title="Archi print prep", version=__version__, instructions=INSTRUCTIONS)
+mcp = MCPServer(name="archi-print-prep", title="Archi print prep", version=__version__, instructions=INSTRUCTIONS,
+                extensions=[viewer.apps])
+mcp.middleware.append(viewer.hide_app_tools)
+SHOWN = viewer.LINK  # results the Archi viewer shows in the chat, where the host supports MCP Apps
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 WRITES_NEW = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -329,7 +335,7 @@ async def plan_print(
     return await _run("plan_print", args, core.plan_print, PlanOut, ctx)
 
 
-@mcp.tool(name="prepare_model", title="Prepare a model for printing", annotations=WRITES_NEW)
+@mcp.tool(name="prepare_model", title="Prepare a model for printing", annotations=WRITES_NEW, meta=SHOWN)
 async def prepare_model(
     source_path: Annotated[str, Field(description="Exported model inside ARCHI_JOBS_DIR")],
     scale: Annotated[int, Field(ge=config.MIN_SCALE, le=config.MAX_SCALE, description=(
@@ -352,7 +358,7 @@ async def prepare_model(
     return await _run("prepare_model", args, core.prepare_model, PrepareOut, ctx)
 
 
-@mcp.tool(name="check_printability", title="Check printability", annotations=READ_ONLY)
+@mcp.tool(name="check_printability", title="Check printability", annotations=READ_ONLY, meta=SHOWN)
 async def check_printability(job_id: JobId, ctx: Context | None = None) -> Annotated[CallToolResult, CheckOut]:
     """Checks each prepared part: closed solid, through-thickness against the minimum wall, gaps that will
     fuse, faces that need support, pieces that don't touch the bed. Returns pass, warn or fail per part and
@@ -360,7 +366,7 @@ async def check_printability(job_id: JobId, ctx: Context | None = None) -> Annot
     return await _run("check_printability", {"job_id": job_id}, core.check_printability, CheckOut, ctx)
 
 
-@mcp.tool(name="render_preview", title="Render previews", annotations=READ_ONLY)
+@mcp.tool(name="render_preview", title="Render previews", annotations=READ_ONLY, meta=SHOWN)
 async def render_preview(
     job_id: JobId,
     views: Annotated[list[Literal["axo", "top", "front", "section", "exploded", "plans"]] | None, Field(
@@ -372,7 +378,7 @@ async def render_preview(
     return await _run("render_preview", {"job_id": job_id, "views": views}, core.render_preview, PreviewOut, ctx)
 
 
-@mcp.tool(name="export_job", title="Export plates", annotations=WRITES_NEW)
+@mcp.tool(name="export_job", title="Export plates", annotations=WRITES_NEW, meta=SHOWN)
 async def export_job(job_id: JobId, ctx: Context | None = None) -> Annotated[CallToolResult, ExportOut]:
     """Lays the prepared parts out on the printer bed and writes one 3MF per plate
     (02-prep/plate-1.3mf, ...), ready for the slicer."""
@@ -456,7 +462,7 @@ async def fetch_site_data(
     return await _run("fetch_site_data", args, fn, FetchSiteOut, ctx)
 
 
-@mcp.tool(name="build_site", title="Build a site model", annotations=WRITES_NEW)
+@mcp.tool(name="build_site", title="Build a site model", annotations=WRITES_NEW, meta=SHOWN)
 async def build_site(
     job_id: Annotated[str, Field(description="Job id returned by fetch_site_data")],
     scale: Annotated[int, Field(ge=100, le=5000, description=(
@@ -510,7 +516,7 @@ class SiteMapOut(BaseModel):
     issues: list[str]
 
 
-@mcp.tool(name="make_site_map", title="Draw a site map", annotations=WRITES_NEW)
+@mcp.tool(name="make_site_map", title="Draw a site map", annotations=WRITES_NEW, meta=SHOWN)
 async def make_site_map(
     job_id: Annotated[str, Field(description="Job id returned by fetch_site_data")],
     scale: Annotated[int | None, Field(ge=50, le=20000, description=(

@@ -74,6 +74,10 @@ Terrain, plot and neighbourhood models built from public map data: use preparing
 - Keep every file in the job folder and list the paths at the end.
 - Minimum sizes per printer and scale, and what survives at each scale: [references/print-rules.md](references/print-rules.md).
 - When a tool returns an error, its message says what to change. Follow it or ask the user; don't retry unchanged.
+- In apps that show MCP Apps (Claude desktop, claude.ai), the results of prepare_model, check_printability, render_preview and export_job also open the Archi viewer for
+  the user: the model in 3D, coloured by thickness after a check, the previews and the plates, with buttons that open the
+  files. You can't see whether it showed, so still report in words, but don't send the same images again as
+  files.
 
 ## Final report
 Scale, parts (name, storeys, size), plates and their file paths, printability per part, elements thickened or

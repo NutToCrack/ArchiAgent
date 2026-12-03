@@ -330,6 +330,17 @@ def _save(img: Image.Image, path: Path) -> Path:
 # ----------------------------------------------------------------------------- check
 
 
+CHECK_COLORS = "check-colors.npz"  # per-face colours of the last check, next to its thickness map
+
+
+def save_check_colors(prep: Path, names: list[str], colors: list[np.ndarray]) -> None:
+    """Keep a check's per-face colours (0..1 floats) so the viewer can colour the model the same way."""
+    path = prep / "previews" / CHECK_COLORS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(path, **{n: np.clip(np.round(np.asarray(c) * 255), 0, 255).astype(np.uint8)
+                                 for n, c in zip(names, colors)})
+
+
 def check_printability(job_id: str) -> ToolOutput:
     manifest, parts = _load_parts(job_id)
     prof = manifest["printer_profile"]
@@ -352,6 +363,7 @@ def check_printability(job_id: str) -> ToolOutput:
                              legend=legend)
     out = prep_dir(job_id)
     heatmap = _save(img, out / "previews" / "thickness-map.png")
+    save_check_colors(out, [p["name"] for p, _ in parts], [c for _, c in layers_in])
     data = {"job_id": job_id, "overall": overall, "parts": results, "heatmap_path": _rel(heatmap),
             "checked": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     prep.write_json(out / "printability.json", data)
