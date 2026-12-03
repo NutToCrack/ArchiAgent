@@ -285,6 +285,34 @@ def test_no_filter_undoes_the_edge_rule():
         assert (out <= z + 1e-9).sum() > 0.5 * z.size  # still the same ground, not flattened
 
 
+def test_tiles_survive_the_stl_round_trip(tmp_path):
+    """A plot groove crossing a seam at a shallow angle once left vertices on the cut plane a few nanometres apart.
+    STL stores 32-bit floats, so reading the tile back merged them into a pinch: not watertight, five bodies."""
+    import trimesh
+
+    from archi_print_prep.prep import manifold_to_trimesh
+    from archi_print_prep.site.build import SiteInput, SiteOptions, build_site_solid, tiles
+
+    half_e, half_n = 183.36, 88.8  # a real long plot in Marki, relative to the area centre
+    ring = [[-138.84, -48.79], [-143.35, -32.22], [-108.64, -22.28], [-84.7, -15.41], [-60.85, -8.58],
+            [-36.96, -1.73], [-13.0, 5.14], [11.01, 12.02], [35.07, 18.91], [59.2, 25.83], [83.37, 32.76],
+            [107.61, 39.71], [132.03, 46.71], [139.32, 48.79], [143.36, 32.3], [-138.84, -48.79]]
+    e, n = 642075.0, 495863.0
+    es, ns = np.arange(e - half_e, e + half_e + 0.5, 1.0), np.arange(n - half_n, n + half_n + 0.5, 1.0)
+    site = SiteInput(bbox=(e - half_e, n - half_n, e + half_e, n + half_n), es=es, ns=ns,
+                     heights=np.full((len(ns), len(es)), 100.0), buildings=[], roads=[],
+                     parcels=[[[[e + x, n + y] for x, y in ring]]])
+    opts = SiteOptions(scale=1000, terrain="flat", buildings=False, roads="none", tile_mm=(250.0, 250.0))
+    solid, *_, edges = build_site_solid(site, opts, Deadline(120, "test"))
+    pieces = tiles(solid, edges)
+    assert len(pieces) == 2
+    for name, man in pieces:
+        path = tmp_path / f"{name}.stl"
+        manifold_to_trimesh(man).export(path)
+        back = trimesh.load(path)
+        assert back.is_watertight and len(back.split(only_watertight=False)) == 1, name
+
+
 def test_build_site_refuses_a_union_too_big(site_job, monkeypatch):
     monkeypatch.setenv("ARCHI_MAX_TRIANGLES", "50")
     with pytest.raises(ArchiError, match="ARCHI_MAX_TRIANGLES"):

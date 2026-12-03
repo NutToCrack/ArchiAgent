@@ -27,8 +27,9 @@ INSTRUCTIONS = """\
 Prepares architectural scale models for 3D printing.
 Buildings from Archicad or Revit (IFC): inspect_model -> plan_print -> (user approves scale and fixes) ->
 prepare_model -> check_printability and render_preview -> (user approves) -> export_job.
-Sites in Poland (terrain, buildings, roads from GUGiK): fetch_site_data -> (user picks scale and terrain) ->
-build_site -> render_preview and check_printability -> (user approves) -> export_job.
+Sites in Poland (terrain, buildings, parcels and zoning from GUGiK, roads from OpenStreetMap): fetch_site_data ->
+(user picks scale and terrain) -> build_site -> render_preview and check_printability -> (user approves) ->
+export_job. make_site_map draws the site as a map to scale (site plan with parcels, zoning pages) as PDF and PNG.
 Files live in ARCHI_JOBS_DIR/<job_id>/. Source exports are never changed. fetch_site_data is the only tool
 that goes online. Printer profiles: resource archi://printers; the user's own printer is marked "default": true.
 Any scale from 1:20 to 1:5000 works (sites 1:100 to 1:5000); plan_print without a scale picks the largest that fits
@@ -398,6 +399,10 @@ class FetchSiteOut(BaseModel):
     terrain: dict[str, float]
     buildings: dict[str, Any]
     roads: dict[str, int]
+    parcels: dict[str, int] = Field(description="Parcels in the area, and how many are road parcels (street space)")
+    zoning: dict[str, Any] | None = Field(None, description=(
+        "Local plans over the area (name, resolution, date, link to the text), general plan adopted or draft, and "
+        "the plot's zones with their limits (max height, intensity, site coverage, min biologically active area)"))
     at_scales: dict[str, dict[str, Any]] = Field(
         description="Model size, tiles and terrain relief at 1:200, 1:500, 1:1000 and the largest one-tile scale")
     scale_fit: dict[str, Any] = Field(description=(
@@ -431,16 +436,19 @@ async def fetch_site_data(
         "Side of a square area centred on the point, address or parcel. Default: 120 m around a point or "
         "address (one 1:500 tile), the parcel plus margin_m around a parcel"))] = None,
     margin_m: Annotated[float, Field(ge=0, le=500, description="Ground shown around a parcel")] = 40.0,
-    layers: Annotated[list[Literal["terrain", "buildings", "roads", "parcel"]] | None, Field(
-        description="What to download. Default: all. Layers not listed keep what an earlier fetch saved")] = None,
+    layers: Annotated[list[Literal["terrain", "buildings", "roads", "parcel", "parcels", "landcover", "zoning"]] | None,
+                      Field(description="What to download. Default: all. Layers not listed keep what an earlier "
+                                        "fetch saved")] = None,
     printer_profile: Profile = None,
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, FetchSiteOut]:
     """Downloads a site in Poland into a job's 00-gis folder: terrain heights (GUGiK 1 m elevation model),
-    buildings with laser-scanned heights (GUGiK LoD1), carriageways with measured widths (BDOT10k) and the
-    parcel outline (ULDK). The only Archi tool that goes online. Give exactly one of parcel_id, address,
-    point or bbox. Returns the model size and tile count at 1:200, 1:500 and 1:1000, and in scale_fit the
-    largest scale at which the site fits on one tile."""
+    buildings with laser-scanned heights (GUGiK LoD1), roads and paths (OpenStreetMap, widths measured in
+    BDOT10k), the plot (ULDK), every parcel around it with its land use (GUGiK land register), green areas and
+    water (OpenStreetMap), and zoning: local plans and the general plan (GUGiK services). The only Archi tool
+    that goes online. Give exactly one of parcel_id, address, point or bbox. Returns the model size and tile
+    count at 1:200, 1:500 and 1:1000, scale_fit (the largest scale on one tile), and the plans and zone limits
+    on the plot."""
     args = {"parcel_id": parcel_id, "address": address, "point": point, "bbox": bbox, "size_m": size_m,
             "margin_m": margin_m, "layers": layers, "printer_profile_id": printer_profile}
     from .site.tools import fetch_site_data as fn
@@ -462,14 +470,15 @@ async def build_site(
         "Height between contour steps. Default: chosen so steps are whole 0.2 mm layers"))] = None,
     vertical_exaggeration: Annotated[float, Field(ge=1.0, le=3.0, description="Stretch terrain heights")] = 1.0,
     buildings: Annotated[bool, Field(description="Include neighbouring buildings")] = True,
-    roads: Annotated[Literal["engraved", "raised", "none"], Field(
-        description="Carriageways as 0.6 mm grooves (default), raised strips, or not shown")] = "engraved",
+    roads: Annotated[Literal["streets", "engraved", "raised", "none"], Field(description=(
+        "streets (default): road parcels 0.2 mm deep with carriageways 0.6 mm deep inside, footpaths at 1:1000 "
+        "and larger; engraved: carriageways only, 0.6 mm; raised: carriageways as raised strips; none"))] = "streets",
     mark_parcel: Annotated[bool, Field(description="Engrave the plot boundary as a 1 mm groove")] = True,
     base_mm: Annotated[float, Field(ge=1, le=20, description="Base thickness under the lowest terrain")] = 3.0,
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, BuildSiteOut]:
     """Builds a printable site model from the job's 00-gis data: terrain in the chosen preset, buildings joined
-    into blocks, engraved roads and plot boundary, on a base; split into tiles when larger than the bed.
+    into blocks, streets and roads, plot boundary, on a base; split into tiles when larger than the bed.
     Writes part STL files to 02-prep, readable by check_printability, render_preview and export_job."""
     args = {"job_id": job_id, "scale": scale, "printer_profile_id": printer_profile, "terrain": terrain,
             "contour_interval_m": contour_interval_m, "vertical_exaggeration": vertical_exaggeration,
@@ -477,6 +486,49 @@ async def build_site(
     from .site.tools import build_site as fn
 
     return await _run("build_site", args, fn, BuildSiteOut, ctx)
+
+
+class MapPage(BaseModel):
+    name: str
+    title: str
+    preview: str = Field(description="PNG of the whole sheet, about 2000 px; look at it before describing the map")
+
+
+class SiteMapOut(BaseModel):
+    job_id: str
+    pdf: str = Field(description="All pages; printed at 100 % the map is true to scale")
+    pages: list[MapPage]
+    scale: int
+    paper: str
+    orientation: str
+    dpi: int
+    cropped: bool = Field(description="True when the area did not fit and the map shows the part around the plot")
+    shown_bbox: list[float]
+    contour_interval_m: float | None
+    parcels: int
+    zoning: dict[str, Any] | None
+    issues: list[str]
+
+
+@mcp.tool(name="make_site_map", title="Draw a site map", annotations=WRITES_NEW)
+async def make_site_map(
+    job_id: Annotated[str, Field(description="Job id returned by fetch_site_data")],
+    scale: Annotated[int | None, Field(ge=50, le=20000, description=(
+        "Map scale denominator. Default: the largest standard scale at which the whole area fits the paper"))] = None,
+    paper: Annotated[Literal["A4", "A3", "A2", "A1", "A0"], Field(description="Sheet size")] = "A3",
+    pages: Annotated[list[Literal["plan", "zoning"]] | None, Field(description=(
+        "plan: site plan with terrain, parcels and numbers, roads, buildings; zoning: one page per plan kind found "
+        "(local plans, general plan adopted or draft). Default: both"))] = None,
+    ctx: Context | None = None,
+) -> Annotated[CallToolResult, SiteMapOut]:
+    """Draws the site as a map to scale from the job's 00-gis data: a site plan (terrain shading and contours,
+    every parcel with its number, street space and carriageways, buildings, green areas and water, the plot)
+    and zoning pages in the plans' colours with a legend and the plot's limits. Writes site-map.pdf and PNG
+    previews into the job's map/ folder. Runs offline."""
+    from .site.sitemap import make_site_map as fn
+
+    return await _run("make_site_map", {"job_id": job_id, "scale": scale, "paper": paper, "pages": pages}, fn,
+                      SiteMapOut, ctx)
 
 
 class ExportSiteOut(BaseModel):

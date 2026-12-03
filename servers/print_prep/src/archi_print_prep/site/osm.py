@@ -1,0 +1,315 @@
+"""OpenStreetMap data for a site, read from OpenFreeMap's vector tiles (OpenMapTiles schema, zoom 14).
+
+The public Overpass servers are often at capacity and ask automated tools to use something else; the ohsome API
+needs a key per user. OpenFreeMap serves the whole of OpenStreetMap as vector tiles, free, without a key. Zoom 14
+is its most detailed level: one tile is about 1.5 km across in Poland and positions are kept to about 0.4 m.
+
+Tiles are Mapbox Vector Tiles (protobuf); the small decoder below reads them without extra packages.
+Data: (c) OpenStreetMap contributors, ODbL. Tiles: OpenFreeMap, (c) OpenMapTiles.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import math
+import struct
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from ..config import ArchiError, Deadline
+from .geo import from_2180, to_2180
+
+TILEJSON = "https://tiles.openfreemap.org/planet"
+ZOOM = 14
+CACHE_DAYS = 30
+ATTRIBUTION = "(c) OpenStreetMap contributors (ODbL); tiles: OpenFreeMap, (c) OpenMapTiles"
+AREA_LAYERS = ("landcover", "landuse", "park", "water")
+
+
+# ----------------------------------------------------------------------------- protobuf
+
+
+def _varint(b: bytes, i: int) -> tuple[int, int]:
+    r = s = 0
+    while True:
+        c = b[i]
+        i += 1
+        r |= (c & 0x7F) << s
+        s += 7
+        if c < 0x80:
+            return r, i
+
+
+def _fields(b: bytes):
+    i, n = 0, len(b)
+    while i < n:
+        key, i = _varint(b, i)
+        num, wire = key >> 3, key & 7
+        if wire == 0:
+            v, i = _varint(b, i)
+        elif wire == 2:
+            ln, i = _varint(b, i)
+            v, i = b[i:i + ln], i + ln
+        elif wire == 5:
+            v, i = b[i:i + 4], i + 4
+        elif wire == 1:
+            v, i = b[i:i + 8], i + 8
+        else:
+            raise ValueError(f"unsupported protobuf wire type {wire}")
+        yield num, v
+
+
+def _packed(b: bytes) -> list[int]:
+    out, i = [], 0
+    while i < len(b):
+        v, i = _varint(b, i)
+        out.append(v)
+    return out
+
+
+def _value(b: bytes) -> Any:
+    for num, v in _fields(b):
+        if num == 1:
+            return v.decode("utf-8")
+        if num == 2:
+            return struct.unpack("<f", v)[0]
+        if num == 3:
+            return struct.unpack("<d", v)[0]
+        if num in (4, 5):
+            return v
+        if num == 6:
+            return (v >> 1) ^ -(v & 1)
+        if num == 7:
+            return bool(v)
+    return None
+
+
+def _geometry(cmds: list[int]) -> list[list[tuple[int, int]]]:
+    """Command stream to parts: lines for line features, rings (closed) for polygons."""
+    x = y = i = 0
+    parts: list[list[tuple[int, int]]] = []
+    cur: list[tuple[int, int]] = []
+    while i < len(cmds):
+        op, count = cmds[i] & 7, cmds[i] >> 3
+        i += 1
+        if op in (1, 2):
+            if op == 1 and cur:
+                parts.append(cur)
+                cur = []
+            for _ in range(count):
+                dx, dy = cmds[i], cmds[i + 1]
+                i += 2
+                x += (dx >> 1) ^ -(dx & 1)
+                y += (dy >> 1) ^ -(dy & 1)
+                cur.append((x, y))
+        elif op == 7 and cur:
+            cur.append(cur[0])
+    if cur:
+        parts.append(cur)
+    return parts
+
+
+def decode_tile(data: bytes) -> dict[str, tuple[int, list[tuple[int, dict[str, Any], list]]]]:
+    """layer name -> (extent, [(geometry type, properties, parts in tile units)]). Types: 1 point, 2 line, 3 polygon."""
+    if data[:2] == b"\x1f\x8b":
+        data = gzip.decompress(data)
+    layers = {}
+    for num, layer in _fields(data):
+        if num != 3:
+            continue
+        name, keys, values, feats, extent = "", [], [], [], 4096
+        for n, v in _fields(layer):
+            if n == 1:
+                name = v.decode("utf-8")
+            elif n == 2:
+                feats.append(v)
+            elif n == 3:
+                keys.append(v.decode("utf-8"))
+            elif n == 4:
+                values.append(_value(v))
+            elif n == 5:
+                extent = v
+        out = []
+        for fb in feats:
+            tags: list[int] = []
+            gtype, geom = 0, []
+            for n, v in _fields(fb):
+                if n == 2:
+                    tags = _packed(v)
+                elif n == 3:
+                    gtype = v
+                elif n == 4:
+                    geom = _packed(v)
+            props = {keys[tags[k]]: values[tags[k + 1]] for k in range(0, len(tags) - 1, 2)}
+            out.append((gtype, props, _geometry(geom)))
+        layers[name] = (extent, out)
+    return layers
+
+
+# ----------------------------------------------------------------------------- tiles and coordinates
+
+
+def tile_of(lat: float, lon: float, z: int = ZOOM) -> tuple[float, float]:
+    n = 2 ** z
+    return (lon + 180.0) / 360.0 * n, (1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n
+
+
+def _to_2180(tx: int, ty: int, pts: list[tuple[int, int]], extent: int, z: int = ZOOM) -> np.ndarray:
+    a = np.asarray(pts, dtype=np.float64)
+    n = 2 ** z
+    lon = (tx + a[:, 0] / extent) / n * 360.0 - 180.0
+    lat = np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * (ty + a[:, 1] / extent) / n))))
+    e, nn = to_2180(lat, lon)
+    return np.column_stack([e, nn])
+
+
+def tiles_for(bbox: tuple[float, float, float, float], z: int = ZOOM) -> list[tuple[int, int]]:
+    e0, n0, e1, n1 = bbox
+    corners = [from_2180(e, n) for e, n in ((e0, n0), (e0, n1), (e1, n0), (e1, n1))]
+    xs, ys = zip(*(tile_of(float(lat), float(lon), z) for lat, lon in corners))
+    return [(x, y) for x in range(int(min(xs)), int(max(xs)) + 1) for y in range(int(min(ys)), int(max(ys)) + 1)]
+
+
+def _signed_area(ring: list[tuple[int, int]]) -> float:
+    a = np.asarray(ring, dtype=np.float64)
+    return 0.5 * float(np.sum(a[:-1, 0] * a[1:, 1] - a[1:, 0] * a[:-1, 1]))
+
+
+def _polygons(parts: list[list[tuple[int, int]]]) -> list[list[list[tuple[int, int]]]]:
+    """MVT rings to polygons: a ring with positive area in tile units starts a polygon, negative ones are holes."""
+    polys: list[list[list[tuple[int, int]]]] = []
+    for ring in parts:
+        if len(ring) < 4:
+            continue
+        if _signed_area(ring) > 0 or not polys:
+            polys.append([ring])
+        else:
+            polys[-1].append(ring)
+    return polys
+
+
+# ----------------------------------------------------------------------------- download
+
+
+def _fetch(url: str, timeout: float = 60) -> bytes:
+    import urllib.error
+    import urllib.request
+
+    from .services import USER_AGENT
+
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"})
+    last: Exception | None = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                data = r.read()
+            return gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return b""  # no data in this tile
+            last = exc
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            last = exc
+        time.sleep(1.5 * (attempt + 1))
+    raise ArchiError(f"OpenFreeMap did not answer ({last}). Try again later.")
+
+
+def _tile_url(cache: Path) -> str:
+    """The current planet tile URL template; OpenFreeMap publishes a new planet about weekly."""
+    meta = cache / "tilejson.json"
+    if meta.is_file() and time.time() - meta.stat().st_mtime < 86400:
+        return json.loads(meta.read_text(encoding="utf-8"))["tiles"][0]
+    try:
+        tj = json.loads(_fetch(TILEJSON))
+        url = tj["tiles"][0]
+    except (ValueError, KeyError, IndexError) as exc:
+        raise ArchiError(f"OpenFreeMap sent an unexpected tile index ({exc}).") from exc
+    cache.mkdir(parents=True, exist_ok=True)
+    meta.write_text(json.dumps({"tiles": [url]}), encoding="utf-8")
+    return url
+
+
+def _tile(cache: Path, template: str, x: int, y: int) -> bytes:
+    version = template.rstrip("/").split("/")[-4] if template.count("/") >= 4 else "planet"
+    path = cache / version / f"{ZOOM}_{x}_{y}.pbf"
+    if path.is_file() and time.time() - path.stat().st_mtime < CACHE_DAYS * 86400:
+        return path.read_bytes()
+    data = _fetch(template.format(z=ZOOM, x=x, y=y))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return data
+
+
+@dataclass
+class OsmData:
+    roads: list[dict[str, Any]] = field(default_factory=list)  # class, subclass, service, brunnel, ..., line
+    areas: list[dict[str, Any]] = field(default_factory=list)  # layer, class, subclass, rings (outer first)
+    waterways: list[dict[str, Any]] = field(default_factory=list)  # class, brunnel, line
+    tiles: int = 0
+    version: str = ""
+
+
+def _near(pts: np.ndarray, box: tuple[float, float, float, float]) -> bool:
+    e0, n0, e1, n1 = box
+    return not (pts[:, 0].max() < e0 or pts[:, 0].min() > e1 or pts[:, 1].max() < n0 or pts[:, 1].min() > n1)
+
+
+def read_tiles(tiles: list[tuple[int, int, bytes]], bbox: tuple[float, float, float, float], margin: float = 30.0
+               ) -> OsmData:
+    """Roads, land cover and water from decoded tiles, in EPSG:2180, kept where they reach the area."""
+    e0, n0, e1, n1 = bbox
+    box = (e0 - margin, n0 - margin, e1 + margin, n1 + margin)
+    out = OsmData(tiles=len(tiles))
+    for x, y, data in tiles:
+        if not data:
+            continue
+        layers = decode_tile(data)
+        extent, feats = layers.get("transportation", (4096, []))
+        for gtype, props, parts in feats:
+            if gtype != 2:
+                continue
+            for part in parts:
+                if len(part) < 2:
+                    continue
+                line = _to_2180(x, y, part, extent)
+                if _near(line, box):
+                    keep = {k: props[k] for k in ("class", "subclass", "service", "brunnel", "oneway", "ramp",
+                                                  "layer", "surface", "level", "indoor") if k in props}
+                    out.roads.append({**keep, "line": line})
+        for lname in AREA_LAYERS:
+            extent, feats = layers.get(lname, (4096, []))
+            for gtype, props, parts in feats:
+                if gtype != 3:
+                    continue
+                for poly in _polygons(parts):
+                    rings = [_to_2180(x, y, ring, extent) for ring in poly]
+                    if _near(rings[0], box):
+                        out.areas.append({"layer": lname, "class": props.get("class", ""),
+                                          "subclass": props.get("subclass", ""), "brunnel": props.get("brunnel", ""),
+                                          "rings": rings})
+        extent, feats = layers.get("waterway", (4096, []))
+        for gtype, props, parts in feats:
+            if gtype != 2:
+                continue
+            for part in parts:
+                line = _to_2180(x, y, part, extent)
+                if len(part) >= 2 and _near(line, box):
+                    out.waterways.append({"class": props.get("class", ""), "brunnel": props.get("brunnel", ""),
+                                          "line": line})
+    return out
+
+
+def osm_in(bbox: tuple[float, float, float, float], cache: Path, deadline: Deadline) -> OsmData:
+    template = _tile_url(cache)
+    loaded = []
+    for x, y in tiles_for(bbox):
+        deadline.check()
+        loaded.append((x, y, _tile(cache, template, x, y)))
+    data = read_tiles(loaded, bbox)
+    data.version = template.rstrip("/").split("/")[-4] if template.count("/") >= 4 else ""
+    return data

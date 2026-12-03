@@ -244,9 +244,19 @@ What changed from the plan:
 
 - **Terrain:** GUGiK's WCS download hung on every request during testing, so terrain comes from the NMT point
   service. It takes 10,000 points per POST and samples a 1 m grid in a few seconds.
-- **Roads:** BDOT10k carriageways (`OT_SKJZ_L`) with measured widths, not OpenStreetMap. Overpass was at
-  capacity twice in one afternoon. Only the road layer is pulled out of each county package, using HTTP range
-  requests.
+- **Roads:** first BDOT10k carriageways (`OT_SKJZ_L`) with measured widths, because Overpass was at capacity
+  twice in one afternoon. Since 0.4.0, OpenStreetMap lines read from OpenFreeMap's vector tiles (no key, no
+  query server), with BDOT10k widths and street names matched onto them. Overpass now asks automated tools not to
+  use the public servers, and the ohsome API needs a key per user. Only the road layer is pulled out of each
+  county package, using HTTP range requests.
+- **Streets (0.4.0):** road parcels from GUGiK's national EGiB WFS (parcels whose only land use is "dr") are
+  engraved one layer deep, carriageways three layers, with 4 m kerb radii at junctions.
+- **Parcels and zoning (0.4.0):** every parcel in the area (EGiB WFS, paged 1,000 at a time), local plans
+  (KIMPZP WMS) and general plans adopted or in preparation (POG WMS). The plan services have no WFS, so zoning
+  is kept as images; general plan zones are read from their national colour key, and their limits (height,
+  intensity, site coverage, biologically active area) from GetFeatureInfo. These limits are a head start for B2.
+- **Site map (0.4.0):** `make_site_map` draws the glance page's site plan and zoning pages as a PDF to scale and
+  PNG previews, offline.
 - **Buildings:** LoD1 county packages (5–50 MB), cached. LoD2 is not used yet; Warsaw's LoD2 dates from 2012.
 - **Geometry:** a hybrid. Terrain, grooves and the plot line are a height raster with grey-level morphology for
   printability, meshed as a closed heightfield. Buildings are vector prisms per roof height, nested only
@@ -259,7 +269,7 @@ Still open:
 
 - the `from_model` preset (placing the user's own IFC on the site);
 - tile alignment pins;
-- the glance page (A2);
+- the glance page (A2); its site plan exists as `make_site_map`;
 - a few mm² of thin area at sharp corners and tile seams in dense blocks.
 
 Real-parcel check against Geoportal: not done yet.

@@ -7,6 +7,9 @@ GUGiK (Polish Head Office of Geodesy and Cartography), all free for any use:
 - 3D buildings: LoD1 CityGML per county, cached after the first download
 
 - BDOT10k topographic database: carriageways with measured widths, per county, only the road layer is downloaded
+- EGiB land register: every parcel in an area with its land use, from the national WFS
+
+OpenStreetMap tiles are read in osm.py, zoning in zoning.py.
 
 Only these functions go online. Requests carry a generic User-Agent and only the area being modelled.
 """
@@ -38,8 +41,11 @@ UUG = "https://services.gugik.gov.pl/uug/"
 NMT_POINTS = "https://services.gugik.gov.pl/nmt/"
 BUILDINGS_WMS = "https://integracja.gugik.gov.pl/cgi-bin/ModeleBudynkow3D"
 BUILDINGS_BASE = "https://integracja.gugik.gov.pl/Budynki3D/"
+EGIB_WFS = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza"
 POINTS_PER_REQUEST = 10_000
 CACHE_DAYS = 180
+WFS_PAGE = 1000  # the most the parcel service returns in one answer
+WFS_MAX_PAGES = 30
 
 SOURCES = {
     "parcel": {"source": "GUGiK ULDK (parcel register)", "url": ULDK, "licence": "Free for any use (Polish open geodata)"},
@@ -47,9 +53,21 @@ SOURCES = {
                 "licence": "Free for any use (Polish open geodata)"},
     "buildings": {"source": "GUGiK 3D building models, LoD1 (footprints from BDOT10k, heights from laser scanning)",
                   "url": BUILDINGS_BASE, "licence": "Free for any use; see GUGiK_Licencja_na_Budynki3D.pdf"},
-    "roads": {"source": "GUGiK BDOT10k carriageways (OT_SKJZ_L), with measured surface widths",
-              "url": "https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
-              "licence": "Free for any use (Polish open geodata)"},
+    "roads": {"source": "OpenStreetMap roads and paths (OpenFreeMap vector tiles), widths measured in GUGiK "
+                        "BDOT10k carriageways (OT_SKJZ_L) where they match",
+              "url": "https://openfreemap.org; https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
+              "licence": "OpenStreetMap: (c) OpenStreetMap contributors, ODbL; BDOT10k: free for any use"},
+    "roads_bdot10k": {"source": "GUGiK BDOT10k carriageways (OT_SKJZ_L), with measured surface widths",
+                      "url": "https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
+                      "licence": "Free for any use (Polish open geodata)"},
+    "parcels": {"source": "GUGiK land register (EGiB), national WFS built from the county services",
+                "url": EGIB_WFS, "licence": "Free for any use (Polish open geodata)"},
+    "landcover": {"source": "OpenStreetMap land cover, parks and water (OpenFreeMap vector tiles)",
+                  "url": "https://openfreemap.org",
+                  "licence": "(c) OpenStreetMap contributors, ODbL; tiles (c) OpenMapTiles"},
+    "zoning": {"source": "GUGiK national integration of local plans (KIMPZP) and of general plans (POG), WMS",
+               "url": "https://mapy.geoportal.gov.pl/wss/ext/",
+               "licence": "Public planning data; the binding text is the plan resolution"},
 }
 
 
@@ -103,6 +121,70 @@ def parcel_at(east: float, north: float) -> Parcel:
          "result": "id,teryt,county,commune,region,parcel,geom_wkt"}
     return _parse_uldk(_request(ULDK + "?" + urllib.parse.urlencode(q)).decode("utf-8", "replace"),
                        f"point {east:.1f}, {north:.1f}")
+
+
+@dataclass
+class LandParcel:
+    """One parcel of the land register, as the national EGiB WFS gives it."""
+    id: str
+    number: str
+    precinct: str
+    commune: str
+    uses: list[str]  # land use classes, e.g. ["B"], ["dr"], ["LsVI", "B"]
+    area_m2: float | None  # register area; None when the county does not publish it
+    polygons: list[list[np.ndarray]]  # EPSG:2180 rings, easting first
+
+
+def _parse_parcels(xml: bytes) -> list[LandParcel]:
+    """Parcels from a WFS 2.0 answer. EPSG:2180 in GML 3.2 lists northing first; rings come back easting first."""
+    root = ET.fromstring(xml)
+    if root.tag.endswith("ExceptionReport"):
+        text = " ".join(t.strip() for t in root.itertext() if t.strip())
+        raise ArchiError(f"The parcel service refused the request ({text[:200]}).")
+    out = []
+    for el in root.iter():
+        if not el.tag.endswith("}dzialki"):
+            continue
+        props = {c.tag.rsplit("}", 1)[-1]: (c.text or "").strip() for c in el}
+        polygons = []
+        for poly in el.iter():
+            if not poly.tag.endswith("}Polygon"):
+                continue
+            rings = []
+            for part in poly:
+                for pl in part.iter():
+                    if pl.tag.endswith("}posList") and pl.text:
+                        rings.append(np.array(pl.text.split(), dtype=np.float64).reshape(-1, 2)[:, ::-1].copy())
+            if rings:
+                polygons.append(rings)
+        if not polygons:
+            continue
+        try:
+            area_m2 = float(props.get("POLE_EWIDENYJNE", "")) * 10_000  # hectares in the register
+        except ValueError:
+            area_m2 = None
+        uses = [u.strip() for u in props.get("KLASOUZYTKI_EGIB", "").split(",") if u.strip()]
+        out.append(LandParcel(id=props.get("ID_DZIALKI", ""), number=props.get("NUMER_DZIALKI", ""),
+                              precinct=props.get("NAZWA_OBREBU", ""), commune=props.get("NAZWA_GMINY", ""),
+                              uses=uses, area_m2=area_m2, polygons=polygons))
+    return out
+
+
+def parcels_in(bbox: tuple[float, float, float, float], deadline: Deadline) -> list[LandParcel]:
+    """Every parcel touching the area, from GUGiK's national EGiB WFS (built from the county services)."""
+    e0, n0, e1, n1 = bbox
+    found: dict[str, LandParcel] = {}
+    for page in range(WFS_MAX_PAGES):
+        deadline.check()
+        q = {"SERVICE": "WFS", "VERSION": "2.0.0", "REQUEST": "GetFeature", "TYPENAMES": "ms:dzialki",
+             "SRSNAME": "urn:ogc:def:crs:EPSG::2180", "COUNT": str(WFS_PAGE), "STARTINDEX": str(page * WFS_PAGE),
+             "BBOX": f"{n0},{e0},{n1},{e1},urn:ogc:def:crs:EPSG::2180"}  # northing first in this CRS
+        batch = _parse_parcels(_request(EGIB_WFS + "?" + urllib.parse.urlencode(q), timeout=180))
+        for p in batch:
+            found.setdefault(p.id or f"{p.precinct}/{p.number}/{len(found)}", p)
+        if len(batch) < WFS_PAGE:
+            break
+    return list(found.values())
 
 
 def geocode(address: str) -> tuple[float, float, str]:

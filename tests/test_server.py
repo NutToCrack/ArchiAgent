@@ -12,7 +12,7 @@ from mcp.client.stdio import stdio_client
 from pydantic import BaseModel
 
 TOOLS = {"inspect_model", "plan_print", "prepare_model", "check_printability", "render_preview", "export_job",
-         "fetch_site_data", "build_site", "export_site_model"}
+         "fetch_site_data", "build_site", "export_site_model", "make_site_map"}
 READ_ONLY = {"inspect_model", "plan_print", "check_printability", "render_preview"}
 ONLINE = {"fetch_site_data"}  # the only tool that may reach the internet
 

@@ -1,12 +1,13 @@
 ---
 name: preparing-site-models
-description: Builds 3D site models of places in Poland, with terrain, buildings and roads from GUGiK open data, for quick context views and 3D printing. Use for plot, terrain, site or urban context models.
+description: Builds site models and maps of places in Poland (terrain, buildings, streets, parcels, zoning) from open data, for context views, prints and site plans. Use for plot, site or context models and maps.
 ---
 
 # Preparing site models
 
-Turn a place in Poland into a terrain model with its buildings and roads: first as quick previews, then,
-if the user wants, as a print. Every action is an MCP tool call; this skill only decides the order.
+Turn a place in Poland into a terrain model with its buildings and streets (first as quick previews, then, if
+the user wants, as a print), or into a site map with parcels and zoning. Every action is an MCP tool call; this
+skill only decides the order.
 
 ## When to use
 - The user wants to see or print a plot, a terrain, a street or a neighbourhood: "model of the site",
@@ -15,9 +16,12 @@ if the user wants, as a print. Every action is an MCP tool call; this skill only
   German "Geländemodell", Ukrainian "макет ділянки". Answer in the user's language; site files follow the
   language setting the same way as in printing-architectural-models (see its Language section).
 - Early design: checking a plot's slope and neighbours before massing.
+- A map of the site: "site plan", "map of the plot with parcel numbers", "what zoning is there"; Polish "mapa
+  działki", "plan sytuacyjny", "co jest w MPZP", "plan ogólny dla działki".
 
 Not for: printing the user's own building from Archicad or Revit (use printing-architectural-models), places
-outside Poland (GUGiK covers Poland only), or legal checks of planning rules.
+outside Poland (GUGiK covers Poland only), or legal checks of planning rules: zoning here is for orientation,
+and the binding text is the plan resolution.
 
 ## Ask first (skip what the user already said)
 - Where: a parcel id (e.g. `146510_8.0503.139/1`), an address (`Warszawa, Mokotowska 50`), or a point in EPSG:2180.
@@ -27,8 +31,12 @@ outside Poland (GUGiK covers Poland only), or legal checks of planning rules.
 
 ## Steps
 1. Call `archi-print-prep:fetch_site_data`. The first time in a conversation, say that it sends the location to
-   GUGiK's public services. Show: area and parcel, terrain range, number of buildings and roads, warnings, and the
-   `at_scales` table (model size, tiles, terrain relief per scale).
+   GUGiK's public services and to OpenFreeMap (OpenStreetMap map tiles). Show: area and parcel, terrain range,
+   number of buildings, roads and parcels, warnings, and the `at_scales` table (model size, tiles, terrain relief
+   per scale).
+   - Zoning, when `zoning` has it: the local plans over the area (name, resolution, date, link to the text) and
+     the general plan, adopted or draft. For the plot, give the zone and its limits from `plot_zones`: height,
+     intensity, site coverage, biologically active area. A draft binds no one yet; say so.
    - "As big as fits": offer `scale_fit.largest_scale_one_tile` and its standard scale.
    - A size: the scale is the longer side of `size_m` × 1000 / the size in mm, rounded up.
    - `scale_fit.largest_scale_allowed` is the biggest model build_site will make (at most `max_tiles` tiles).
@@ -47,6 +55,18 @@ outside Poland (GUGiK covers Poland only), or legal checks of planning rules.
 6. Call `archi-print-prep:export_job`. It writes one 3MF per plate in the job's `02-prep/` folder. Slicing and
    printing follow printing-architectural-models (Creality Print by hand until the slicer server exists).
 
+## Site maps
+When the user wants a map rather than a model, or both, call `archi-print-prep:make_site_map` after step 1 (no
+build needed). It writes `site-map.pdf` (true to scale when printed at 100 %) and one PNG preview per page into
+the job's `map/` folder:
+- `plan`: terrain shading and contours, every parcel with its number, road parcels and carriageways, buildings,
+  green areas and water, the plot in red;
+- `zoning`: one page per plan kind over the area (local plans, general plan or its draft), in the plans' colours.
+
+Look at every preview before describing it. The scale is the largest standard one that fits the sheet (`paper`,
+default A3); a scale the user asks for that doesn't fit shows the part around the plot (`cropped`). Say the map is
+an overview from open data, not a map for design purposes (mapa do celów projektowych).
+
 ## For Revit, Archicad and other design software
 When the user wants the site to model on, not to print, call `archi-print-prep:export_site_model` after step 1
 (no build needed). It writes the job's `cad/` folder at real size in metres, local origin at the area centre:
@@ -60,8 +80,10 @@ Tell the user the origin offset from the result, and that `README.txt` in the fo
 
 ## Rules
 - Never fetch without a location the user gave or confirmed.
-- Reuse the job: `build_site` runs offline from `00-gis/` and is cheap to repeat with other options. To refresh one
-  layer, call `fetch_site_data` again with the same location and `layers=["roads"]` (for example).
+- Reuse the job: `build_site` and `make_site_map` run offline from `00-gis/` and are cheap to repeat with other
+  options. To refresh one layer, call `fetch_site_data` again with the same location and `layers=["roads"]` (for
+  example). Jobs fetched before parcels and zoning existed need `layers=["roads", "parcels", "landcover",
+  "zoning"]` for streets and maps.
 - Never start a print without an explicit yes in this conversation.
 - Data, accuracy and limits: [references/site-data.md](references/site-data.md).
 

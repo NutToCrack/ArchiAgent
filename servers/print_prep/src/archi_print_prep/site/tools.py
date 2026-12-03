@@ -2,7 +2,8 @@
 
 A site job is a normal job folder with one more stage:
 
-    <job_id>/00-gis/    site.json, terrain.npz, buildings.json, roads.json, parcel.json, sources.json
+    <job_id>/00-gis/    site.json, terrain.npz, buildings.json, roads.json, parcel.json, parcels.json,
+                        osm.json (land cover and water), zoning/ (plan images, zoning.json), sources.json
     <job_id>/02-prep/   part STL files and manifest.json, readable by check_printability,
                         render_preview and export_job like any other job
 """
@@ -27,7 +28,8 @@ from ..core import ToolOutput, _rel
 from ..jobs import JOB_ID_RE, PREP_DIR, job_dir
 from ..meshutil import fit_on_bed
 from ..report import write_report
-from . import services
+from . import osm, services, zoning
+from . import roads as road_shapes
 from .build import ROAD_MODES, TERRAIN_PRESETS, SiteInput, SiteOptions, build_site_solid, tiles
 from .geo import in_poland
 
@@ -38,7 +40,49 @@ MAX_SIDE_M = 1500.0
 MIN_SIDE_M = 20.0
 BED_MARGIN_MM = 5.0
 GIS_DIR = "00-gis"
-LAYERS = ("terrain", "buildings", "roads", "parcel")
+ZONING_DIR = "zoning"
+LAYERS = ("terrain", "buildings", "roads", "parcel", "parcels", "landcover", "zoning")
+
+
+def zoning_summary(meta: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What fetch_site_data reports about zoning: which plans cover the area, and the zones on the plot."""
+    if not meta:
+        return None
+    layers = meta.get("layers", {})
+    plot = meta.get("plot", {})
+    out: dict[str, Any] = {
+        "local_plans": [{k: p[k] for k in ("name", "resolution", "adopted", "text_url") if k in p}
+                        for p in meta.get("plans", [])][:6],
+        "local_plan_coverage": layers.get("mpzp", {}).get("coverage", 0.0),
+        "general_plan": "adopted" if "pog" in layers else "draft" if "pog_draft" in layers else None,
+    }
+    if plot.get("local_plans"):
+        out["plot_local_plans"] = plot["local_plans"]
+    if plot.get("pog") or plot.get("pog_draft"):
+        out["plot_zones"] = plot.get("pog") or plot.get("pog_draft")
+    if plot.get("local_plan_zone"):
+        out["plot_local_plan_zone"] = plot["local_plan_zone"]
+    centre = meta.get("centre", {})
+    if centre.get("pog") or centre.get("pog_draft"):  # no plot: the zone in the middle of the area
+        out["centre_zones"] = centre.get("pog") or centre.get("pog_draft")
+    return out
+
+
+def zoning_sentence(z: dict[str, Any] | None) -> str:
+    if not z:
+        return ""
+    parts = []
+    if z["local_plans"]:
+        parts.append(tr("fetch.local_plans", n=len(z["local_plans"])))
+    if z["general_plan"] == "adopted":
+        zones = ", ".join(q.get("designation") or q.get("symbol", "") for q in z.get("plot_zones", []))
+        parts.append(tr("fetch.general_plan", zones=zones) if zones else tr("fetch.general_plan_area"))
+    elif z["general_plan"] == "draft":
+        zones = ", ".join(q.get("designation") or q.get("symbol", "") for q in z.get("plot_zones", []))
+        parts.append(tr("fetch.general_plan_draft", zones=zones) if zones else tr("fetch.general_plan_draft_area"))
+    if not parts:
+        return tr("fetch.no_zoning")
+    return tr("fetch.zoning", text="; ".join(parts))
 
 
 def _slug(text: str) -> str:
@@ -195,16 +239,54 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
             warnings.append(tr("site.no_lod1"))
     (gis / "buildings.json").write_text(json.dumps(buildings), encoding="utf-8")
 
+    osm_data = None
+    if {"roads", "landcover"} & set(layers):
+        try:
+            osm_data = osm.osm_in(area, cache / "osm", dl)
+        except ArchiError as exc:
+            warnings.append(tr("site.no_osm", error=str(exc)))
+
     roads: list[dict[str, Any]] = keep("roads.json", [])
     if "roads" in layers:
+        bdot: list[services.Road] = []
         try:
-            found_roads = services.roads_in(area, counties, cache / "bdot10k", dl)
-            roads = [{"id": r.id, "kind": r.kind, "name": r.name, "surface": r.surface, "width_m": r.width_m,
-                      "width_source": r.width_source, "line": r.line.round(3).tolist()} for r in found_roads]
-            sources["roads"] = {**services.SOURCES["roads"], "fetched": now, "counties": counties}
+            bdot = services.roads_in(area, counties, cache / "bdot10k", dl)
         except ArchiError as exc:
             warnings.append(str(exc))
+        if osm_data is not None and osm_data.roads:
+            roads = road_shapes.from_osm(osm_data.roads, bdot)
+            sources["roads"] = {**services.SOURCES["roads"], "fetched": now, "osm_tiles": osm_data.version,
+                                "counties": counties}
+        elif bdot:
+            roads = [{"id": r.id, "source": "bdot10k", "kind": r.kind, "level": "road", "name": r.name,
+                      "surface": r.surface, "width_m": r.width_m, "width_source": r.width_source,
+                      "line": r.line.round(3).tolist()} for r in bdot]
+            sources["roads"] = {**services.SOURCES["roads_bdot10k"], "fetched": now, "counties": counties}
     (gis / "roads.json").write_text(json.dumps(roads, ensure_ascii=False), encoding="utf-8")
+
+    if "landcover" in layers and osm_data is not None:
+        cover = {"areas": [{**{k: a[k] for k in ("layer", "class", "subclass", "brunnel")},
+                            "rings": [r.round(2).tolist() for r in a["rings"]]} for a in osm_data.areas],
+                 "waterways": [{"class": w["class"], "brunnel": w["brunnel"], "line": w["line"].round(2).tolist()}
+                               for w in osm_data.waterways]}
+        (gis / "osm.json").write_text(json.dumps(cover, ensure_ascii=False), encoding="utf-8")
+        sources["landcover"] = {**services.SOURCES["landcover"], "fetched": now, "osm_tiles": osm_data.version}
+
+    land: list[dict[str, Any]] = keep("parcels.json", [])
+    if "parcels" in layers:
+        try:
+            found_parcels = services.parcels_in(area, dl)
+            land = [{"id": q.id, "number": q.number, "precinct": q.precinct, "commune": q.commune, "uses": q.uses,
+                     "area_m2": q.area_m2, "polygons": [[ring.round(3).tolist() for ring in poly]
+                                                        for poly in q.polygons]} for q in found_parcels]
+            sources["parcels"] = {**services.SOURCES["parcels"], "fetched": now}
+            if not land:
+                warnings.append(tr("site.no_parcels"))
+            elif not any(q["uses"] for q in land):
+                warnings.append(tr("site.no_land_use"))
+        except ArchiError as exc:
+            warnings.append(tr("site.parcels_failed", error=str(exc)))
+    (gis / "parcels.json").write_text(json.dumps(land, ensure_ascii=False), encoding="utf-8")
 
     parcel_data = keep("parcel.json", None)
     if parcel is not None and "parcel" in layers:
@@ -213,6 +295,20 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                        "polygons": [[ring.round(3).tolist() for ring in poly] for poly in parcel.polygons]}
         sources["parcel"] = {**services.SOURCES["parcel"], "fetched": now}
     (gis / "parcel.json").write_text(json.dumps(parcel_data, ensure_ascii=False), encoding="utf-8")
+
+    zoning_dir = gis / ZONING_DIR
+    zoning_meta = keep(f"{ZONING_DIR}/zoning.json", None)
+    if "zoning" in layers:
+        try:
+            zoning_dir.mkdir(parents=True, exist_ok=True)
+            for old in zoning_dir.glob("*.png"):
+                old.unlink()
+            zoning_meta = zoning.zoning_in(area, parcel_data["polygons"] if parcel_data else None, zoning_dir, dl)
+            (zoning_dir / "zoning.json").write_text(json.dumps(zoning_meta, indent=1, ensure_ascii=False),
+                                                    encoding="utf-8")
+            sources["zoning"] = {**services.SOURCES["zoning"], "fetched": now}
+        except ArchiError as exc:
+            warnings.append(tr("site.zoning_failed", error=str(exc)))
     src_file.write_text(json.dumps(sources, indent=2, ensure_ascii=False), encoding="utf-8")
 
     site = {"job_id": job_id, "label": label, "crs": "EPSG:2180", "height_datum": "PL-KRON86-NH",
@@ -237,17 +333,24 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                     "resolution_m": resolution},
         "buildings": {"count": len(buildings),
                       "height_m": [round(min(heights), 1), round(max(heights), 1)] if heights else []},
-        "roads": {"count": len(roads), "width_measured": sum(r["width_source"] == "measured" for r in roads)},
+        "roads": {"count": sum(road_shapes.engraved(r) for r in roads),
+                  "width_measured": sum(r["width_source"] == "measured" for r in roads),
+                  "paths": sum(r.get("level") == "path" for r in roads)},
+        "parcels": {"count": len(land), "road_parcels": sum(road_shapes.is_road_parcel(q["uses"]) for q in land)},
+        "zoning": zoning_summary(zoning_meta),
         "at_scales": _at_scales(w, h, float(grid.max() - grid.min()), prof["bed_mm"]),
         "scale_fit": _site_fit(w, h, prof["bed_mm"]),
         "sources": sorted(sources),
         "warnings": warnings,
         "folder": _rel(gis),
     }
+    n_roads = data["roads"]["count"]
     summary = (tr("fetch.summary", label=label, w=float(w), h=float(h), min=data["terrain"]["min_h"],
                  max=data["terrain"]["max_h"], buildings=tr("n.buildings", n=len(buildings)),
-                 n_buildings=len(buildings), roads=tr("n.roads", n=len(roads)), n_roads=len(roads),
+                 n_buildings=len(buildings), roads=tr("n.roads", n=n_roads), n_roads=n_roads,
                  parcel=tr("fetch.parcel", number=parcel.number) if parcel else "")
+               + (tr("fetch.parcels", n=len(land)) if land else "")
+               + zoning_sentence(data["zoning"])
                + (tr("fetch.warnings", n=len(warnings)) if warnings else ""))
     return ToolOutput(data, summary, job_id=job_id)
 
@@ -265,12 +368,14 @@ def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
         buildings=json.loads((gis / "buildings.json").read_text(encoding="utf-8")),
         roads=json.loads((gis / "roads.json").read_text(encoding="utf-8")),
         parcels=parcel["polygons"] if parcel else [],
+        land_parcels=json.loads((gis / "parcels.json").read_text(encoding="utf-8"))
+        if (gis / "parcels.json").is_file() else [],
     )
 
 
 def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, terrain: str = "contour",
                contour_interval_m: float | None = None, vertical_exaggeration: float = 1.0,
-               buildings: bool = True, roads: str = "engraved", mark_parcel: bool = True,
+               buildings: bool = True, roads: str = "streets", mark_parcel: bool = True,
                base_mm: float = 3.0) -> ToolOutput:
     scale = check_scale(scale, MIN_SITE_SCALE, MAX_SITE_SCALE)
     if terrain not in TERRAIN_PRESETS:

@@ -2,7 +2,7 @@
 
 Two techniques, each used where it is robust:
 
-- Terrain, engraved roads and the plot groove are one height per point, drawn as a fine raster (about
+- Terrain, street space, roads and the plot groove are one height per point, drawn as a fine raster (about
   0.1-0.2 mm per pixel on the model) and meshed as a closed heightfield. Printability is enforced on the
   raster with grey-level morphology: an opening with a disk the size of the minimum wall removes ridges
   and slivers, a closing with a disk the size of the minimum gap fills grooves too tight to print.
@@ -28,16 +28,19 @@ from scipy.interpolate import RegularGridInterpolator
 
 from ..config import ArchiError, Deadline
 from ..i18n import tr
+from . import roads as road_shapes
 
 LAYER_MM = 0.2
 ROAD_DEPTH_MM = 0.6  # three layers: reads clearly, prints without supports
+STREET_DEPTH_MM = 0.2  # the street between plots and footpaths: one layer, so carriageways step down again
+PATH_MAX_SCALE = 1000  # footpaths are engraved at 1:1000 and larger; smaller, they read as noise
 PARCEL_GROOVE_MM = 1.0
 MAX_PIXELS = 2_500_000  # keeps memory and time modest on an 8 GB laptop
 FINEST_PIXEL_MM = 0.1
 SIMPLIFY_MM = 0.02  # flat roofs and terraces collapse to a few triangles; nothing moves more than this
 TERRAIN_PRESETS = ("flat", "minimal", "contour", "exact")
 SMOOTHING_M = {"contour": 2.0, "minimal": 4.0, "exact": 0.7}  # Gaussian sigma on the ground, per preset
-ROAD_MODES = ("engraved", "raised", "none")
+ROAD_MODES = ("streets", "engraved", "raised", "none")
 
 
 @dataclass
@@ -47,8 +50,9 @@ class SiteInput:
     ns: np.ndarray
     heights: np.ndarray  # rows = northing, cols = easting, metres
     buildings: list[dict[str, Any]]  # footprint [[E, N], ...], holes, base_h, top_h
-    roads: list[dict[str, Any]]  # width_m, line [[E, N], ...] or area
-    parcels: list[list[list[list[float]]]]  # polygons -> rings -> points
+    roads: list[dict[str, Any]]  # width_m, line [[E, N], ...] or area; level road | path | rail
+    parcels: list[list[list[list[float]]]]  # the plot: polygons -> rings -> points
+    land_parcels: list[dict[str, Any]] = field(default_factory=list)  # every parcel around: uses, polygons
 
 
 @dataclass
@@ -58,7 +62,7 @@ class SiteOptions:
     contour_interval_m: float | None = None
     vertical_exaggeration: float = 1.0
     buildings: bool = True
-    roads: str = "engraved"
+    roads: str = "streets"
     mark_parcel: bool = True
     base_mm: float = 3.0
     min_wall_mm: float = 0.8
@@ -221,6 +225,7 @@ def _rect(x0: float, y0: float, x1: float, y1: float) -> mf.CrossSection:
 
 SEAM_CLEARANCE_MM = 0.05  # as at the outer edges: a trimmed building's wall never lies on a tile's side wall
 EDGE_PASSES = 20  # at most, for the tile-edge rule on the ground to settle
+SEAM_NUDGE_MM = 0.002  # the ground's grid line on a seam moves this far aside, so no cut runs through vertices
 SQUASH = 50.0  # see _open_along
 
 
@@ -464,7 +469,8 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     relief = (h_max - h_min) * f.k * f.ex
     info = TerrainInfo(opts.terrain, round(h_min, 2), round(h_max, 2), round(relief, 2),
                        pixel_mm=round(grid.res, 3))
-    counts: dict[str, Any] = {"buildings": 0, "buildings_skipped": 0, "roads": 0, "parcel_marked": False}
+    counts: dict[str, Any] = {"buildings": 0, "buildings_skipped": 0, "roads": 0, "street_parcels": 0,
+                              "parcel_marked": False}
 
     # 1. terrain
     if opts.terrain == "flat" or relief < LAYER_MM:
@@ -519,17 +525,22 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     clear = ndimage.uniform_filter(
         (~ndimage.binary_dilation(built, structure=_disk(grid.px(opts.min_gap_mm)))).astype(np.float32), size=3)
 
-    # 3. roads and the plot boundary on the raster, kept clear of buildings
-    roads = np.zeros(z.shape, dtype=np.float32)
+    # 3. street space, carriageways, paths and the plot boundary on the raster, kept clear of buildings
+    roads = streets = walks = np.zeros(z.shape, dtype=np.float32)
+    near = (site.bbox[0] - 20, site.bbox[1] - 20, site.bbox[2] + 20, site.bbox[3] + 20)
+
+    def draw(shape) -> np.ndarray:
+        outer, holes = road_shapes.rings(road_shapes.clip(shape, near))
+        return grid.coverage([f.xy(r) for r in outer], [f.xy(r) for r in holes]) * clear
+
     if opts.roads != "none" and site.roads:
-        polys = []
-        for road in site.roads:
-            if road.get("area"):
-                polys.append(f.xy(np.array(road["area"])))
-            elif road.get("line"):
-                polys += polyline_band(f.xy(np.array(road["line"])), road["width_m"] * f.k)
-            counts["roads"] += 1
-        roads = grid.coverage(polys) * clear
+        roads = draw(road_shapes.carriageways(site.roads))
+        counts["roads"] = sum(road_shapes.engraved(r) for r in site.roads)
+        if opts.roads == "streets" and opts.scale <= PATH_MAX_SCALE:
+            walks = draw(road_shapes.paths(site.roads))
+    if opts.roads == "streets" and site.land_parcels:
+        streets = draw(road_shapes.street_space(site.land_parcels))
+        counts["street_parcels"] = sum(road_shapes.is_road_parcel(p.get("uses", [])) for p in site.land_parcels)
     plot = np.zeros(z.shape, dtype=np.float32)
     if opts.mark_parcel and site.parcels:
         polys = []
@@ -544,7 +555,8 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     if opts.roads == "raised":
         z = z + ROAD_DEPTH_MM * roads * (1.0 - plot) - ROAD_DEPTH_MM * plot
     else:
-        z = z - ROAD_DEPTH_MM * np.maximum(roads, plot)
+        z = z - np.maximum.reduce([ROAD_DEPTH_MM * roads, STREET_DEPTH_MM * streets, STREET_DEPTH_MM * walks,
+                                   ROAD_DEPTH_MM * plot])
 
     # 4. printability of the terrain
     z, removed_px, filled_px = _printable_ground(z, grid.px(opts.min_wall_mm / 2), grid.px(opts.min_gap_mm / 2),
@@ -553,7 +565,13 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     deadline.check()
 
     # 5. mesh the terrain, add the buildings
-    solid = _heightfield(grid.xs, grid.ys, z).simplify(SIMPLIFY_MM)
+    # A cut exactly through a row of grid points can leave vertices a few nanometres apart where a groove crosses
+    # the seam; STL keeps 32-bit floats, so reading the tile back merged them into a pinch (not watertight,
+    # several bodies). Nudge the seam's grid line aside: the cut then crosses triangles, never vertices.
+    mesh_xs, mesh_ys = grid.xs.copy(), grid.ys.copy()
+    mesh_xs[cols[1:-1]] -= SEAM_NUDGE_MM
+    mesh_ys[rows[1:-1]] -= SEAM_NUDGE_MM
+    solid = _heightfield(mesh_xs, mesh_ys, z).simplify(SIMPLIFY_MM)
     prisms, gaps_closed = _building_prisms(placed, area_in, opts.min_gap_mm, f.base / 2, deadline)
     if prisms:
         deadline.check()

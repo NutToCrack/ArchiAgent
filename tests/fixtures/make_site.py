@@ -50,17 +50,71 @@ def write_site(job_dir: Path, side: float = 120.0, resolution: float = 1.0) -> P
          "width_source": "measured", "line": [[e0 - 5, N0 - 10], [e1 + 5, N0 - 10]]},
         {"id": "r2", "kind": "droga dojazdowa", "name": "", "surface": "asfalt", "width_m": 5.0,
          "width_source": "class default", "line": [[E0, n0 - 5], [E0, N0 - 10]]},
+        # OpenStreetMap entries: a footpath through the green, a railway along the north edge
+        {"id": "osm-1", "source": "osm", "kind": "path", "level": "path", "width_m": 2.0,
+         "width_source": "class default", "line": [[E0 + 45, N0 - 4], [E0 + 45, N0 + 50]]},
+        {"id": "osm-2", "source": "osm", "kind": "rail", "level": "rail", "width_m": 2.0,
+         "width_source": "class default", "line": [[e0, N0 + 55], [e1, N0 + 55]]},
     ]
     (gis / "roads.json").write_text(json.dumps(roads), encoding="utf-8")
+    plot_ring = _box(E0 - 45, N0 - 45, 40, 22) + [[E0 - 45, N0 - 45]]
     parcel = {"id": "146510_8.0000.1/1", "number": "1/1", "region": "test", "commune": "test", "county": "test",
-              "polygons": [[_box(E0 - 45, N0 - 45, 40, 22) + [[E0 - 45, N0 - 45]]]]}
+              "polygons": [[plot_ring]]}
     (gis / "parcel.json").write_text(json.dumps(parcel), encoding="utf-8")
+
+    def lot(pid: str, number: str, ring, uses: list[str]) -> dict:
+        ring = list(ring) + [ring[0]]
+        return {"id": pid, "number": number, "precinct": "0000", "commune": "test", "uses": uses, "area_m2": None,
+                "polygons": [[ring]]}
+
+    land = [
+        lot("146510_8.0000.1/1", "1/1", _box(E0 - 45, N0 - 45, 40, 22), ["B"]),
+        lot("146510_8.0000.2", "2", _box(E0 - 5, N0 - 45, 50, 29), ["B", "R"]),
+        # the street: road parcels under ul. Testowa, 12 m wide, and a mixed parcel that is not street
+        lot("146510_8.0000.3", "3", _box(e0 - 5, N0 - 16, side + 10, 12), ["dr"]),
+        lot("146510_8.0000.4", "4", _box(E0 + 5, N0 + 40, 30, 15), ["B", "dr"]),
+    ]
+    (gis / "parcels.json").write_text(json.dumps(land), encoding="utf-8")
+    cover = {"areas": [
+        {"layer": "landcover", "class": "grass", "subclass": "park", "brunnel": "",
+         "rings": [_box(E0 + 40, N0 - 4, 18, 50), _box(E0 + 46, N0 + 10, 4, 4)]},  # a lawn with a hole
+        {"layer": "water", "class": "pond", "subclass": "", "brunnel": "", "rings": [_box(E0 - 55, N0 + 40, 12, 10)]},
+    ], "waterways": [{"class": "stream", "brunnel": "", "line": [[e0, N0 + 30], [E0 - 40, N0 + 45]]}]}
+    (gis / "osm.json").write_text(json.dumps(cover), encoding="utf-8")
+    _write_zoning(gis / "zoning", (e0, n0, e1, n1))
     now = "2026-11-30T00:00:00+00:00"
     sources = {k: {"source": f"synthetic {k}", "licence": "test", "fetched": now}
-               for k in ("terrain", "buildings", "roads", "parcel")}
+               for k in ("terrain", "buildings", "roads", "parcel", "parcels", "landcover", "zoning")}
     (gis / "sources.json").write_text(json.dumps(sources), encoding="utf-8")
     site = {"job_id": job_dir.name, "label": "synthetic site", "crs": "EPSG:2180", "height_datum": "PL-KRON86-NH",
             "bbox": [e0, n0, e1, n1], "size_m": [side, side], "fetched": now,
-            "layers": ["terrain", "buildings", "roads", "parcel"], "warnings": []}
+            "layers": ["terrain", "buildings", "roads", "parcel", "parcels", "landcover", "zoning"], "warnings": []}
     (gis / "site.json").write_text(json.dumps(site), encoding="utf-8")
     return gis
+
+
+def _write_zoning(folder: Path, bbox: tuple[float, float, float, float], res: float = 0.5) -> None:
+    """A draft general plan (west SJ, east SU) and a local plan over the south half, as the services draw them."""
+    from PIL import Image
+
+    folder.mkdir(parents=True, exist_ok=True)
+    e0, n0, e1, n1 = bbox
+    w, h = int((e1 - e0) / res), int((n1 - n0) / res)
+    pog = np.zeros((h, w, 4), dtype=np.uint8)
+    pog[:, : w // 2] = (217, 180, 115, 255)  # SJ
+    pog[:, w // 2:] = (255, 108, 105, 255)  # SU
+    Image.fromarray(pog).save(folder / "pog_draft.png")
+    mpzp = np.zeros((h, w, 4), dtype=np.uint8)
+    mpzp[h // 2:] = (230, 160, 60, 255)
+    Image.fromarray(mpzp).save(folder / "mpzp.png")
+    meta = {"bbox": list(bbox), "resolution_m": res, "plans": [
+        {"name": "Plan testowy", "resolution": "I/1/2020", "adopted": "2020-01-01", "number": "01",
+         "text_url": "https://example.invalid/plan.pdf"}],
+        "layers": {"mpzp": {"file": "mpzp.png", "coverage": 0.5},
+                   "pog_draft": {"file": "pog_draft.png", "coverage": 1.0, "zones": {"SJ": 0.5, "SU": 0.5}}},
+        "plot": {"local_plans": ["Plan testowy"],
+                 "pog_draft": [{"symbol": "SJ", "designation": "3SJ", "name": "strefa wielofunkcyjna z zabudową "
+                                "mieszkaniową jednorodzinną", "max_height_m": 10.0, "max_intensity": 0.6,
+                                "max_site_coverage_pct": 30.0, "min_biologically_active_pct": 50.0,
+                                "status": "w opracowaniu", "share_of_plot": 1.0}]}}
+    (folder / "zoning.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")

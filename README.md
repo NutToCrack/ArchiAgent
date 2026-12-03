@@ -13,7 +13,7 @@ step that can't be undone. It runs on a Claude Pro plan through local MCP server
 |---|---|
 | Skill `printing-architectural-models` | Done |
 | Skill `preparing-site-models` | Prototype |
-| MCP server `archi-print-prep`: 6 building tools, 3 site tools, 4 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
+| MCP server `archi-print-prep`: 6 building tools, 4 site tools, 4 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
 | MCP server `archi-slicer` | Not built. Until then, slice the plate files in Creality Print |
 | MCP server `archi-printer` (Moonraker) | Not built. Printer settings in the plugin are unused until then |
 | Post-print feedback loop | Not built |
@@ -23,20 +23,26 @@ Not verified yet: real Archicad 30 and Revit 2027 exports (the tests use generat
 
 ## Site models (prototype)
 
-Ask Claude for a terrain or context model of a parcel, an address or an area in Poland. Two tools do the work:
+Ask Claude for a terrain or context model, or a site map, of a parcel, an address or an area in Poland. Four
+tools do the work:
 
 - `fetch_site_data` downloads into the job's `00-gis/` folder:
   - terrain heights from GUGiK's 1 m elevation model;
   - buildings with laser-scanned heights (GUGiK LoD1, BDOT10k footprints);
-  - carriageways with measured widths (BDOT10k);
-  - the parcel outline (ULDK).
+  - roads and paths from OpenStreetMap, with widths measured in BDOT10k where a carriageway matches;
+  - the plot outline (ULDK), and every parcel around it with its number and land use (GUGiK land register);
+  - green areas and water (OpenStreetMap);
+  - zoning: local plans (MPZP) and the general plan, adopted or in preparation (GUGiK services), with the
+    plot's zone and limits (height, intensity, site coverage, biologically active area) where the general plan
+    gives them.
 
-  It's the only Archi tool that goes online, and it sends only the area being modelled. County packages are
-  cached in `<jobs folder>/_cache/`.
+  It's the only Archi tool that goes online, and it sends only the area being modelled. County packages and
+  map tiles are cached in `<jobs folder>/_cache/`.
 - `build_site` turns that into a printable model at any scale from 1:100 to 1:5000, in up to 36 tiles
   (`fetch_site_data` reports the largest scale that fits one tile), with `flat`, `minimal`, `contour` (default)
   or `exact` terrain:
-  - roads are engraved 0.6 mm (or raised);
+  - streets in two levels: road parcels 0.2 mm deep, carriageways 0.6 mm deep inside them, with rounded kerb
+    corners; footpaths 0.2 mm at 1:1000 and larger (`roads`: `streets`, `engraved`, `raised` or `none`);
   - the plot boundary is a 1 mm groove;
   - the model sits on a base;
   - it's split into tiles when bigger than the bed.
@@ -54,6 +60,17 @@ Ask Claude for a terrain or context model of a parcel, an address or an area in 
   | `site.obj` | Grouped meshes | Blender, Rhino, SketchUp |
   | `terrain-points.csv` | Terrain points | Revit Toposolid from points |
 
+- `make_site_map` draws the site as a map to scale, offline, into the job's `map/` folder: `site-map.pdf`
+  (A4 to A0; printed at 100 % it is true to scale) and a PNG preview per page. The scale is the largest standard
+  one at which the area fits the sheet, or the one you ask for.
+  - **Site plan:** terrain shading and contours, every parcel with its number, road parcels and carriageways,
+    paths and railways, buildings, green areas and water, the plot in red, grid crosses in PL-1992.
+  - **Zoning:** one page per plan kind found over the area (local plans, general plan or its draft), in the
+    plans' own colours, with parcels and buildings on top. The legend lists the plans with their resolutions,
+    the zones present, and the plot's limits.
+
+  It's an overview from open data, not a map for design purposes (mapa do celów projektowych).
+
 How it's built:
 
 - **Terrain, grooves and the plot line:** a fine height raster, filtered with grey-level morphology so nothing is
@@ -62,6 +79,11 @@ How it's built:
 - **Buildings:** vertical prisms, unioned on top. Buildings that touch or nearly touch merge into blocks, with one
   nested prism per roof height inside each block. Free-standing buildings are one prism each, so a dense area of
   1,300 buildings builds in seconds. Roofs are rounded to whole 0.2 mm layers.
+- **Roads:** OpenStreetMap lines (read from OpenFreeMap's vector tiles) give carriageways per direction,
+  junctions and roundabouts as drawn over aerial photos, and paths, bridges and tunnels. Each carriageway takes
+  its measured width from a BDOT10k carriageway running along it within 8 m, or a width for its road class.
+  Junction corners get a 4 m kerb radius. Road parcels from the land register give the street between plots,
+  with its real corner splays. Bridges, tunnels, driveways and parking aisles aren't engraved.
 - **Tile seams:** placed before anything is built. A building that crosses a seam by less than a wall is
   trimmed back from it. Where a wall crosses a seam at an angle, the building ends square to the seam instead
   of in a thin wedge. The terrain gets the same rule along each tile's edges, after the other filters so none
@@ -74,6 +96,13 @@ Known limits:
 - In dense areas a few tiles can keep 2–4 mm² of surface just under the minimum wall near a seam, enough
   for `check_printability` to mark them red. The other tiles stay under its 2 mm² limit.
 - Poland only, 20–1500 m per side.
+- Some counties, Warsaw among them, publish no land use, so street space can't be told from plots there:
+  streets show carriageways only, and the fetch says so.
+- Zoning comes as images: neither service offers the zones as vectors. Zone names and limits come from the
+  general plan service; for local plans, Archi gives each plan's name, resolution and links, and the zone symbols
+  are the ones printed on the plan drawing.
+- Road data © OpenStreetMap contributors (ODbL); map tiles by OpenFreeMap, © OpenMapTiles. The site plan
+  credits them.
 
 Details are in [site-data.md](skills/preparing-site-models/references/site-data.md).
 
@@ -171,6 +200,137 @@ The server start from that config is tested; the app's own screens aren't, so me
 3. Claude stops three times: after the plan (scale and fixes), after the previews (the prepared parts), and,
    once the slicer and printer servers exist, before the print starts.
 
+## Tutorial
+
+Paste these prompts into Claude one at a time, in one conversation, to see each part of Archi at work. Part 1
+needs only an internet connection; part 2 needs an IFC export of your own. Claude answers in the language you
+write in, and [README.pl.md](README.pl.md) has the same prompts in Polish. The results below are what the open
+data gave in December 2026; it changes as GUGiK and OpenStreetMap update.
+
+### Part 1: a site in Poland
+
+**1. Fetch a site.**
+
+```text
+Fetch site data for Warszawa, Mokotowska 50, 200 m around it.
+```
+
+Claude says the location goes to GUGiK and OpenFreeMap, then reports, after about 20 s: plot 173, terrain
+108–113 m, 49 buildings, 68 parcels, a table of model sizes per scale, and the zoning. The draft general plan
+puts the plot in zone 3959SW. A warning says Warsaw publishes no land use, so its streets show carriageways only.
+
+**2. Ask what the plans allow.**
+
+```text
+What do the plans allow on this plot? Give the zone, its limits, and whether it binds yet.
+```
+
+The answer comes from the fetched data: a mixed-use zone with multi-family housing, height up to 25 m,
+intensity up to 5, site coverage up to 100 %, at least 30 % biologically active. It's a draft, so it binds no
+one until the city adopts it.
+
+**3. Draw the site map.**
+
+```text
+Draw a site map on A3 with parcel numbers and zoning, and show me the pages.
+```
+
+In about 2 s, `make_site_map` writes `map/site-map.pdf` in the job folder at 1:1000: a site plan and a page
+for the draft general plan. Printed at 100 %, it's true to scale.
+
+**4. Change the sheet.**
+
+```text
+Redraw only the site plan at 1:500 on A2.
+```
+
+**5. Build a model.**
+
+```text
+Build a printable site model at 1:1000 with contour terrain, show me the axonometric and top previews, and check printability.
+```
+
+One tile, built in a few seconds. Claude looks at the previews and reports the check per part.
+
+**6. See streets in two levels.** Marki publishes land use, so its road parcels show:
+
+```text
+Now fetch parcel 143402_1.0056.6 in Marki, build it at 1:1000 with contour terrain and show me the top preview.
+```
+
+The street space is 0.2 mm deep and the carriageways 0.6 mm inside it. The model is two tiles. The fetch also
+finds a local plan from 1997 and draft general plan zone 41SJ. To compare with carriageways only:
+
+```text
+Rebuild it with roads engraved only and show the top preview again.
+```
+
+**7. Take the site into Archicad or Revit.**
+
+```text
+Export this site for Archicad.
+```
+
+`export_site_model` writes `cad/site.ifc`, `site.dxf`, `site.obj` and `terrain-points.csv` at real size in
+metres. `README.txt` next to them gives the origin offset.
+
+**8. Lay it out for printing.**
+
+```text
+Lay the model out on the bed for printing.
+```
+
+Claude asks you to approve first. Then `export_job` writes one 3MF per plate in `02-prep/`; open them in
+Creality Print to slice and print.
+
+### Part 2: your own building
+
+Export an IFC from Archicad or Revit into `<jobs folder>/inbox/`. If you're not sure how:
+
+```text
+How do I export my Archicad model to IFC for Archi?
+```
+
+**1. Inspect it.**
+
+```text
+Inspect the newest model in my inbox.
+```
+
+Claude lists the storeys, the size in metres and the element counts by IFC class.
+
+**2. Plan the print.**
+
+```text
+Plan a print as big as fits on my printer, with removable floors.
+```
+
+`plan_print` picks the largest scale at which every part fits the bed, and lists the elements too thin to print
+with their fix, openings too narrow, and the plates. Claude stops here for your approval.
+
+**3. Approve and prepare.**
+
+```text
+Use the nearest standard scale and go ahead.
+```
+
+`prepare_model` builds the parts; Claude checks them and shows the axonometric, top, section and exploded
+views, then stops again.
+
+**4. Look closer.**
+
+```text
+Show me the plan cuts and where the walls are too thin.
+```
+
+**5. Export the plates.**
+
+```text
+Approved. Export the plates.
+```
+
+`export_job` writes the plate files into `02-prep/`.
+
 ## Languages
 
 - **Conversation:** any language. Claude answers in the language you write in, and the skills recognise
@@ -214,6 +374,10 @@ The server start from that config is tested; the app's own screens aren't, so me
 | `check_printability` | Closed solid, through-thickness, gaps that will fuse, downward faces, pieces off the bed; pass, warn or fail per part with a thickness map | read-only |
 | `render_preview` | Axonometric, top, front, vertical section, exploded storeys, plan cuts | read-only |
 | `export_job` | Packs parts onto the bed, one 3MF per plate | new files only |
+| `fetch_site_data` | Downloads a site in Poland: terrain, buildings, roads, the plot and every parcel around it, green areas and water, zoning | online, new files only |
+| `build_site` | Builds a printable site model at 1:100 to 1:5000, in tiles when it's bigger than the bed | new files only |
+| `export_site_model` | Writes the site at real size for design software: IFC, DXF, OBJ, terrain points | new files only |
+| `make_site_map` | Draws the site plan and zoning pages to scale, as a PDF and PNG previews | new files only |
 
 Resources: `archi://printers` (built-in profiles plus the user's own from `printers.json` in the jobs folder;
 the user's printer is marked `"default": true`), `archi://scales` (defaults per scale), `archi://settings`
@@ -239,6 +403,12 @@ waiting. A call Claude cancels stops at its next check instead of running on.
 - `plan_print` takes the same options as `prepare_model`, so gate 1 shows exactly what will be built.
 - Thin elements grow to the target wall (1.2 mm), not the minimum (0.8 mm).
 - Preparing the same export again replaces that job's parts; the result says so when the options changed.
+- Roads come from OpenStreetMap (through OpenFreeMap's vector tiles), not BDOT10k alone. The public Overpass
+  servers were at capacity on several days and ask automated tools to use something else; the ohsome API now
+  needs a key per user. BDOT10k still gives measured widths and street names, and stands in when the tiles
+  can't be read.
+- Beyond the spec: every parcel around the plot (EGiB), zoning (local and general plans) and `make_site_map`,
+  which draws the site plan and zoning maps the plan's glance page (C1) asked for.
 - The MCP server is declared in `plugin.json`, not in a root `.mcp.json`. Claude Code would also read a root
   `.mcp.json` as this repo's own project config, where `${CLAUDE_PLUGIN_ROOT}` isn't set and the server fails
   to start. It lists only `archi-print-prep` until the other two servers exist.

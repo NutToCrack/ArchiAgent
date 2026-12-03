@@ -107,17 +107,160 @@ Czat nie obsługuje pluginów: potrzebuje serwera MCP w konfiguracji aplikacji i
 
 ## Modele terenu (prototyp)
 
-Poproś Claude o model terenu albo otoczenia działki, adresu lub obszaru w Polsce. Archi pobiera:
+Poproś Claude o model terenu, otoczenia albo mapę działki, adresu lub obszaru w Polsce. Archi pobiera:
 
 - wysokości terenu z numerycznego modelu terenu GUGiK (siatka 1 m);
 - budynki z wysokościami ze skaningu laserowego (GUGiK LoD1, obrysy z BDOT10k);
-- jezdnie z pomierzonymi szerokościami (BDOT10k);
-- granicę działki (ULDK).
+- drogi i ciągi piesze z OpenStreetMap, z szerokościami pomierzonymi w BDOT10k tam, gdzie pasuje jezdnia;
+- granicę działki (ULDK) i wszystkie działki wokół z numerami i użytkami (EGiB, GUGiK);
+- tereny zieleni i wody (OpenStreetMap);
+- plany: miejscowe (MPZP) i plan ogólny, uchwalony albo w opracowaniu (usługi GUGiK), ze strefą działki i jej
+  wskaźnikami (wysokość, intensywność, powierzchnia zabudowy, powierzchnia biologicznie czynna), jeśli podaje je
+  plan ogólny.
 
-To jedyne narzędzie Archi, które łączy się z internetem, i wysyła tylko modelowany obszar. Z tych danych Archi
-buduje makietę do druku w skali od 1:100 do 1:5000 albo eksportuje teren w rzeczywistej wielkości, w metrach,
-do Revita, Archicada, Blendera i FreeCAD-a (`site.ifc`, `site.dxf`, `site.obj`, `terrain-points.csv`).
-Instrukcja otwierania plików jest w `README.txt` obok nich.
+To jedyne narzędzie Archi, które łączy się z internetem, i wysyła tylko modelowany obszar. Z tych danych Archi:
+
+- buduje makietę do druku w skali od 1:100 do 1:5000; ulice mają dwa poziomy: pas drogowy z działek drogowych
+  wgłębiony 0,2 mm i jezdnie 0,6 mm z zaokrąglonymi narożnikami;
+- rysuje mapę w skali (`site-map.pdf`, A4 do A0, w druku 100 % zgodna ze skalą): plan sytuacyjny z działkami i
+  numerami, drogami, budynkami, warstwicami i zielenią oraz strony z planami miejscowymi i planem ogólnym w ich
+  kolorach, z legendą i wskaźnikami dla działki. To mapa poglądowa z otwartych danych, nie mapa do celów
+  projektowych;
+- eksportuje teren w rzeczywistej wielkości, w metrach, do Revita, Archicada, Blendera i FreeCAD-a (`site.ifc`,
+  `site.dxf`, `site.obj`, `terrain-points.csv`). Instrukcja otwierania plików jest w `README.txt` obok nich.
+
+Dane dróg © autorzy OpenStreetMap (ODbL); kafle OpenFreeMap, © OpenMapTiles.
+
+## Samouczek
+
+Wklejaj te polecenia do Claude po kolei, w jednej rozmowie, żeby zobaczyć każdą część Archi w działaniu. Część 1
+potrzebuje tylko internetu, część 2 Twojego własnego eksportu IFC. Wyniki poniżej to stan otwartych danych z
+grudnia 2026 r.; zmieniają się, gdy GUGiK i OpenStreetMap je aktualizują.
+
+### Część 1: teren w Polsce
+
+**1. Pobierz teren.**
+
+```text
+Pobierz dane terenu dla adresu Warszawa, Mokotowska 50, 200 m wokół.
+```
+
+Claude mówi, że lokalizacja trafia do GUGiK i OpenFreeMap, a po około 20 s podaje: działkę 173, teren
+108–113 m n.p.m., 49 budynków, 68 działek, tabelę wielkości makiety w różnych skalach i planowanie: projekt
+planu ogólnego obejmuje działkę strefą 3959SW. Ostrzeżenie mówi, że Warszawa nie publikuje użytków, więc ulice
+mają tylko jezdnie.
+
+**2. Zapytaj, na co pozwalają plany.**
+
+```text
+Na co pozwalają plany na tej działce? Podaj strefę, jej wskaźniki i czy już obowiązuje.
+```
+
+Odpowiedź pochodzi z pobranych danych: strefa wielofunkcyjna z zabudową mieszkaniową wielorodzinną, wysokość
+do 25 m, intensywność do 5, powierzchnia zabudowy do 100 %, co najmniej 30 % powierzchni biologicznie czynnej.
+To projekt, więc nikogo nie wiąże, dopóki miasto go nie uchwali.
+
+**3. Narysuj mapę.**
+
+```text
+Narysuj mapę na arkuszu A3 z numerami działek i planami, i pokaż mi strony.
+```
+
+W około 2 s `make_site_map` zapisuje w folderze zadania `map/site-map.pdf` w skali 1:1000: plan sytuacyjny i
+stronę z projektem planu ogólnego. Wydrukowana w 100 % jest zgodna ze skalą.
+
+**4. Zmień arkusz.**
+
+```text
+Narysuj jeszcze raz tylko plan sytuacyjny w skali 1:500 na A2.
+```
+
+**5. Zbuduj makietę.**
+
+```text
+Zbuduj makietę do druku w skali 1:1000 z terenem warstwicowym, pokaż podgląd aksonometryczny i z góry, i sprawdź, czy da się ją wydrukować.
+```
+
+Jeden kafel, gotowy w kilka sekund. Claude ogląda podglądy i podaje wynik kontroli dla każdej części.
+
+**6. Zobacz ulice na dwóch poziomach.** Marki publikują użytki, więc widać działki drogowe:
+
+```text
+Teraz pobierz działkę 143402_1.0056.6 w Markach, zbuduj ją w 1:1000 z terenem warstwicowym i pokaż podgląd z góry.
+```
+
+Pas drogowy jest wgłębiony 0,2 mm, a jezdnie w nim 0,6 mm. Makieta ma dwa kafle. Pobranie znajduje też plan
+miejscowy z 1997 r. i strefę 41SJ projektu planu ogólnego. Dla porównania z samymi jezdniami:
+
+```text
+Zbuduj ją jeszcze raz z samymi jezdniami i pokaż znowu podgląd z góry.
+```
+
+**7. Przenieś teren do Archicada albo Revita.**
+
+```text
+Wyeksportuj ten teren do Archicada.
+```
+
+`export_site_model` zapisuje `cad/site.ifc`, `site.dxf`, `site.obj` i `terrain-points.csv` w rzeczywistej
+wielkości, w metrach. `README.txt` obok nich podaje przesunięcie początku układu.
+
+**8. Rozłóż do druku.**
+
+```text
+Rozłóż makietę na stole drukarki do druku.
+```
+
+Claude najpierw prosi o zgodę. Potem `export_job` zapisuje jeden plik 3MF na płytę w `02-prep/`; otwórz je w
+Creality Print, żeby pokroić i wydrukować.
+
+### Część 2: Twój budynek
+
+Wyeksportuj IFC z Archicada albo Revita do `<folder zadań>/inbox/`. Jeśli nie wiesz jak:
+
+```text
+Jak wyeksportować model z Archicada do IFC dla Archi?
+```
+
+**1. Sprawdź model.**
+
+```text
+Sprawdź najnowszy model w moim inboxie.
+```
+
+Claude podaje kondygnacje, wymiary w metrach i liczbę elementów według klas IFC.
+
+**2. Zaplanuj wydruk.**
+
+```text
+Zaplanuj wydruk tak duży, jak się zmieści na mojej drukarce, ze zdejmowanymi stropami.
+```
+
+`plan_print` wybiera największą skalę, w której każda część mieści się na stole, i wymienia elementy za cienkie
+do druku z poprawką, za wąskie otwory oraz płyty. Tu Claude czeka na Twoją zgodę.
+
+**3. Zatwierdź i przygotuj.**
+
+```text
+Weź najbliższą skalę standardową i działaj.
+```
+
+`prepare_model` buduje części; Claude je sprawdza, pokazuje widok aksonometryczny, z góry, przekrój i widok
+rozstrzelony, i znowu czeka.
+
+**4. Przyjrzyj się.**
+
+```text
+Pokaż mi rzuty i miejsca, gdzie ściany są za cienkie.
+```
+
+**5. Wyeksportuj płyty.**
+
+```text
+Zatwierdzam. Wyeksportuj płyty.
+```
+
+`export_job` zapisuje pliki płyt w `02-prep/`.
 
 ## Języki
 

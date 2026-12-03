@@ -31,7 +31,8 @@ from scipy.interpolate import RegularGridInterpolator
 
 from ..config import ArchiError
 from ..i18n import tr
-from .build import SiteInput, polyline_band
+from . import roads as road_shapes
+from .build import SiteInput
 
 FORMATS = ("ifc", "dxf", "obj", "csv")
 MAX_TERRAIN_POINTS = 250_000
@@ -78,17 +79,15 @@ class SiteGeometry:
         return np.column_stack([pts[:, 0] - self.E0, pts[:, 1] - self.N0])
 
     def _road_mask(self, site: SiteInput, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
-        polys = []
-        for road in site.roads:
-            if road.get("line"):
-                polys += polyline_band(self.local(np.array(road["line"])), road["width_m"])
-            elif road.get("area"):
-                polys.append(self.local(np.array(road["area"])))
+        """Carriageways (the same outlines as the printed model), bridges and tunnels left out."""
+        outer, holes = road_shapes.rings(road_shapes.carriageways(site.roads)) if site.roads else ([], [])
         img = Image.new("L", (len(xs), len(ys)), 0)
         draw = ImageDraw.Draw(img)
         dx, dy = xs[1] - xs[0], ys[1] - ys[0]
-        for poly in polys:
-            draw.polygon([((x - xs[0]) / dx, (y - ys[0]) / dy) for x, y in poly], fill=1)
+        for fill, group in ((1, outer), (0, holes)):
+            for ring in group:
+                pts = self.local(ring)
+                draw.polygon([((x - xs[0]) / dx, (y - ys[0]) / dy) for x, y in pts], fill=fill)
         return np.asarray(img, dtype=bool)
 
     def _buildings(self, site: SiteInput) -> list[dict[str, Any]]:

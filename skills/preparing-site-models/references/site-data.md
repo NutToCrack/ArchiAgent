@@ -7,12 +7,21 @@ All data is free for any use (Polish open geodata). Sources, fetch dates and lic
 |---|---|---|---|
 | Terrain | GUGiK elevation model (NMT), sampled through the point height service | 1 m grid from laser scanning, PL-KRON86-NH heights | Decimetres: under 1 mm at 1:500 |
 | Buildings | GUGiK 3D buildings, LoD1, per county | BDOT10k footprints with courtyards; one height per building from laser scanning | Footprints good; complex buildings get one flat roof at their highest point |
-| Roads | BDOT10k carriageways (`OT_SKJZ_L`), per county | Centrelines with measured surface width where recorded | Widths without a measurement use a default per road class |
+| Roads | OpenStreetMap through OpenFreeMap vector tiles (zoom 14); BDOT10k carriageways (`OT_SKJZ_L`) for widths | Carriageways per direction, junctions, paths, bridges and tunnels; measured surface width where a BDOT10k carriageway runs along the same line | Positions to about 0.4 m; widths without a measurement use a default per road class |
 | Plot | ULDK parcel register | Parcel outline | Cadastral |
+| Parcels | GUGiK land register (EGiB), national WFS built from the county services | Every parcel touching the area: number, precinct, land use classes | Cadastral; a few counties publish no land use |
+| Green and water | OpenStreetMap (OpenFreeMap tiles) | Woods, grass, parks, water, streams | As mapped by volunteers |
+| Zoning | GUGiK WMS: local plans (KIMPZP), general plans adopted and in preparation (POG) | Plan images, plan names and resolutions, the plot's general plan zone and limits | The services' drawing at 0.25-0.5 m per pixel; the binding text is the resolution |
 | Address | GUGiK geocoder (UUG) | Address to EPSG:2180 point | Address point, usually at the entrance |
 
 The first fetch in a county downloads its buildings (5-50 MB) and its carriageway layer (only that layer, a few MB)
-into `<jobs folder>/_cache/`; later fetches in the same county are fast. Cached files are reused for 180 days.
+into `<jobs folder>/_cache/`; later fetches in the same county are fast. Cached files are reused for 180 days, map
+tiles for 30. A fetch with every layer takes 20-70 s, most of it on the zoning services.
+
+OpenStreetMap comes from OpenFreeMap, not Overpass: the public Overpass servers are often at capacity and ask
+automated tools to use something else. Zoning comes as images because neither plan service offers vectors; the
+general plan zones use one national colour key, so Archi reads each zone and its share of the plot from the image
+and asks the service for the zone's limits.
 
 ## How the model is made
 
@@ -25,7 +34,11 @@ into `<jobs folder>/_cache/`; later fetches in the same county are fast. Cached 
   trimmed back from it, and walls crossing a seam at an angle end square to it. In dense areas a few tiles can
   still keep 2-4 mm² just under the minimum wall near a seam, and check_printability marks them red. Tell the
   user these are small spots at the cut, not broken geometry.
-- Roads are 0.6 mm grooves (three 0.2 mm layers), kept at least one minimum gap away from buildings.
+- Streets have two levels (`roads="streets"`, the default): road parcels from the land register (parcels whose
+  only land use is road, "dr") are 0.2 mm deep, and carriageways inside them 0.6 mm (three 0.2 mm layers). Junction
+  corners get a 4 m kerb radius. Footpaths are 0.2 mm grooves at 1:1000 and larger. Bridges, tunnels, driveways and
+  parking aisles are not engraved. Everything is kept at least one minimum gap away from buildings.
+  `roads="engraved"` gives carriageways only.
 - Contour steps are whole 0.2 mm layers. At 1:500 a 0.5 m contour is a 1 mm step.
 
 ## Presets
@@ -43,6 +56,18 @@ into `<jobs folder>/_cache/`; later fetches in the same county are fast. Cached 
 - LoD1 has no roof shapes. A tower on a podium comes out as one block at the tower's height.
 - Tiles have no alignment pins yet.
 - Bridges and tunnels are left out of the road grooves.
+- Where the land register has no road parcel (a road inside a larger plot), the model shows the carriageway only.
+  Some counties, Warsaw among them, publish no land use at all; there streets show carriageways only, and
+  fetch_site_data warns.
+- Local plans: zone symbols are the ones printed on the plan drawing; the services give plan names, resolutions
+  and links, but zone details only where the commune's own service answers.
+
+## Site maps
+
+`make_site_map` draws A4 to A0 sheets at the largest standard scale that fits (1:100 to 1:10000), at 300 dpi up to
+A3, 200 dpi on A2 and 120-150 dpi on A1 and A0. Contours are smoothed by about 1 mm on paper, so ditches and kerbs
+don't break them into loops; every fifth is thicker. Grid crosses are labelled X (north) and Y (east) in Polish,
+N and E in English. The map is an overview from open data, not a map for design purposes.
 - Contour and exact terrain in dense blocks can keep a few mm² of thin area at sharp building corners and along tile
   seams; `check_printability` marks them red.
 
