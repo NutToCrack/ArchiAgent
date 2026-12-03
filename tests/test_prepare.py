@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 
 import numpy as np
 import pytest
@@ -74,6 +75,28 @@ def test_previews_and_report(prepared):
     assert len(out.images) == 4 and all(p.is_file() and p.stat().st_size > 5000 for p in out.images)
     report = core.job_report(job)
     assert "## Parts" in report and "part-05-roof" in report
+
+
+def test_plan_cuts_are_labelled_with_building_levels(prepared, monkeypatch):
+    """Plan cuts name the level in metres, as storey elevations do, not a height in model millimetres."""
+    from PIL import Image
+
+    from archi_print_prep import render
+
+    labels = []
+
+    def capture(panels, size, title, subtitle, mm_per_m):
+        labels.extend(label for label, _, _ in panels)
+        return Image.new("RGB", size, "white")
+
+    monkeypatch.setattr(render, "draw_sections", capture)
+    core.render_preview(prepared["tower"]["job_id"], ["plans"])
+    levels = [float(re.search(r"cut at level ([+-]\d+\.\d\d) m", s).group(1)) for s in labels]
+    assert len(levels) == 5 and levels == sorted(levels)
+    # storeys every 3 m with 0.25 m slabs: an upper storey's part runs from the underside of its own slab to
+    # the underside of the next, so the cut at mid-height is 1.25 m above the storey's floor level
+    assert levels[1] == pytest.approx(3.0 + 1.25, abs=0.05)
+    assert levels[2] == pytest.approx(6.0 + 1.25, abs=0.05)
 
 
 def test_export_fits_bed(prepared):

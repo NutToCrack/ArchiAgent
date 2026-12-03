@@ -458,9 +458,11 @@ async def fetch_site_data(
     bbox: Annotated[list[float] | None, Field(min_length=4, max_length=4,
                                               description="[min_e, min_n, max_e, max_n] in EPSG:2180")] = None,
     size_m: Annotated[float | None, Field(ge=20, le=1500, description=(
-        "Side of a square area centred on the point, address or parcel. Default: 120 m around a point or "
-        "address (one 1:500 tile), the parcel plus margin_m around a parcel"))] = None,
-    margin_m: Annotated[float, Field(ge=0, le=500, description="Ground shown around a parcel")] = 40.0,
+        "Side of a square area centred on the point, address or parcel (a side, not a radius: '200 m around' "
+        "each way is 400). Default: the parcel plus margin_m when the point or address lies in a parcel, "
+        "otherwise a 120 m square (one 1:500 tile)"))] = None,
+    margin_m: Annotated[float, Field(ge=0, le=500, description=(
+        "Ground kept around the parcel on every side, in metres: use it for 'X m from the plot boundary'"))] = 40.0,
     layers: Annotated[list[Literal["terrain", "buildings", "roads", "parcel", "parcels", "landcover", "zoning"]] | None,
                       Field(description="What to download. Default: all. Layers not listed keep what an earlier "
                                         "fetch saved")] = None,

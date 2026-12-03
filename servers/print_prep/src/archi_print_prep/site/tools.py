@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 
 from .. import prep
-from ..i18n import tr
+from ..i18n import precinct, tr
 from ..config import (ArchiError, Deadline, check_scale, env_limits, jobs_dir, printer_profile,
                       standard_scale_at_most)
 from ..core import ToolOutput, _rel
@@ -165,7 +165,8 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
 
     if parcel_id:
         parcel = services.parcel_by_id(parcel_id.strip())
-        label = tr("site.label.parcel", number=parcel.number, commune=parcel.commune)
+        label = tr("site.label.parcel", number=parcel.number, precinct=precinct(parcel.region),
+                   commune=parcel.commune)
     elif address:
         e, n, label = services.geocode(address)
         point = [e, n]
@@ -356,7 +357,8 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
     summary = (tr("fetch.summary", label=label, w=float(w), h=float(h), min=data["terrain"]["min_h"],
                  max=data["terrain"]["max_h"], buildings=tr("n.buildings", n=len(buildings)),
                  n_buildings=len(buildings), roads=tr("n.roads", n=n_roads), n_roads=n_roads,
-                 parcel=tr("fetch.parcel", number=plot["number"]) if plot else "")
+                 parcel=tr("fetch.parcel", number=plot["number"], precinct=precinct(plot.get("region")))
+                 if plot else "")
                + (tr("fetch.parcels", n=len(land)) if land else "")
                + zoning_sentence(data["zoning"])
                + (tr("fetch.warnings", n=len(warnings)) if warnings else ""))

@@ -422,12 +422,20 @@ def render_preview(job_id: str, views: list[str] | None = None) -> ToolOutput:
                                      poche_plane=(np.array([0.0, 1.0, 0.0]), cy))
         else:  # plans
             panels = []
+            origin = manifest.get("origin_m")
             for p, mesh in parts:
                 z = float(mesh.bounds[1][2]) * 0.5  # mid-height, about window height in a storey part
                 cs = render.mesh_to_manifold(mesh).slice(z)
                 loops = [np.asarray(lp) for lp in cs.to_polygons()]
                 b = mesh.bounds
-                panels.append((tr("preview.cut_at", name=p["name"], z=z), loops, (b[0][0], b[0][1], b[1][0], b[1][1])))
+                if manifest.get("kind") == "site" or not origin:
+                    # a site model's height isn't linear in real height (base, vertical exaggeration)
+                    label = tr("preview.cut_at_model", name=p["name"], z=z)
+                else:
+                    # the level in the model's own height system, the one its storey elevations use
+                    level = float(origin[2]) + (float(p.get("z_offset_mm", 0.0)) + z) / k
+                    label = tr("preview.cut_at", name=p["name"], level=level)
+                panels.append((label, loops, (b[0][0], b[0][1], b[1][0], b[1][1])))
             img = render.draw_sections(panels, PREVIEW_SIZE, f"{tr('view.plans')} · {job_id}", sub, k)
         path = _save(img, out / f"{view}.png")
         images.append(path)

@@ -112,4 +112,11 @@ def dims(values: list[float] | tuple[float, ...], lang: str | None = None) -> st
     return " x ".join(f"{v:g}".replace(".", decimal) for v in values)
 
 
+def precinct(region: str | None, lang: str | None = None) -> str:
+    """', precinct 5-03-05' to follow a parcel number, or nothing when the register gives no precinct.
+
+    A parcel number is unique only within its precinct (obręb), so labels name both."""
+    return t("site.precinct", lang, region=region.strip()) if region and region.strip() else ""
+
+
 tr = t  # the name modules use where a local variable is called t (thickness, loop items)

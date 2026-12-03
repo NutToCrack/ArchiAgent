@@ -400,6 +400,7 @@ def test_fetch_saves_every_layer(jobs, monkeypatch):
     assert set(json.loads((gis / "sources.json").read_text(encoding="utf-8"))) >= {"roads", "parcels", "zoning",
                                                                                    "landcover"}
     assert "2SU" in out.summary and not d["warnings"]
+    assert "parcel 7, precinct r" in out.summary  # a parcel number means something only with its precinct
     monkeypatch.setattr(services, "parcels_in", lambda *a, **k: [
         services.LandParcel("1.0001.7", "7", "0001", "Test", [], None, [[ring.astype(float)]])])
     again = fetch_site_data(point=[E0 + 10, N0 + 10], size_m=100, layers=["parcels"]).data

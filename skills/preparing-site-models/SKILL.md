@@ -25,6 +25,8 @@ and the binding text is the plan resolution.
 
 ## Ask first (skip what the user already said)
 - Where: a parcel id (e.g. `146510_8.0503.139/1`), an address (`Warszawa, Mokotowska 50`), or a point in EPSG:2180.
+  A parcel number alone ("działka 139/1") repeats in other precincts (obręby): ask for the full id, which is on
+  the land register extract (wypis) and on Geoportal, or for an address.
 - How much around it: the area is a square and `size_m` is its side. Default: a 120 m square around an address
   or point (one 1:500 tile), or the parcel plus 40 m. Read "200 m around" as the side (`size_m` 200) and say
   so in one line ("a 200 × 200 m square"); a radius doubles the side and quadruples the data.
@@ -37,8 +39,10 @@ and the binding text is the plan resolution.
    number of buildings, roads and parcels, warnings, and the `at_scales` table (model size, tiles, terrain relief
    per scale).
    - Zoning, when `zoning` has it: the local plans over the area (name, resolution, date, link to the text) and
-     the general plan, adopted or draft. For the plot, give the zone and its limits from `plot_zones`: height,
-     intensity, site coverage, biologically active area. A draft binds no one yet; say so.
+     the general plan, adopted or draft. For the plot, give the zone, its basic profile when `plot_zones` has
+     one, and its limits: height, above-ground intensity, site coverage share, biologically active share. A
+     draft binds no one yet; say so, and say what a missing or draft general plan means for planning decisions
+     (WZ) and local plans: see "Reading the general plan" in [references/site-data.md](references/site-data.md).
    - `local_plans_drawn` with no `local_plans`: plans reach the area and show on the map's local plan page, but
      the commune's service gives no names (Warsaw does this). Say so; their names are on the city's own map site.
    - "As big as fits": offer `scale_fit.largest_scale_one_tile` and its standard scale.

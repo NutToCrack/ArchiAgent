@@ -24,6 +24,10 @@ Terrain, plot and neighbourhood models built from public map data: use preparing
 - Archi writes its summaries, issues, report.md and preview titles in the language chosen at setup. Resource
   `archi://settings` shows it. When `language.note` says there is no checked translation, those are in English:
   translate what you show the user, and offer a translated copy of report.md.
+- Use the words an architect reads one way. In Polish: a plate is "płyta druku" (plain "płyta" reads as a floor
+  slab), removable floors are "zdejmowane kondygnacje" (a part lifts off with its slab and walls), site model
+  tiles are "segmenty", and plan cuts are "rzuty". When a user asks to export "płyty" and slabs could be meant,
+  ask which.
 
 ## Ask first (skip what the user already said)
 - Scale, in whichever form the user gives it:

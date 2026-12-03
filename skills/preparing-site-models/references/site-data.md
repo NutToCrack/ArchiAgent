@@ -62,6 +62,29 @@ and asks the service for the zone's limits.
 - Local plans: zone symbols are the ones printed on the plan drawing; the services give plan names, resolutions
   and links, but zone details only where the commune's own service answers.
 
+## Reading the general plan
+
+What `plot_zones` gives, and what to add when you report it. The binding text is the commune's resolution; this
+is orientation, not a legal opinion.
+
+- Zone: symbol with number (e.g. 3959SW) and name. `basic_profile` and `additional_profile`, when present, list
+  the uses the zone allows.
+- Limits as the general plan names them: maximum height, maximum above-ground intensity (above-ground floor area
+  over the plot area; storeys below ground don't count), maximum share of built-up area, minimum share of
+  biologically active area. A local plan applies them per building plot, a planning decision (WZ) to its area.
+- Biologically active area counts green roofs, terraces and other planted surfaces of at least 10 m² at half their
+  area (art. 2 pkt 28 of the planning act). If the plot is built up to the coverage limit and the ground left is
+  under the biologically active minimum, the shortfall needs green roofs or terraces of twice its area: 100 %
+  coverage with 30 % biologically active means green roofs or terraces over at least 60 % of the plot.
+- `status` and `valid_from`: a draft (projekt, w opracowaniu) binds no one; an adopted plan binds from the day it
+  comes into force.
+- Since 1 September 2026, in a commune with no general plan in force, a planning decision (decyzja o warunkach
+  zabudowy) can as a rule be issued only on an application filed before that date, and no new local plan can be
+  adopted or changed. Closed areas and public-purpose location decisions are exempt. Where a general plan is in
+  force, new planning decisions are possible only inside its infill area (obszar uzupełnienia zabudowy, OUZ).
+- Archi doesn't fetch the infill area (OUZ) or the inner-city area (obszar zabudowy śródmiejskiej, OZS) yet: say
+  so, and point to the plan's drawing or the Rejestr Urbanistyczny.
+
 ## Site maps
 
 `make_site_map` draws A4 to A0 sheets at the largest standard scale that fits (1:100 to 1:10000), at 300 dpi up to

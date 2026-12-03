@@ -19,7 +19,7 @@ specyfikacji, praca nad kodem) są w angielskim [README.md](README.md).
 | Skill `preparing-site-models` (modele terenu) | Prototyp |
 | Serwer MCP `archi-print-prep` | Narzędzia do budynków sprawdzone na wygenerowanych modelach IFC; narzędzia terenowe na danych syntetycznych, dwóch miejscach w Warszawie i jednym w Markach |
 | Przeglądarka Archi (wyniki w czacie) | Działa w aplikacji desktopowej Claude; od 0.5.1 nie potrzebuje wywołań do serwera, sprawdzona z atrapą aplikacji, która ich odmawia tak jak aplikacja |
-| Serwer MCP `archi-slicer` | Jeszcze nie ma. Do tego czasu pliki płyt kroi się w Creality Print |
+| Serwer MCP `archi-slicer` | Jeszcze nie ma. Do tego czasu pliki płyt druku kroi się w Creality Print |
 | Serwer MCP `archi-printer` (Moonraker) | Jeszcze nie ma. Do tego czasu ustawienia drukarki w pluginie nie są używane |
 
 Jeszcze niesprawdzone: prawdziwe eksporty z Archicada 30 i Revita 2027 (testy używają wygenerowanych modeli
@@ -115,9 +115,18 @@ zgodę, zanim pokaże przeglądarkę.
 ## Użycie
 
 1. Wyeksportuj IFC z Archicada albo Revita do `<folder zadań>/inbox/`. Skill zna kroki eksportu z obu programów.
-2. Poproś Claude, na przykład: „Przygotuj mój dom do druku w skali 1:200 na K2, ze zdejmowanymi stropami”.
+2. Poproś Claude, na przykład: „Przygotuj mój dom do druku w skali 1:200 na K2, ze zdejmowanymi
+   kondygnacjami”.
 3. Claude zatrzymuje się trzy razy: po planie (skala i poprawki), po podglądach (przygotowane części) oraz,
    gdy powstaną serwery slicera i drukarki, przed startem wydruku.
+
+Trzy pojęcia, których Archi używa w ściśle określonym sensie:
+
+- **płyta druku**: komplet części rozłożony na stole drukarki, czyli jeden plik 3MF do pokrojenia w slicerze
+  (nie płyta stropowa);
+- **zdejmowana kondygnacja**: część ze swoim stropem i ścianami aż do spodu następnego stropu; po jej zdjęciu
+  widać kondygnację niżej jak w rzucie;
+- **segment**: kawałek makiety terenu, gdy cała nie mieści się na stole; segmenty skleja się na podkładzie.
 
 ### Skala
 
@@ -181,8 +190,13 @@ Na co pozwalają plany na tej działce? Podaj strefę, jej wskaźniki i czy już
 ```
 
 Odpowiedź pochodzi z pobranych danych: strefa wielofunkcyjna z zabudową mieszkaniową wielorodzinną, wysokość
-do 25 m, intensywność do 5, powierzchnia zabudowy do 100 %, co najmniej 30 % powierzchni biologicznie czynnej.
-To projekt, więc nikogo nie wiąże, dopóki miasto go nie uchwali.
+do 25 m, intensywność nadziemna do 5, udział powierzchni zabudowy do 100 %, udział powierzchni biologicznie
+czynnej co najmniej 30 %. To projekt, więc sam nikogo nie wiąże, dopóki miasto go nie uchwali.
+
+Claude mówi też, co to znaczy w praktyce. Dopóki w gminie nie obowiązuje plan ogólny, decyzję o warunkach
+zabudowy co do zasady wyda się tylko na wniosek złożony przed 1 września 2026 r., a nowego planu miejscowego się
+nie uchwali. Przy 100 % zabudowy te 30 % trzeba zapewnić na zielonych dachach i tarasach, a te liczą się w
+połowie, więc muszą zająć co najmniej 60 % powierzchni działki.
 
 **3. Narysuj mapę.**
 
@@ -207,7 +221,7 @@ Trafia do `site-map-A2-1-500.pdf`, obok arkusza A3.
 Zbuduj makietę do druku w skali 1:1000 z terenem warstwicowym, pokaż podgląd aksonometryczny i z góry, i sprawdź, czy da się ją wydrukować.
 ```
 
-Jeden kafel, gotowy w kilka sekund. Claude ogląda podglądy i podaje wynik kontroli dla każdej części.
+Jeden segment, gotowy w kilka sekund. Claude ogląda podglądy i podaje wynik kontroli dla każdej części.
 
 **6. Zobacz ulice na dwóch poziomach.** Marki publikują użytki, więc widać działki drogowe:
 
@@ -215,7 +229,11 @@ Jeden kafel, gotowy w kilka sekund. Claude ogląda podglądy i podaje wynik kont
 Teraz pobierz działkę 143402_1.0056.6 w Markach, zbuduj ją w 1:1000 z terenem warstwicowym i pokaż podgląd z góry.
 ```
 
-Pas drogowy jest wgłębiony 0,2 mm, a jezdnie w nim 0,6 mm. Makieta ma dwa kafle. Pobranie znajduje też plan
+`143402_1.0056.6` to identyfikator działki ewidencyjnej, ten sam co w wypisie z rejestru gruntów i na Geoportalu:
+jednostka ewidencyjna 143402_1 (Marki), obręb 0056, działka 6. Sam numer nie wystarczy, bo działka 6 jest w wielu
+obrębach; zamiast identyfikatora można podać adres.
+
+Pas drogowy jest wgłębiony 0,2 mm, a jezdnie w nim 0,6 mm. Makieta ma dwa segmenty. Pobranie znajduje też plan
 miejscowy z 1997 r. i strefę 41SJ projektu planu ogólnego. Dla porównania z samymi jezdniami:
 
 ```text
@@ -237,8 +255,8 @@ wielkości, w metrach. `README.txt` obok nich podaje przesunięcie początku uk�
 Rozłóż makietę na stole drukarki do druku.
 ```
 
-Claude najpierw prosi o zgodę. Potem `export_job` zapisuje jeden plik 3MF na płytę w `02-prep/`; otwórz je w
-Creality Print, żeby pokroić i wydrukować.
+Claude najpierw prosi o zgodę. Potem `export_job` zapisuje jeden plik 3MF na płytę druku w `02-prep/`; otwórz je
+w Creality Print, żeby pokroić i wydrukować.
 
 ### Część 2: Twój budynek
 
@@ -259,11 +277,11 @@ Claude podaje kondygnacje, wymiary w metrach i liczbę elementów według klas I
 **2. Zaplanuj wydruk.**
 
 ```text
-Zaplanuj wydruk tak duży, jak się zmieści na mojej drukarce, ze zdejmowanymi stropami.
+Zaplanuj wydruk tak duży, jak się zmieści na mojej drukarce, ze zdejmowanymi kondygnacjami.
 ```
 
 `plan_print` wybiera największą skalę, w której każda część mieści się na stole, i wymienia elementy za cienkie
-do druku z poprawką, za wąskie otwory oraz płyty. Tu Claude czeka na Twoją zgodę.
+do druku z poprawką, za wąskie otwory oraz liczbę płyt druku. Tu Claude czeka na Twoją zgodę.
 
 **3. Zatwierdź i przygotuj.**
 
@@ -280,13 +298,16 @@ rozstrzelony, i znowu czeka.
 Pokaż mi rzuty i miejsca, gdzie ściany są za cienkie.
 ```
 
-**5. Wyeksportuj płyty.**
+Rzuty to przekroje poziome w połowie wysokości każdej części, opisane poziomem cięcia w metrach, w tym samym
+układzie co poziomy kondygnacji w modelu.
+
+**5. Wyeksportuj płyty druku.**
 
 ```text
-Zatwierdzam. Wyeksportuj płyty.
+Zatwierdzam. Wyeksportuj płyty druku.
 ```
 
-`export_job` zapisuje pliki płyt w `02-prep/`.
+`export_job` zapisuje pliki płyt druku w `02-prep/`.
 
 ## Języki
 

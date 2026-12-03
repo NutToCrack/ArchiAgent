@@ -34,8 +34,8 @@ tools do the work:
   - the plot outline (ULDK), and every parcel around it with its number and land use (GUGiK land register);
   - green areas and water (OpenStreetMap);
   - zoning: local plans (MPZP) and the general plan, adopted or in preparation (GUGiK services), with the
-    plot's zone and limits (height, intensity, site coverage, biologically active area) where the general plan
-    gives them.
+    plot's zone and limits (height, above-ground intensity, site coverage, biologically active share) where the
+    general plan gives them.
 
   It's the only Archi tool that goes online, and it sends only the area being modelled. County packages and
   map tiles are cached in `<jobs folder>/_cache/`.
@@ -247,8 +247,13 @@ What do the plans allow on this plot? Give the zone, its limits, and whether it 
 ```
 
 The answer comes from the fetched data: a mixed-use zone with multi-family housing, height up to 25 m,
-intensity up to 5, site coverage up to 100 %, at least 30 % biologically active. It's a draft, so it binds no
-one until the city adopts it.
+above-ground intensity up to 5, site coverage up to 100 %, at least 30 % biologically active. It's a draft, so
+it binds no one until the city adopts it.
+
+Claude also says what that means in practice. Until the commune has a general plan in force, a planning decision
+(decyzja o warunkach zabudowy) can as a rule be issued only on an application filed before 1 September 2026, and
+no new local plan can be adopted. At 100 % coverage, the 30 % biologically active area has to be on green roofs
+and terraces, which count at half their area, so they have to cover at least 60 % of the plot.
 
 **3. Draw the site map.**
 
@@ -280,6 +285,10 @@ One tile, built in a few seconds. Claude looks at the previews and reports the c
 ```text
 Now fetch parcel 143402_1.0056.6 in Marki, build it at 1:1000 with contour terrain and show me the top preview.
 ```
+
+`143402_1.0056.6` is the parcel's id in the land register, as on the register extract (wypis) and on Geoportal:
+registration unit 143402_1 (Marki), precinct (obręb) 0056, parcel 6. The number alone isn't enough, since many
+precincts have a parcel 6; an address works instead of the id.
 
 The street space is 0.2 mm deep and the carriageways 0.6 mm inside it. The model is two tiles. The fetch also
 finds a local plan from 1997 and draft general plan zone 41SJ. To compare with carriageways only:
@@ -345,6 +354,9 @@ views, then stops again.
 ```text
 Show me the plan cuts and where the walls are too thin.
 ```
+
+Each plan cut is a horizontal section at the middle of a part's height, titled with its level in metres, in the
+same height system as the model's storey elevations.
 
 **5. Export the plates.**
 

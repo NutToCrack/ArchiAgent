@@ -92,11 +92,29 @@ def test_unknown_language_falls_back_to_english(monkeypatch):
 def test_polish_plurals_and_decimal_comma():
     assert [i18n.t("n.parts", "pl", n=n) for n in (1, 2, 5, 12, 22, 25)] == [
         "1 część", "2 części", "5 części", "12 części", "22 części", "25 części"]
+    # "płyta" alone reads as a floor slab to an architect, so a plate is always "płyta druku"
     assert [i18n.t("n.plates", "pl", n=n) for n in (1, 3, 5, 14, 24)] == [
-        "1 płyta", "3 płyty", "5 płyt", "14 płyt", "24 płyty"]
+        "1 płyta druku", "3 płyty druku", "5 płyt druku", "14 płyt druku", "24 płyty druku"]
     assert i18n.t("map.under", "pl", mm=0.8) == "poniżej 0,8 mm"
     assert i18n.t("map.under", "en", mm=0.8) == "under 0.8 mm"
     assert i18n.dims([67.3, 52.3, 18.0], "pl") == "67,3 x 52,3 x 18"
+
+
+def test_parcel_labels_name_the_precinct():
+    """A parcel number is unique only within its precinct (obręb), so labels give both."""
+    label = i18n.t("site.label.parcel", "pl", number="173", precinct=i18n.precinct("5-03-05", "pl"),
+                   commune="Śródmieście")
+    assert label == "działka 173, obręb 5-03-05, Śródmieście"
+    assert i18n.t("map.plot", "en", number="6", precinct=i18n.precinct("0056", "en")) == "Plot 6, precinct 0056"
+    assert i18n.precinct("", "pl") == i18n.precinct("  ", "pl") == i18n.precinct(None, "en") == ""
+
+
+def test_planning_limits_use_the_terms_of_the_general_plan():
+    # the general plan caps above-ground intensity and sets shares, not areas
+    assert i18n.t("map.limit_intensity", "pl", v=5.0) == "intensywność nadziemna do 5"
+    assert i18n.t("map.limit_coverage", "pl", v=100.0) == "udział pow. zabudowy do 100 %"
+    assert i18n.t("map.limit_bio", "pl", v=30.0) == "udział pow. biologicznie czynnej co najmniej 30 %"
+    assert i18n.t("preview.cut_at", "pl", name="Parter", level=1.45) == "Parter · cięcie na poziomie +1,45 m"
 
 
 def test_preview_font_draws_polish_letters():
@@ -128,7 +146,8 @@ def test_a_whole_job_in_polish(polish_jobs):
     assert "Przekrój" not in core.render_preview(job, ["section"]).summary  # titles are in the image, not the text
     assert core.export_job(job).summary.startswith("Rozmieszczono części")
     report = core.job_report(job)
-    for heading in ("# Zadanie druku", "## Części", "## Co się zmieniło", "## Uwagi", "## Drukowalność", "## Płyty"):
+    for heading in ("# Zadanie druku", "## Części", "## Co się zmieniło", "## Uwagi", "## Drukowalność",
+                    "## Płyty druku"):
         assert heading in report, heading
     assert "minimalna ścianka 0,8 mm" in report and "| tak |" in report
 

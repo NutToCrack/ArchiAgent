@@ -28,7 +28,7 @@ from shapely.ops import polylabel
 
 from ..config import ArchiError
 from ..core import ToolOutput, _rel
-from ..i18n import current, tr
+from ..i18n import current, precinct, tr
 from ..jobs import job_dir
 from ..render import _font
 from . import roads as road_shapes
@@ -455,7 +455,8 @@ def plan_page(d: SiteData, sheet: Sheet) -> tuple[Image.Image, list[tuple[str, A
 
     legend: list[tuple[str, Any, str]] = []
     if d.plot:
-        legend.append(("outline", PLOT, tr("map.plot", number=d.plot.get("number", ""))))
+        legend.append(("outline", PLOT, tr("map.plot", number=d.plot.get("number", ""),
+                                           precinct=precinct(d.plot.get("region")))))
     if d.land:
         legend.append(("outline", PARCEL, tr("map.parcels")))
     if not space.is_empty:
@@ -521,7 +522,8 @@ def zoning_page(d: SiteData, sheet: Sheet, kind: str) -> tuple[Image.Image, list
             notes.append(tr("map.plot_zone", text="; ".join(f"{k}: {v}" for k, v in list(zone.items())[:4])))
         notes.append(tr("map.mpzp_note"))
     if d.plot:
-        legend.insert(0, ("outline", PLOT, tr("map.plot", number=d.plot.get("number", ""))))
+        legend.insert(0, ("outline", PLOT, tr("map.plot", number=d.plot.get("number", ""),
+                                              precinct=precinct(d.plot.get("region")))))
     return c.img, legend, notes
 
 
