@@ -18,7 +18,7 @@ specyfikacji, praca nad kodem) są w angielskim [README.md](README.md).
 | Skill `printing-architectural-models` (druk budynków) | Gotowy |
 | Skill `preparing-site-models` (modele terenu) | Prototyp |
 | Serwer MCP `archi-print-prep` | Narzędzia do budynków sprawdzone na wygenerowanych modelach IFC; narzędzia terenowe na danych syntetycznych, dwóch miejscach w Warszawie i jednym w Markach |
-| Przeglądarka Archi (wyniki w czacie) | Sprawdzona z atrapą aplikacji w Edge; jeszcze nie widziana w aplikacji desktopowej Claude |
+| Przeglądarka Archi (wyniki w czacie) | Działa w aplikacji desktopowej Claude; od 0.5.1 nie potrzebuje wywołań do serwera, sprawdzona z atrapą aplikacji, która ich odmawia tak jak aplikacja |
 | Serwer MCP `archi-slicer` | Jeszcze nie ma. Do tego czasu pliki płyt kroi się w Creality Print |
 | Serwer MCP `archi-printer` (Moonraker) | Jeszcze nie ma. Do tego czasu ustawienia drukarki w pluginie nie są używane |
 
@@ -101,13 +101,16 @@ przeglądarkę Archi pod wywołaniem narzędzia, więc nie trzeba zaglądać do 
   kondygnacji budynku;
 - po kontroli ten sam model pokolorowany grubością (czerwone poniżej minimalnej ścianki, niebieskie szczeliny,
   które się zleją);
-- podglądy oraz każda strona mapy z przyciskami, które otwierają PDF albo pokazują go w folderze;
-- płyty z przyciskiem, który otwiera płytę w slicerze.
+- podglądy oraz każda strona mapy;
+- płyty: każdy stół z częściami ułożonymi tak jak w eksporcie.
 
-Przeglądarka pobiera dane przez trzy narzędzia, które tylko ona może wywołać (`viewer_mesh`, `viewer_file`,
-`viewer_open`). Claude ich nie widzi, więc to, co pokazuje przeglądarka, nie zużywa tokenów; nie widzą ich też
-aplikacje bez MCP Apps, np. terminal. Duże modele przychodzą z mniejszą liczbą trójkątów (najwyżej 150 000);
-pliki zachowują wszystkie. Aplikacja może raz zapytać o zgodę, zanim pokaże przeglądarkę.
+To, co pokazuje przeglądarka, przychodzi razem z wynikiem narzędzia, w części, której Claude nie czyta
+(`_meta`), i tylko do aplikacji, które pokazują MCP Apps, więc nie zużywa tokenów, a terminal nie dostaje nic
+więcej. Duże modele przychodzą z mniejszą liczbą trójkątów (najwyżej 80 000, poniżej 1 MB); pliki zachowują
+wszystkie. Aplikacja desktopowa Claude nie pozwala przeglądarce wywoływać Archi, więc jej przyciski plików
+(Otwórz PDF, Otwórz w slicerze, Pokaż w folderze) zamieniają się w pełną ścieżkę pliku z przyciskiem kopiowania;
+w aplikacjach, które przekazują te wywołania, otwierają plik albo jego folder. Aplikacja może raz zapytać o
+zgodę, zanim pokaże przeglądarkę.
 
 ## Użycie
 

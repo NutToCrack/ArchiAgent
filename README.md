@@ -14,7 +14,7 @@ step that can't be undone. It runs on a Claude Pro plan through local MCP server
 | Skill `printing-architectural-models` | Done |
 | Skill `preparing-site-models` | Prototype |
 | MCP server `archi-print-prep`: 6 building tools, 4 site tools, 4 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
-| Archi viewer (results in the chat) | Tested against a mock host in Edge; not yet seen in the Claude desktop app |
+| Archi viewer (results in the chat) | Shows in the Claude desktop app; since 0.5.1 it needs no calls back to the server, tested against a mock host that refuses them as the app does |
 | MCP server `archi-slicer` | Not built. Until then, slice the plate files in Creality Print |
 | MCP server `archi-printer` (Moonraker) | Not built. Printer settings in the plugin are unused until then |
 | Post-print feedback loop | Not built |
@@ -201,13 +201,15 @@ tool call, so you don't need to open the job folder to see them:
 
 - the model in 3D: drag to turn, wheel to zoom, Axo/Top/Front views, spread a building's storeys apart;
 - after a check, the same model coloured by thickness (red under the minimum wall, blue for gaps that fuse);
-- the preview images, and each map page with buttons to open the PDF or show it in its folder;
-- the plates, with a button that opens a plate in your slicer.
+- the preview images, and each map page;
+- the plates: each bed with the parts as exported.
 
-The viewer loads its data through three tools only it can call (`viewer_mesh`, `viewer_file`, `viewer_open`).
-They are hidden from Claude, so nothing the viewer shows uses tokens, and from apps without MCP Apps, such as
-the terminal. Big models come in with fewer triangles (at most 150,000); the files keep every one. The app may
-ask once before it shows the viewer.
+What the viewer shows comes with the tool result, in a part Claude never reads (`_meta`), and only for apps
+that show MCP Apps, so it uses no tokens and a terminal gets nothing extra. Big models come with fewer triangles
+(at most 80,000, under 1 MB); the files keep every one. The Claude desktop app doesn't let the viewer call
+Archi back, so its file buttons (Open PDF, Open in slicer, Show in folder) turn into the file's full path with a
+copy button; in apps that route those calls they open the file or its folder. The app may ask once before it
+shows the viewer.
 
 ## Use
 

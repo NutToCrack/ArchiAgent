@@ -16,6 +16,7 @@
   "status.pass": "OK",
   "status.warn": "uwagi",
   "status.fail": "błąd",
+  "view.plate": "Płyta {n}",
 
   "inspect.none": "Brak eksportu IFC w {root}. Wyeksportuj model do IFC w folderze {inbox}.",
   "inspect.summary": "{name}: {schema}, kondygnacje: {n_storeys}, elementy z geometrią: {n_elements}, {x:g} x {y:g} x {z:g} m.",

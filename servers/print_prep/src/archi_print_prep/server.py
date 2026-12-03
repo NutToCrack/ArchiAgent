@@ -14,6 +14,7 @@ from typing import Annotated, Any, Callable, Literal
 
 import anyio
 from mcp.server import MCPServer
+from mcp.server.apps import client_supports_apps
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, ImageContent, TextContent, ToolAnnotations
@@ -36,7 +37,7 @@ Any scale from 1:20 to 1:5000 works (sites 1:100 to 1:5000); plan_print without 
 the bed, and target_mm picks the scale for a size. Preset defaults: archi://scales.
 Where the host shows MCP Apps, the results of build_site, prepare_model, check_printability, render_preview,
 make_site_map and export_job also open the Archi viewer for the user (3D model, thickness colours, images, map
-pages, buttons that open files); still report the result in words.
+pages, plates on their beds); still report the result in words.
 Summaries, issues, reports and previews are in the user's language setting (archi://settings); talk to the user in
 their own language whatever it is, and translate tool text when the setting has no checked translation."""
 
@@ -44,6 +45,7 @@ mcp = MCPServer(name="archi-print-prep", title="Archi print prep", version=__ver
                 extensions=[viewer.apps])
 mcp.middleware.append(viewer.hide_app_tools)
 SHOWN = viewer.LINK  # results the Archi viewer shows in the chat, where the host supports MCP Apps
+VIEWED = {"build_site", "prepare_model", "check_printability", "render_preview", "make_site_map", "export_job"}
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 WRITES_NEW = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -218,6 +220,13 @@ class ExportOut(BaseModel):
 HEARTBEAT_S = 15.0  # Claude Code stops waiting after 30 minutes with neither a reply nor a progress update
 
 
+def _shows_apps(ctx: Context | None) -> bool:
+    try:
+        return ctx is not None and client_supports_apps(ctx)
+    except Exception:  # noqa: BLE001 - no context outside a request
+        return False
+
+
 async def _run(tool: str, args: dict[str, Any], fn: Callable[..., core.ToolOutput],
                model: type[BaseModel], ctx: Context | None = None) -> CallToolResult:
     """Run a tool in a worker thread. While it works, send a progress update every HEARTBEAT_S so the client
@@ -276,7 +285,17 @@ async def _run(tool: str, args: dict[str, Any], fn: Callable[..., core.ToolOutpu
     for path in out.images:
         content.append(ImageContent(type="image", data=base64.b64encode(core.png_bytes(path)).decode("ascii"),
                                     mime_type="image/png"))
-    return CallToolResult(content=content, structured_content=structured)
+    meta = None
+    if tool in VIEWED and _shows_apps(ctx):
+        # the viewer can't call back in every host (the Claude desktop app routes no view calls to Claude Code's
+        # servers), so what it shows comes with the result; _meta never reaches the model
+        try:
+            payload = await anyio.to_thread.run_sync(viewer.payload_for, tool, structured)
+        except Exception as exc:  # noqa: BLE001 - the viewer must never break the tool
+            payload = {"v": 1, "note": f"The viewer couldn't prepare this result ({type(exc).__name__}: {exc})."}
+        if payload:
+            meta = {viewer.META_KEY: payload}
+    return CallToolResult(content=content, structured_content=structured, _meta=meta)
 
 
 Profile = Annotated[str | None, Field(

@@ -94,10 +94,10 @@ Tell the user the origin offset from the result, and that `README.txt` in the fo
   "zoning"]` for streets and maps.
 - Never start a print without an explicit yes in this conversation.
 - Data, accuracy and limits: [references/site-data.md](references/site-data.md).
-- In apps that show MCP Apps (Claude desktop, claude.ai), the results of build_site, check_printability, render_preview, make_site_map and export_job also open the Archi viewer for
-  the user: the model in 3D, coloured by thickness after a check, the previews, the map pages and the plates, with buttons that open the
-  files. You can't see whether it showed, so still report in words, but don't send the same images again as
-  files.
+- In apps that show MCP Apps (Claude desktop, claude.ai), the results of build_site, check_printability, render_preview, make_site_map and export_job also open the Archi
+  viewer for the user: the model in 3D, coloured by thickness after a check, the previews, the map pages and the plates on their beds. In the
+  Claude desktop app its file buttons only offer the path to copy. You can't see whether it showed, so still
+  report in words, but don't send the same images again as files.
 
 ## Final report
 Area and parcel, scale and terrain preset, parts and plates with paths, printability per part, what was trimmed or

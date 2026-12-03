@@ -475,7 +475,10 @@ def export_job(job_id: str) -> ToolOutput:
         path = out / f"plate-{n}.3mf"
         write_3mf(path, objects, f"{job_id} plate {n}")
         plates.append({"index": n, "file": path.name, "path": _rel(path), "parts": [o[0] for o in objects]})
-    manifest["plates"] = plates
+    # where each part sits on its plate, for the viewer's picture of the beds
+    manifest["plates"] = [{**pl, "placements": [{"part": q.part, "x": round(q.x, 3), "y": round(q.y, 3),
+                                                 "rotated": q.rotated} for q in placements if q.plate == pl["index"]]}
+                          for pl in plates]
     prep.write_json(out / "manifest.json", manifest)
     write_report(out)
     return ToolOutput({"job_id": job_id, "plates": plates, "bed_mm": bed},

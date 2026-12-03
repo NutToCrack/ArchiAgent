@@ -65,6 +65,8 @@
   summary { cursor: pointer; color: var(--fg2); }
   a { color: var(--accent); }
   .muted { color: var(--fg2); }
+  code.path { font: 12px/1.4 ui-monospace, Consolas, monospace; background: var(--bg2); border: 1px solid var(--line);
+    padding: 2px 6px; border-radius: 4px; word-break: break-all; user-select: all; }
 </style>
 </head>
 <body>
@@ -94,6 +96,8 @@ const STRINGS = {
     title_model: "Model", title_check: "Printability", title_previews: "Previews", title_map: "Site map",
     title_plates: "Plates", parts_n: "{n} part(s)", height: "up to {v} m", intensity: "intensity up to {v}",
     coverage: "site coverage up to {v} %", bio: "at least {v} % biologically active",
+    copy_path: "Copy path", copied: "Copied.", copy_failed: "Select the path and press Ctrl+C.",
+    plates_order: "Plates from left to right: {list}",
   },
   pl: {
     working: "Archi pracuje…", cancelled: "Wywołanie narzędzia zostało przerwane.",
@@ -114,6 +118,8 @@ const STRINGS = {
     title_model: "Model", title_check: "Drukowalność", title_previews: "Podglądy", title_map: "Mapa",
     title_plates: "Płyty", parts_n: "części: {n}", height: "do {v} m", intensity: "intensywność do {v}",
     coverage: "powierzchnia zabudowy do {v} %", bio: "co najmniej {v} % powierzchni biologicznie czynnej",
+    copy_path: "Kopiuj ścieżkę", copied: "Skopiowano.", copy_failed: "Zaznacz ścieżkę i naciśnij Ctrl+C.",
+    plates_order: "Płyty od lewej: {list}",
   },
 };
 let lang = STRINGS[LANG] ? LANG : "en";
@@ -198,9 +204,26 @@ async function fetchChunks(tool, args, progress) {
   for (const p of parts) { all.set(p, o); o += p.length; }
   return { header, bytes: all, base64: b64.join("") };  // chunks are whole multiples of 3 bytes, so base64 joins
 }
-async function openFile(jobId, path, reveal, note) {
-  try { await callTool("viewer_open", { job_id: jobId, path, reveal: !!reveal }); if (note) note.textContent = ""; }
-  catch (e) { if (note) note.textContent = t("open_failed", { error: e.message }); }
+// What came with the result (its _meta): the model, map pages, and where the jobs folder is.
+let payload = null;
+// Opening files needs a route from this view to Archi's server; the Claude desktop app has none for Claude Code's
+// servers, so after the first refusal every button becomes the file's path, to copy.
+let canOpen = true;
+function fullPath(rel) {
+  if (!payload || !payload.jobs_dir) return rel;
+  const sep = payload.sep || "/";
+  return payload.jobs_dir.replace(/[\\/]+$/, "") + sep + rel.split("/").join(sep);
+}
+async function copyText(text, note) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.append(ta); ta.select();
+    try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+    ta.remove();
+  }
+  note.textContent = ok ? t("copied") : t("copy_failed");
 }
 
 // ------------------------------------------------------------------ page helpers
@@ -225,13 +248,35 @@ function head(title, meta) {
   return el("header", {}, el("h1", { text: title }), meta ? el("span", { class: "meta", text: meta }) : null);
 }
 function folderOf(path) { return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : path; }
-function actions(jobId, buttons) {
+function pathRow(rel) {
   const note = el("span", { class: "note" });
-  const bar = el("div", { class: "bar" });
-  for (const [label, path, reveal] of buttons) bar.append(el("button", { text: label, onclick: () => openFile(jobId, path, reveal, note) }));
-  bar.append(note);
-  return bar;
+  const full = fullPath(rel);
+  return el("div", { class: "bar" }, el("code", { class: "path", text: full }),
+    el("button", { text: t("copy_path"), onclick: () => copyText(full, note) }), note);
 }
+function actions(jobId, buttons) {
+  // buttons: [label, path relative to the jobs folder, reveal]
+  const box = el("div", {});
+  const render = () => {
+    if (!canOpen) {
+      const seen = new Set();
+      box.replaceChildren(...buttons.filter(([, p]) => !seen.has(p) && seen.add(p)).map(([, p]) => pathRow(p)));
+      return;
+    }
+    const bar = el("div", { class: "bar" });
+    for (const [label, path, reveal] of buttons) {
+      bar.append(el("button", { text: label, onclick: async () => {
+        try { await callTool("viewer_open", { job_id: jobId, path, reveal: !!reveal }); }
+        catch (e) { canOpen = false; for (const f of rerender) f(); }
+      } }));
+    }
+    box.replaceChildren(bar);
+  };
+  rerender.push(render);
+  render();
+  return box;
+}
+const rerender = [];
 function notesBlock(items) {
   if (!items || !items.length) return null;
   return el("details", {}, el("summary", { text: t("notes", { n: items.length }) }), el("ul", {}, ...items.map((s) => el("li", { text: s }))));
@@ -242,6 +287,8 @@ function badge(status) { return el("span", { class: "badge " + status, text: t("
 function show(result) {
   try {
     if (result.isError) { setStatus(textOf(result), true); return; }
+    payload = (result._meta && result._meta["archi/viewer"]) || null;
+    rerender.length = 0;
     const d = result.structuredContent || {};
     const images = (result.content || []).filter((c) => c.type === "image");
     if (d.pages && d.pdf) return showMap(d);
@@ -306,7 +353,7 @@ function showMap(d) {
   function pick(i) {
     [...tabs.children].forEach((c, k) => c.classList.toggle("on", k === i));
     const p = d.pages[i];
-    if (!pics[i]) { pics[i] = el("img", { alt: p.title }); loadImage(d.job_id, p.preview, pics[i], page); }
+    if (!pics[i]) pics[i] = pageImage(d, p);
     page.replaceChildren(pics[i]);
   }
   app.append(tabs, page);
@@ -342,13 +389,20 @@ function showMap(d) {
 
 function showPlates(d) {
   app.replaceChildren(head(t("title_plates") + " · " + d.job_id, d.bed_mm ? d.bed_mm.join(" × ") + " mm" : null));
-  const rows = d.plates.map((p) => {
-    const note = el("span", { class: "note" });
-    return el("tr", {}, el("td", { text: t("plate", { n: p.index }) }), el("td", { text: p.parts.join(", ") }),
-      el("td", {}, el("button", { text: t("open_slicer"), onclick: () => openFile(d.job_id, p.path, false, note) }), " ",
-        el("button", { text: t("show_folder"), onclick: () => openFile(d.job_id, p.path, true, note) }), note));
-  });
+  app.append(modelStage(d.job_id, "plates", d.plates[0] ? folderOf(d.plates[0].path) : d.job_id, null));
+  if (d.plates.length > 1) app.append(el("p", { class: "note", text: t("plates_order", { list: d.plates.map((p) => p.index).join(", ") }) }));
+  const rows = d.plates.map((p) => el("tr", {}, el("td", { text: t("plate", { n: p.index }) }), el("td", { text: p.parts.join(", ") }),
+    el("td", {}, actions(d.job_id, [[t("open_slicer"), p.path, false], [t("show_folder"), p.path, true]]))));
   app.append(el("table", {}, el("tbody", {}, ...rows)));
+}
+
+function pageImage(d, p) {
+  const img = el("img", { alt: p.title });
+  const box = el("div", {}, img);
+  const inline = payload && payload.pages && payload.pages.find((q) => q.name === p.name);
+  if (inline) img.src = "data:" + inline.mime + ";base64," + inline.data;
+  else loadImage(d.job_id, p.preview, img, box);
+  return box;
 }
 
 async function loadImage(jobId, path, img, box) {
@@ -361,6 +415,7 @@ async function loadImage(jobId, path, img, box) {
   } catch (e) {
     wait.textContent = t("image_failed", { error: e.message });
     wait.className = "note error";
+    img.style.display = "none";
   }
 }
 
@@ -377,7 +432,10 @@ function modelStage(jobId, colors, folder, fallbackImage) {
   (async () => {
     try {
       if (typeof DecompressionStream === "undefined") throw new Error("no DecompressionStream");
-      const r = await fetchChunks("viewer_mesh", { job_id: jobId, colors },
+      let r;
+      if (payload && payload.mesh) r = { header: payload.mesh.header, bytes: b64ToBytes(payload.mesh.data) };
+      else if (payload && payload.note) throw new Error(payload.note);
+      else r = await fetchChunks("viewer_mesh", { job_id: jobId, colors },
         (f) => { status.textContent = t("loading_model", { pct: Math.round(f * 100) }); });
       const buf = await new Response(new Blob([r.bytes]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer();
       const mesh = parseMesh(r.header, buf);
@@ -395,7 +453,7 @@ function modelStage(jobId, colors, folder, fallbackImage) {
       }
     } catch (e) {
       stage.remove();
-      status.textContent = t("model_failed", { error: e.message, path: folder });
+      status.textContent = t("model_failed", { error: e.message, path: fullPath(folder) });
       status.className = "note error";
       if (fallbackImage) wrap.append(el("figure", {}, el("img", { src: fallbackImage, alt: "" })));
     }
@@ -407,7 +465,7 @@ function toolbar(view, mesh, header) {
   const bar = el("div", { class: "bar" });
   for (const v of ["axo", "top", "front"]) bar.append(el("button", { text: t(v), onclick: () => view.preset(v) }));
   bar.append(el("button", { text: t("fit"), onclick: () => view.preset(null) }));
-  if (mesh.parts > 1 && header.kind !== "site") {
+  if (mesh.parts > 1 && header.kind !== "site" && header.view !== "plates") {
     const range = el("input", { type: "range", min: "0", max: "1", step: "0.01", value: "0", title: t("explode"),
       oninput: () => view.explode(Number(range.value)), onchange: () => view.preset(null) });
     bar.append(el("label", { class: "meta" }, t("explode") + " ", range));
@@ -443,6 +501,8 @@ function parseMesh(h, buf) {
   const col = h.colors ? new Uint8Array(buf, off, F * 3) : null;
   const lo = h.bounds[0], hi = h.bounds[1];
   const s = [0, 1, 2].map((k) => (hi[k] - lo[k]) / 65535);
+  let nth = 0;  // parts count through the palette; groups with their own colour (the beds) keep it
+  const groupRgb = h.parts.map((p) => p.rgb ? p.rgb.map((v) => v / 255) : PALETTE[nth++ % PALETTE.length]);
   const owner = new Uint16Array(F);
   h.parts.forEach((p, k) => owner.fill(k, p.faces[0], p.faces[0] + p.faces[1]));
   const pos = new Float32Array(F * 9), nrm = new Float32Array(F * 9), plain = new Float32Array(F * 9);
@@ -456,7 +516,7 @@ function parseMesh(h, buf) {
     const o = f * 9;
     pos.set([ax, ay, az, bx, by, bz, cx, cy, cz], o);
     nrm.set([nx, ny, nz, nx, ny, nz, nx, ny, nz], o);
-    const pc = PALETTE[owner[f] % PALETTE.length];
+    const pc = groupRgb[owner[f]];
     plain.set([pc[0], pc[1], pc[2], pc[0], pc[1], pc[2], pc[0], pc[1], pc[2]], o);
     if (check) { const r = col[f * 3] / 255, g = col[f * 3 + 1] / 255, bb = col[f * 3 + 2] / 255; check.set([r, g, bb, r, g, bb, r, g, bb], o); }
     part[f * 3] = part[f * 3 + 1] = part[f * 3 + 2] = owner[f];
@@ -631,6 +691,7 @@ request("ui/initialize", {
   appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
 }).then((r) => {
   applyContext((r && r.hostContext) || {});
+  if (r && r.hostCapabilities && !r.hostCapabilities.serverTools) canOpen = false;
   if (!STRINGS[LANG] && hostContext.locale && STRINGS[hostContext.locale.slice(0, 2)]) lang = hostContext.locale.slice(0, 2);
   notify("ui/notifications/initialized", {});
 }).catch((e) => setStatus(String(e.message || e), true));

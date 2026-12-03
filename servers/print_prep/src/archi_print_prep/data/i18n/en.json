@@ -16,6 +16,7 @@
   "status.pass": "pass",
   "status.warn": "warn",
   "status.fail": "fail",
+  "view.plate": "Plate {n}",
 
   "inspect.none": "No IFC export in {root}. Export the model as IFC into {inbox}.",
   "inspect.summary": "{name}: {schema}, {storeys}, {elements} with geometry, {x:g} x {y:g} x {z:g} m.",
