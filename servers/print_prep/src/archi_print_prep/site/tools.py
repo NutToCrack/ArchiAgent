@@ -30,13 +30,13 @@ from ..meshutil import fit_on_bed
 from ..report import write_report
 from . import osm, services, zoning
 from . import roads as road_shapes
-from .build import MAX_SPAN_MM, ROAD_MODES, TERRAIN_PRESETS, SiteInput, SiteOptions, build_site_solid, tiles
+from .build import (EMPTY_BODY_MM3, MAX_SPAN_MM, ROAD_MODES, TERRAIN_PRESETS, SiteInput, SiteOptions,
+                    build_site_solid, tiles)
 from .geo import in_poland
 
 SITE_SCALES = (200, 500, 1000)  # shown in every fetch result; build_site takes any scale in the range
 MIN_SITE_SCALE, MAX_SITE_SCALE = 100, 5000
-MAX_TILES = 36
-MAX_SIDE_M = 1500.0
+# the most tiles and the longest side are limits (ARCHI_MAX_TILES, 36; ARCHI_MAX_SIDE_M, 1500 m): see env_limits
 MIN_SIDE_M = 20.0
 BED_MARGIN_MM = 5.0
 GIS_DIR = "00-gis"
@@ -137,10 +137,11 @@ def _at_scales(width_m: float, height_m: float, relief_m: float, bed: list[float
 
 def _site_fit(width_m: float, height_m: float, bed: list[float]) -> dict[str, Any]:
     one_tile = _largest_scale_with(width_m, height_m, bed, 1)
+    max_tiles = env_limits().max_tiles
     return {"largest_scale_one_tile": one_tile,
             "largest_standard_scale_one_tile": standard_scale_at_most(one_tile) if one_tile else None,
-            "largest_scale_allowed": _largest_scale_with(width_m, height_m, bed, MAX_TILES),
-            "scale_range": [MIN_SITE_SCALE, MAX_SITE_SCALE], "max_tiles": MAX_TILES}
+            "largest_scale_allowed": _largest_scale_with(width_m, height_m, bed, max_tiles),
+            "scale_range": [MIN_SITE_SCALE, MAX_SITE_SCALE], "max_tiles": max_tiles}
 
 
 # ----------------------------------------------------------------------------- fetch
@@ -197,9 +198,11 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
         side = 120.0  # one 1:500 tile on a 260 mm bed, with room for the bed margins
         e0, n0, e1, n1 = e - side / 2, n - side / 2, e + side / 2, n + side / 2
     w, h = e1 - e0, n1 - n0
-    if not (MIN_SIDE_M <= w <= MAX_SIDE_M and MIN_SIDE_M <= h <= MAX_SIDE_M):
+    max_side = env_limits().max_side_m
+    if not (MIN_SIDE_M <= w <= max_side and MIN_SIDE_M <= h <= max_side):
         raise ArchiError(f"The area is {w:.0f} x {h:.0f} m. Keep each side between {MIN_SIDE_M:.0f} and "
-                         f"{MAX_SIDE_M:.0f} m; use size_m or margin_m to change it.")
+                         f"{max_side:.0f} m; use size_m or margin_m to change it. For a bigger area, fetch it as "
+                         "a grid of jobs and build each with the same datum_h, or raise ARCHI_MAX_SIDE_M.")
     if not (in_poland(e0, n0) and in_poland(e1, n1)):
         raise ArchiError("The area is outside Poland. Site data comes from GUGiK, which covers Poland only.")
     area = (round(e0, 2), round(n0, 2), round(e1, 2), round(n1, 2))
@@ -394,10 +397,44 @@ def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
     )
 
 
+def stl_ready(man: Any) -> tuple[Any, int]:
+    """A tile as its STL file will hold it, and how many bodies without volume were left out.
+
+    STL keeps 32-bit floats. Rounded to them, vertices a few nanometres apart merge when the file is read, and a
+    sliver of a roof or of the ground can become a pair of coincident, opposite triangles: a body with two faces
+    and no volume. Slicers skip it, but check_printability counted each as a floating body (20 of 81 tiles of one
+    grid had 1-11). So the mesh is rounded and merged here the way reading the file does, and bodies with less
+    volume than EMPTY_BODY_MM3 are left out.
+    """
+    import trimesh
+
+    tm = prep.manifold_to_trimesh(man)
+    return without_membranes(trimesh.Trimesh(vertices=tm.vertices.astype(np.float32).astype(np.float64),
+                                              faces=tm.faces, process=True))
+
+
+def without_membranes(mesh: Any) -> tuple[Any, int]:
+    """The mesh without bodies (pieces joined by shared edges) that hold less volume than EMPTY_BODY_MM3."""
+    import trimesh
+
+    if not len(mesh.faces):
+        return mesh, 0
+    labels = trimesh.graph.connected_component_labels(mesh.face_adjacency, node_count=len(mesh.faces))
+    tri = mesh.triangles
+    signed = np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])) / 6.0
+    volume = np.bincount(labels, weights=signed)
+    empty = np.abs(volume) < EMPTY_BODY_MM3
+    if not empty.any() or empty.all():
+        return mesh, 0
+    mesh.update_faces(~empty[labels])
+    mesh.remove_unreferenced_vertices()
+    return mesh, int(empty.sum())
+
+
 def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, terrain: str = "contour",
                contour_interval_m: float | None = None, vertical_exaggeration: float = 1.0,
                buildings: bool = True, roads: str = "streets", mark_parcel: bool = True,
-               base_mm: float = 3.0, bridges: bool = True) -> ToolOutput:
+               base_mm: float = 3.0, bridges: bool = True, datum_h: float | None = None) -> ToolOutput:
     scale = check_scale(scale, MIN_SITE_SCALE, MAX_SITE_SCALE)
     if terrain not in TERRAIN_PRESETS:
         raise ArchiError(f"terrain must be one of {', '.join(TERRAIN_PRESETS)}, not '{terrain}'.")
@@ -407,25 +444,33 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
         raise ArchiError("vertical_exaggeration must be between 1.0 and 3.0.")
     if not 1.0 <= base_mm <= 20.0:
         raise ArchiError("base_mm must be between 1 and 20 mm; a site model always needs a base.")
+    if datum_h is not None and terrain in ("contour", "minimal") and not contour_interval_m:
+        raise ArchiError("With datum_h, give contour_interval_m too, the same in every job of the grid, so their "
+                         "contour levels line up.")
     prof = printer_profile(printer_profile_id)
     gis = _gis(job_id)
     site_meta, site = _load(gis)
+    # fetch_site_data reports min_h to the centimetre: a datum rounded up from it is still the lowest ground
+    if datum_h is not None and datum_h > float(site.heights.min()) + 0.01:
+        raise ArchiError(f"datum_h {datum_h:.2f} m is above this site's lowest ground, "
+                         f"{float(site.heights.min()):.2f} m. Use the lowest terrain min_h of all jobs in the grid.")
     width_m, height_m = site_meta["size_m"]
+    limits = env_limits()
     n_tiles = _tiles_at(width_m, height_m, scale, prof["bed_mm"])
-    if n_tiles > MAX_TILES:
-        largest = _largest_scale_with(width_m, height_m, prof["bed_mm"], MAX_TILES)
+    if n_tiles > limits.max_tiles:
+        largest = _largest_scale_with(width_m, height_m, prof["bed_mm"], limits.max_tiles)
         raise ArchiError(f"At 1:{scale} this {width_m:.0f} x {height_m:.0f} m site needs {n_tiles} tiles on "
-                         f"{prof['name']}; Archi builds up to {MAX_TILES}. "
+                         f"{prof['name']}; Archi builds up to {limits.max_tiles} (ARCHI_MAX_TILES). "
                          + (f"Use 1:{largest} or a larger denominator, or a smaller area." if largest
                             else "Fetch a smaller area."))
-    limits = env_limits()
     dl = Deadline(limits.max_seconds, "build_site",
                   "Use a smaller area or a smaller scale (a larger denominator), or raise ARCHI_MAX_SECONDS.")
     opts = SiteOptions(scale=scale, terrain=terrain, contour_interval_m=contour_interval_m,
                        vertical_exaggeration=vertical_exaggeration, buildings=buildings, roads=roads,
                        bridges=bridges, mark_parcel=mark_parcel, base_mm=base_mm, min_wall_mm=float(prof["min_wall_mm"]),
                        min_gap_mm=float(prof["min_gap_mm"]),
-                       tile_mm=(prof["bed_mm"][0] - 2 * BED_MARGIN_MM, prof["bed_mm"][1] - 2 * BED_MARGIN_MM))
+                       tile_mm=(prof["bed_mm"][0] - 2 * BED_MARGIN_MM, prof["bed_mm"][1] - 2 * BED_MARGIN_MM),
+                       datum_h=datum_h)
     solid, frame, info, counts, edges = build_site_solid(site, opts, dl, limits.max_triangles)
 
     out = job_dir(job_id) / PREP_DIR
@@ -434,13 +479,15 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
     bed = tuple(prof["bed_mm"])
     stale = terrain_stale(gis)
     issues = ([stale] if stale else []) + list(info.notes)
-    pieces = tiles(solid, edges)
+    pieces = tiles(solid, edges, dl)
     if len(pieces) > 1:
         issues.append(tr("site.tiles", n=len(pieces)))
     parts = []
+    counts["membranes_removed"] = 0
     for i, (name, man) in enumerate(pieces, start=1):
         dl.check()
-        tm = prep.manifold_to_trimesh(man)
+        tm, membranes = stl_ready(man)
+        counts["membranes_removed"] += membranes
         part_name = f"part-{i:02d}-{name}"
         path = out / f"{part_name}.stl"
         tm.export(path)
@@ -470,7 +517,7 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
     options = {"scale": scale, "printer_profile": prof["id"], "terrain": terrain,
                "contour_interval_m": contour_interval_m, "vertical_exaggeration": vertical_exaggeration,
                "buildings": buildings, "roads": roads, "bridges": bridges, "mark_parcel": mark_parcel,
-               "base_mm": base_mm}
+               "base_mm": base_mm, "datum_h": datum_h}
     manifest = {
         "kind": "site",
         "job_id": job_id,

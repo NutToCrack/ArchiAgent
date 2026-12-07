@@ -59,7 +59,10 @@ and asks the service for the zone's limits.
 
 ## Limits
 
-- Poland only. Each side of the area must be 20-1500 m.
+- Poland only. Each side of the area must be 20-1500 m (`ARCHI_MAX_SIDE_M`); see "Areas bigger than one fetch"
+  in the skill for a grid of jobs.
+- Jobs of a grid are downloaded and smoothed one by one, so the ground along a job's edge can differ from its
+  neighbour's by a fraction of a millimetre. Sand or fill it when gluing.
 - LoD1 has no roof shapes. A tower on a podium comes out as one block at the tower's height.
 - Tiles have no alignment pins yet.
 - Tunnels are left out of the road grooves.

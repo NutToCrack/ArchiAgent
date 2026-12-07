@@ -44,13 +44,27 @@ class Limits:
     max_ifc_mb: float
     max_triangles: int
     max_seconds: float
+    max_parallel: int = 2  # tool calls the server runs at once; more wait their turn
+    worker: str = "process"  # "process": each call in its own process (see worker.py); "thread": in the server
+    max_tiles: int = 36  # tiles one build_site call makes
+    max_side_m: float = 1500.0  # longest side of a site; larger sites draw the terrain with coarser pixels
+
+
+def _env(name: str, default: str) -> str:
+    raw = os.environ.get(name, "").strip()
+    return default if not raw or raw.startswith("${") else raw  # unset, or a plugin setting left empty
 
 
 def env_limits() -> Limits:
+    worker = _env("ARCHI_WORKER", "process").lower()
     return Limits(
-        max_ifc_mb=float(os.environ.get("ARCHI_MAX_IFC_MB", "300")),
-        max_triangles=int(os.environ.get("ARCHI_MAX_TRIANGLES", "3000000")),
-        max_seconds=float(os.environ.get("ARCHI_MAX_SECONDS", "900")),
+        max_ifc_mb=float(_env("ARCHI_MAX_IFC_MB", "300")),
+        max_triangles=int(_env("ARCHI_MAX_TRIANGLES", "3000000")),
+        max_seconds=float(_env("ARCHI_MAX_SECONDS", "900")),
+        max_parallel=max(1, int(_env("ARCHI_MAX_PARALLEL", "2"))),
+        worker=worker if worker in ("process", "thread") else "process",
+        max_tiles=max(1, int(_env("ARCHI_MAX_TILES", "36"))),
+        max_side_m=max(20.0, float(_env("ARCHI_MAX_SIDE_M", "1500"))),
     )
 
 

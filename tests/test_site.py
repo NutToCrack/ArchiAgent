@@ -511,12 +511,224 @@ def test_build_site_at_a_free_scale(site_job):
 
 
 def test_build_site_refuses_too_many_tiles(site_job, monkeypatch):
-    from archi_print_prep.site import tools
-
-    monkeypatch.setattr(tools, "MAX_TILES", 4)
+    monkeypatch.setenv("ARCHI_MAX_TILES", "4")
     # 120 m in 2 x 2 tiles of 250 mm needs 1:240 or smaller
-    with pytest.raises(ArchiError, match=r"needs 9 tiles.*Use 1:240"):
+    with pytest.raises(ArchiError, match=r"needs 9 tiles.*ARCHI_MAX_TILES.*Use 1:240"):
         build_site(site_job, 200, "creality-k2-0.4")
+
+
+def test_tile_and_area_limits_are_settings(jobs, monkeypatch):
+    from archi_print_prep.config import env_limits
+    from archi_print_prep.site.tools import _site_fit
+
+    assert (env_limits().max_tiles, env_limits().max_side_m) == (36, 1500.0)
+    monkeypatch.setenv("ARCHI_MAX_TILES", "81")
+    monkeypatch.setenv("ARCHI_MAX_SIDE_M", "2000")
+    assert _site_fit(1260, 1260, [220, 220, 300])["max_tiles"] == 81
+    with pytest.raises(ArchiError, match=r"between 20 and 2000 m.*datum_h"):  # refused before going online
+        fetch_site_data(bbox=[637000, 487000, 639500, 489500])
+    monkeypatch.setenv("ARCHI_MAX_TILES", "${user_config.max_tiles}")  # a plugin setting left empty
+    assert env_limits().max_tiles == 36
+
+
+class _Countdown:
+    """A deadline that runs out after a number of checks, and counts them."""
+
+    def __init__(self, checks: int = 10 ** 9):
+        self.left, self.checks = checks, 0
+
+    def check(self):
+        self.checks += 1
+        self.left -= 1
+        if self.left < 0:
+            raise ArchiError("build_site took longer than 1 s and was stopped.")
+
+
+def test_the_deadline_reaches_into_one_big_group_of_buildings():
+    """A whole district closer than the gap is one group; the deadline used to be checked once for all of it."""
+    from archi_print_prep.site.build import _building_prisms
+
+    area = _square(-1000, -1000, 2000)
+    placed = [(_square(4.0 * (i % 30), 4.0 * (i // 30)), 5.0 + 0.2 * (i % 60)) for i in range(900)]  # one block
+    counted = _Countdown()
+    prisms, _ = _building_prisms(placed, area, 0.5, 1.0, counted)
+    assert len(prisms) == 60 and counted.checks > 2 * 60  # twice for every roof height
+    with pytest.raises(ArchiError, match="took longer"):
+        _building_prisms(placed, area, 0.5, 1.0, _Countdown(20))
+
+
+def test_roof_tiers_joined_from_the_top_match_joining_each_from_scratch():
+    """Each roof height covers every footprint of the group at least that tall. Joined once per tier from the top
+    down, the prisms are the ones joining all those footprints anew for every roof height gave."""
+    import manifold3d as mf
+
+    from archi_print_prep.site.build import LAYER_MM, _building_prisms, _unpinch
+
+    rng = np.random.default_rng(5)
+    area = _square(-1000, -1000, 2000)
+    placed = [(_square(4.0 * (i % 12), 4.0 * (i // 12)), 5.0 + LAYER_MM * int(rng.integers(0, 15)))
+              for i in range(144)]
+    prisms, _ = _building_prisms(placed, area, 0.5, 1.0, Deadline(60, "test"))
+    tops = sorted({round(top, 3) for _, top in placed})
+    assert len(prisms) == len(tops) == 15
+    inset = min(0.001, 0.05 / len(tops))
+    for i, (t, prism) in enumerate(zip(tops, prisms)):
+        region = mf.CrossSection.batch_boolean([cs for cs, top in placed if top >= t - 1e-6], mf.OpType.Add)
+        region = _unpinch(region.offset(0.25, mf.JoinType.Miter).offset(-0.25, mf.JoinType.Miter))
+        region = region.offset(-inset * i, mf.JoinType.Miter) if i else region
+        assert prism.bounding_box()[5] == pytest.approx(t)
+        assert prism.volume() == pytest.approx((region ^ area).area() * (t - 1.0), rel=1e-6), t
+
+
+def test_the_deadline_reaches_into_the_long_loops_of_a_build(site_job):
+    """Buildings, their footprints on the raster, contour levels, roof heights, tiles: all check the deadline."""
+    from archi_print_prep.site.build import SiteOptions, build_site_solid, tiles
+    from archi_print_prep.site.tools import _gis, _load
+
+    _, site = _load(_gis(site_job))
+    opts = SiteOptions(scale=200, terrain="contour", contour_interval_m=0.25, tile_mm=(250.0, 250.0))
+    counted = _Countdown()
+    solid, _, info, counts, edges = build_site_solid(site, opts, counted)
+    tiles(solid, edges, counted)
+    assert counts["buildings"] == 6 and info.levels >= 8
+    assert counted.checks >= 2 * 6 + info.levels // 2 + 9
+    with pytest.raises(ArchiError, match="took longer"):
+        build_site_solid(site, opts, _Countdown(4))  # out of time among the buildings
+
+
+def test_bodies_without_volume_are_left_out_of_the_tiles():
+    """Rounded to the 32-bit floats of STL, a sliver could become two coincident, opposite triangles: a body with
+    no volume, which check_printability counted as one more body, floating (20 of 81 tiles of one grid)."""
+    import manifold3d as mf
+    import trimesh
+
+    from archi_print_prep.site.build import without_empty_bodies
+    from archi_print_prep.site.tools import stl_ready, without_membranes
+
+    box = trimesh.creation.box((10, 10, 5))
+    v = len(box.vertices)
+    membrane = np.array([[1.0, 1.0, 2.5], [2.0, 1.0, 2.5], [1.0, 2.0, 2.5]])  # lying on the roof, apart from it
+    mesh = trimesh.Trimesh(np.vstack([box.vertices, membrane, membrane + [3, 0, 0]]),
+                           np.vstack([box.faces, [[v, v + 1, v + 2], [v, v + 2, v + 1]],
+                                      [[v + 3, v + 4, v + 5], [v + 3, v + 5, v + 4]]]), process=False)
+    assert len(mesh.split(only_watertight=False)) == 3
+    clean, removed = without_membranes(mesh)
+    assert removed == 2 and clean.is_watertight and len(clean.split(only_watertight=False)) == 1
+    assert len(clean.faces) == 12
+    assert clean.volume == pytest.approx(500.0)
+    assert without_membranes(trimesh.creation.box((10, 10, 5)))[1] == 0  # a closed solid stays as it was
+    # the same for solids: a crumb a cut leaves behind goes, the tile stays
+    tile = mf.Manifold.cube((10, 10, 5)) + mf.Manifold.cube((0.05, 0.05, 0.05)).translate((20, 0, 0))
+    assert len(tile.decompose()) == 2
+    assert len(without_empty_bodies(tile).decompose()) == 1
+    stl, removed = stl_ready(mf.Manifold.cube((10, 10, 5)))
+    assert removed == 0 and stl.is_watertight
+
+
+def test_build_site_leaves_membranes_out(site_job, monkeypatch):
+    """Even when the mesh of a tile comes with a membrane, the part on disk is one closed body."""
+    import trimesh
+
+    from archi_print_prep import prep
+    from archi_print_prep.jobs import prep_dir
+
+    plain = prep.manifold_to_trimesh
+
+    def with_membrane(man):
+        tm = plain(man)
+        top = tm.vertices[np.argmax(tm.vertices[:, 2])]
+        tri = np.array([top + [0, 0, 1], top + [1, 0, 1], top + [0, 1, 1]])
+        v = len(tm.vertices)
+        return trimesh.Trimesh(np.vstack([tm.vertices, tri]),
+                               np.vstack([tm.faces, [[v, v + 1, v + 2], [v, v + 2, v + 1]]]), process=False)
+
+    monkeypatch.setattr(prep, "manifold_to_trimesh", with_membrane)
+    build_site(site_job, 500, "creality-k2-0.4", terrain="flat", roads="none", mark_parcel=False)
+    check = core.check_printability(site_job).data["parts"][0]
+    assert check["watertight"] and check["bodies"] == 1 and check["floating_bodies"] == 0
+    manifest = (prep_dir(site_job) / "manifest.json").read_text(encoding="utf-8")
+    assert '"membranes_removed": 1' in manifest
+
+
+def test_exact_terrain_tiles_are_closed(site_job):
+    """Exact terrain in tiles: every tile one closed body, nothing floating, and a mesh a slicer can take."""
+    data = build_site(site_job, 200, "creality-k2-0.4", terrain="exact").data
+    assert len(data["parts"]) == 9
+    for p in core.check_printability(site_job).data["parts"]:
+        assert p["watertight"] and p["is_volume"] and p["bodies"] == 1 and p["floating_bodies"] == 0, p["name"]
+        assert p["faces_total"] < 400_000, (p["name"], p["faces_total"])
+
+
+def _overlapping_sites():
+    """Two jobs on one slope that overlap by 60 m: the west one reaches 3 m lower than the east one."""
+    from archi_print_prep.site.build import SiteInput
+
+    def site(e0):
+        es, ns = np.arange(e0, e0 + 121.0), np.arange(0.0, 121.0)
+        ee, nn = np.meshgrid(es, ns)
+        heights = 100.0 + 0.05 * ee + 1.5 * np.sin(nn / 9.0)
+        return SiteInput(bbox=(e0, 0.0, e0 + 120.0, 120.0), es=es, ns=ns, heights=heights, buildings=[], roads=[],
+                         parcels=[])
+
+    return site(0.0), site(60.0)
+
+
+def _ground(solid, x, y):
+    """The top of the model straight above each (x, y), in mm."""
+    from archi_print_prep import prep
+
+    mesh = prep.manifold_to_trimesh(solid)
+    origins = np.column_stack([x, y, np.full(len(x), 200.0)])
+    hits, rays, _ = mesh.ray.intersects_location(origins, np.tile([0.0, 0.0, -1.0], (len(x), 1)),
+                                                 multiple_hits=False)
+    z = np.full(len(x), np.nan)
+    z[rays] = hits[:, 2]
+    return z
+
+
+@pytest.mark.parametrize("terrain", ["contour", "exact"])
+def test_jobs_with_one_datum_meet_flush(terrain):
+    """Neighbouring jobs of a grid share one height frame and one set of contour levels when built with the same
+    datum_h. Each counted from its own lowest point, they don't: the ground of one stands 6 mm above the other."""
+    from archi_print_prep.site.build import SiteOptions, build_site_solid
+
+    west, east = _overlapping_sites()
+    datum = float(min(west.heights.min(), east.heights.min()))
+    ns = np.linspace(20.0, 100.0, 41)
+    es = np.full(len(ns), 90.0)  # in the middle of the overlap, far from either job's edges
+
+    def ground_at(site, datum_h):
+        opts = SiteOptions(scale=500, terrain=terrain, contour_interval_m=1.0, buildings=False, roads="none",
+                           mark_parcel=False, datum_h=datum_h)
+        solid, frame, info, *_ = build_site_solid(site, opts, Deadline(60, "test"))
+        return _ground(solid, (es - frame.E0) * frame.k, (ns - frame.N0) * frame.k), info
+
+    (zw, info_w), (ze, info_e) = ground_at(west, datum), ground_at(east, datum)
+    assert not np.isnan(zw).any() and not np.isnan(ze).any()
+    dz = np.abs(zw - ze)
+    # a sample can land on a contour step's wall, which the two rasters place a fraction of a pixel apart
+    assert np.median(dz) < 0.03 and (dz < 0.05).mean() > 0.9, dz
+    assert info_w.datum_h == info_e.datum_h == datum
+    (zw, _), (ze, _) = ground_at(west, None), ground_at(east, None)  # each from its own lowest point
+    assert np.median(np.abs(zw - ze)) > 5.0
+
+
+def test_datum_h_is_checked_and_lowers_the_base(site_job):
+    from archi_print_prep.site.tools import _gis, _load
+
+    with pytest.raises(ArchiError, match="above this site's lowest ground"):
+        build_site(site_job, 500, "creality-k2-0.4", terrain="exact", datum_h=200.0)
+    with pytest.raises(ArchiError, match="give contour_interval_m too"):
+        build_site(site_job, 500, "creality-k2-0.4", terrain="contour", datum_h=100.0)
+    lowest = float(_load(_gis(site_job))[1].heights.min())
+    own = build_site(site_job, 500, "creality-k2-0.4", terrain="exact").data
+    data = build_site(site_job, 500, "creality-k2-0.4", terrain="exact", datum_h=100.0).data
+    assert own["terrain"]["datum_h"] is None and data["terrain"]["datum_h"] == 100.0
+    # the ground stands (lowest - 100) m higher above the base: 2 mm per metre at 1:500
+    rise = data["parts"][0]["size_mm"][2] - own["parts"][0]["size_mm"][2]
+    assert rise == pytest.approx((lowest - 100.0) * 2.0, abs=0.15)
+    # min_h as fetch_site_data reports it, to the centimetre, even when that rounds up
+    build_site(site_job, 500, "creality-k2-0.4", terrain="flat", datum_h=lowest + 0.005)
 
 
 @pytest.mark.skipif(os.environ.get("ARCHI_NETWORK_TESTS") != "1", reason="set ARCHI_NETWORK_TESTS=1 to run")

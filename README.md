@@ -39,7 +39,7 @@ tools do the work:
 
   It's the only Archi tool that goes online, and it sends only the area being modelled. County packages and
   map tiles are cached in `<jobs folder>/_cache/`.
-- `build_site` turns that into a printable model at any scale from 1:100 to 1:5000, in up to 36 tiles
+- `build_site` turns that into a printable model at any scale from 1:100 to 1:5000, in up to 36 tiles by default
   (`fetch_site_data` reports the largest scale that fits one tile), with `flat`, `minimal`, `contour` (default)
   or `exact` terrain:
   - streets in two levels: road parcels 0.2 mm deep, carriageways 0.6 mm deep inside them, with rounded kerb
@@ -107,7 +107,10 @@ Known limits:
 - Bridge decks run straight from one abutment to the other, with no crest.
 - In dense areas a few tiles can keep 2–4 mm² of surface just under the minimum wall near a seam, enough
   for `check_printability` to mark them red. The other tiles stay under its 2 mm² limit.
-- Poland only, 20–1500 m per side.
+- Poland only, 20–1500 m per side by default. A bigger area goes in a grid of jobs, each built with the same
+  `datum_h`, scale, terrain, `contour_interval_m` and base, so the ground and the contour steps meet flush.
+  Each job is downloaded and smoothed on its own, though, so the ground along a job's edge can differ from its
+  neighbour's by a fraction of a millimetre.
 - Some counties, Warsaw among them, publish no land use, so street space can't be told from plots there:
   streets show carriageways only, and the fetch says so.
 - Zoning comes as images: neither service offers the zones as vectors. Zone names and limits come from the
@@ -429,9 +432,14 @@ the user's printer is marked `"default": true`), `archi://scales` (defaults per 
 (language of the files, printer, jobs folder), `archi://jobs/{job_id}/report`.
 
 Limits, set in the server's environment: `ARCHI_MAX_IFC_MB` (300), `ARCHI_MAX_TRIANGLES` (3,000,000, also the
-most building triangles `build_site` joins onto the terrain), `ARCHI_MAX_SECONDS` (900). Paths outside
-`ARCHI_JOBS_DIR` are refused. A call that runs long sends a progress update every 15 s, so Claude keeps
-waiting. A call Claude cancels stops at its next check instead of running on.
+most building triangles `build_site` joins onto the terrain), `ARCHI_MAX_SECONDS` (900), `ARCHI_MAX_TILES` (36
+tiles per site model), `ARCHI_MAX_SIDE_M` (1500 m per side of a fetched area; a bigger one gets a coarser
+terrain raster in the model), `ARCHI_MAX_PARALLEL` (2 calls at work at once; more wait their turn). Paths outside
+`ARCHI_JOBS_DIR` are refused. Each call runs in its own process, so a long build doesn't hold up the server or
+other calls, and a call stops for good: one Claude cancels stops at its next check, and one still busy 10 s past
+`ARCHI_MAX_SECONDS` inside a step that can't check (a large 3D union) is ended. A call that runs long sends a
+progress update every 15 s, so Claude keeps waiting. `ARCHI_WORKER=thread` runs calls in the server's own process
+instead, as before 0.5.2.
 
 ## Decisions that differ from the spec
 

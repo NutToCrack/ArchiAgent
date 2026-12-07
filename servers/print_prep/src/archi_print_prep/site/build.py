@@ -13,7 +13,9 @@ Two techniques, each used where it is robust:
 
 Model frame: x = (E - E0) * k, y = (N - N0) * k, with (E0, N0) the centre of the area and
 k = 1000 / scale millimetres per metre. Terrain height H maps to
-z = base_mm + (H - H_min) * k * exaggeration. Buildings keep their true height above the ground.
+z = base_mm + (H - H_0) * k * exaggeration, with H_0 the lowest ground, or datum_h when given: neighbouring jobs
+of a grid built with the same datum_h share one height frame and one set of contour levels, so they meet flush.
+Buildings keep their true height above the ground.
 """
 
 from __future__ import annotations
@@ -82,6 +84,7 @@ class SiteOptions:
     min_wall_mm: float = 0.8
     min_gap_mm: float = 0.5
     tile_mm: tuple[float, float] | None = None  # usable bed per tile; None builds one piece
+    datum_h: float | None = None  # height at the top of the base (z = base_mm); None: the lowest ground
 
 
 @dataclass
@@ -95,6 +98,7 @@ class TerrainInfo:
     layers_per_step: float | None = None
     levels: int = 0
     pixel_mm: float = 0.0
+    datum_h: float | None = None
     notes: list[str] = field(default_factory=list)
 
 
@@ -103,7 +107,8 @@ class Frame:
         e0, n0, e1, n1 = site.bbox
         self.E0, self.N0 = (e0 + e1) / 2, (n0 + n1) / 2
         self.k = 1000.0 / opts.scale
-        self.h_min = float(np.min(site.heights))
+        # the height at z = base: the site's lowest point, or the datum a grid of jobs shares
+        self.h_min = float(np.min(site.heights)) if opts.datum_h is None else float(opts.datum_h)
         self.ex = opts.vertical_exaggeration
         self.base = opts.base_mm
 
@@ -348,8 +353,8 @@ def _open_at_edges(z: np.ndarray, n: int) -> np.ndarray:
     return out
 
 
-def _printable_ground(z: np.ndarray, wall_r_px: float, gap_r_px: float, cols: list[int], rows: list[int]
-                      ) -> tuple[np.ndarray, int, int]:
+def _printable_ground(z: np.ndarray, wall_r_px: float, gap_r_px: float, cols: list[int], rows: list[int],
+                      deadline: Deadline | None = None) -> tuple[np.ndarray, int, int]:
     """Ground with no ridge thinner than a wall and no groove narrower than the gap, and, per tile along its
     edges, no strip that the cut leaves thinner than a wall. Returns it and the pixels lowered and raised.
 
@@ -363,6 +368,8 @@ def _printable_ground(z: np.ndarray, wall_r_px: float, gap_r_px: float, cols: li
     # lowering a seam line can leave the neighbouring tile a short strip in turn: repeat until nothing changes
     # (each pass only lowers, so it settles; a few passes in practice)
     for _ in range(EDGE_PASSES):
+        if deadline:
+            deadline.check()
         nxt = _per_tile(lambda b: _open_at_edges(b, n), out, cols, rows)
         settled = np.abs(nxt - out).max() < 1e-9
         out = nxt
@@ -438,7 +445,9 @@ def _building_prisms(placed: list[tuple[mf.CrossSection, float]], area_in: mf.Cr
 
     Nesting only within groups keeps the geometry in proportion to the number of buildings. Nesting every
     building into every lower roof height of the whole site grew with its square: 1,300 buildings gave 59
-    million triangles, and a 3D union too big to finish.
+    million triangles, and a 3D union too big to finish. Within a group, the footprints at or above each roof
+    height are joined from the top down, each tier once onto the tiers above it, rather than all over again
+    for every roof height. The deadline is checked for every tier, so a big group can't run on unchecked.
     Returns the prisms and the largest area filled at one level, in mm².
     """
     if not placed:
@@ -449,11 +458,23 @@ def _building_prisms(placed: list[tuple[mf.CrossSection, float]], area_in: mf.Cr
     for members in _groups([cs for cs, _ in placed], min_gap):
         if deadline:
             deadline.check()
-        group = [placed[i] for i in members]
-        tops = sorted({round(top, 3) for _, top in group})
+        tiers: dict[float, list[mf.CrossSection]] = {}
+        for i in members:
+            cs, top = placed[i]
+            tiers.setdefault(round(top, 3), []).append(cs)
+        tops = sorted(tiers)
+        at_least: dict[float, mf.CrossSection] = {}
+        above: list[mf.CrossSection] = []
+        for t in reversed(tops):
+            if deadline:
+                deadline.check()
+            at_least[t] = mf.CrossSection.batch_boolean(tiers[t] + above, mf.OpType.Add)
+            above = [at_least[t]]
         inset = min(0.001, 0.05 / len(tops))
         for i, t in enumerate(tops):
-            region = mf.CrossSection.batch_boolean([cs for cs, top in group if top >= t - 1e-6], mf.OpType.Add)
+            if deadline:
+                deadline.check()
+            region = at_least.pop(t)
             before = region.area()
             if half > 0:
                 region = region.offset(half, mf.JoinType.Miter).offset(-half, mf.JoinType.Miter)
@@ -649,13 +670,13 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     h_min, h_max = float(site.heights.min()), float(site.heights.max())
     relief = (h_max - h_min) * f.k * f.ex
     info = TerrainInfo(opts.terrain, round(h_min, 2), round(h_max, 2), round(relief, 2),
-                       pixel_mm=round(grid.res, 3))
+                       pixel_mm=round(grid.res, 3), datum_h=opts.datum_h)
     counts: dict[str, Any] = {"buildings": 0, "buildings_skipped": 0, "roads": 0, "street_parcels": 0,
                               "parcel_marked": False, "bridges": 0, "bridge_piers": 0, "bridges_on_ground": 0,
                               "bridges_left_out": 0}
 
-    # 1. terrain
-    if opts.terrain == "flat" or relief < LAYER_MM:
+    # 1. terrain. With a shared datum, ground above it rises even where this job alone is flat
+    if opts.terrain == "flat" or (relief < LAYER_MM and opts.datum_h is None):
         if opts.terrain != "flat":
             info.notes.append(tr("site.flat_note", relief=float(relief)))
         z = np.full(h.shape, f.base)
@@ -668,14 +689,19 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
         if opts.terrain == "minimal" and not req:
             req = max((h_max - h_min) / 3, 0.1)
         interval, step = choose_interval(h_max - h_min, f.k, f.ex, req, target)
+        # levels sit at datum + m * interval (the datum is this site's lowest point unless one is given)
+        levels = f.h_min + interval * np.arange(1, int(np.floor((h_max - f.h_min) / interval + 1e-9)) + 1)
         # each step rises over one pixel across the contour line, so step walls are smooth, not toothed
         slope = np.hypot(*np.gradient(h)) + 1e-6  # metres per pixel
-        z = np.full(h.shape, f.base)
-        for level in np.arange(h_min + interval, h_max + 1e-9, interval):
+        # a level under all of this ground is a whole step everywhere: count those at once
+        below = int((levels <= float(np.min(h - 0.5 * slope))).sum())
+        z = np.full(h.shape, f.base + step * below)
+        for level in levels[below:]:
+            deadline.check()
             z += step * np.clip((h - level) / slope + 0.5, 0.0, 1.0)
         info.interval_m, info.step_mm = round(interval, 3), round(step, 2)
         info.layers_per_step = round(step / LAYER_MM, 1)
-        info.levels = int(np.floor((h_max - h_min) / interval + 1e-9))
+        info.levels = int((levels > h_min).sum())
     ground = z.copy()
     deadline.check()
 
@@ -687,6 +713,7 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     if opts.buildings:
         r = opts.min_wall_mm / 2
         for b in site.buildings:
+            deadline.check()
             rings = [f.xy(np.array(b["footprint"]))] + [f.xy(np.array(x)) for x in b.get("holes", [])]
             inside = mf.CrossSection(rings, mf.FillRule.EvenOdd) ^ area_in  # courtyards stay open
             kept = inside.offset(-r, mf.JoinType.Miter).offset(r, mf.JoinType.Square).simplify(0.01) ^ area_in
@@ -703,6 +730,7 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
         deadline.check()
     built = np.zeros(z.shape, dtype=bool)
     for cs, _ in placed:
+        deadline.check()
         built |= grid.coverage([np.asarray(q) for q in cs.to_polygons()]) > 0
     clear = ndimage.uniform_filter(
         (~ndimage.binary_dilation(built, structure=_disk(grid.px(opts.min_gap_mm)))).astype(np.float32), size=3)
@@ -747,7 +775,7 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
 
     # 4. printability of the terrain
     z, removed_px, filled_px = _printable_ground(z, grid.px(opts.min_wall_mm / 2), grid.px(opts.min_gap_mm / 2),
-                                                 cols, rows)
+                                                 cols, rows, deadline)
     removed, filled = removed_px * grid.res ** 2, filled_px * grid.res ** 2
     deadline.check()
 
@@ -799,15 +827,30 @@ def tile_edges(x0: float, y0: float, x1: float, y1: float, tile_mm: tuple[float,
     return np.linspace(x0, x1, nx + 1), np.linspace(y0, y1, ny + 1)
 
 
-def tiles(solid: mf.Manifold, edges: tuple[np.ndarray, np.ndarray]) -> list[tuple[str, mf.Manifold]]:
+EMPTY_BODY_MM3 = 1e-3  # a body with less volume than this (a 0.1 mm cube) has nothing to print
+
+
+def without_empty_bodies(man: mf.Manifold) -> mf.Manifold:
+    """The solid without bodies that hold no volume, such as a sliver a cut leaves behind."""
+    pieces = man.decompose()
+    if len(pieces) < 2:
+        return man
+    kept = [p for p in pieces if abs(p.volume()) >= EMPTY_BODY_MM3]
+    return mf.Manifold.compose(kept) if kept and len(kept) < len(pieces) else man
+
+
+def tiles(solid: mf.Manifold, edges: tuple[np.ndarray, np.ndarray], deadline: Deadline | None = None
+          ) -> list[tuple[str, mf.Manifold]]:
     """Split the model along the tile edges build_site_solid used."""
     xs, ys = edges
     nx, ny = len(xs) - 1, len(ys) - 1
     if nx == ny == 1:
-        return [("site", solid)]
+        return [("site", without_empty_bodies(solid))]
     out = []
     for r in range(ny):
         for c in range(nx):
+            if deadline:
+                deadline.check()
             t = solid
             if c > 0:
                 t = t.trim_by_plane((1.0, 0.0, 0.0), float(xs[c]))
@@ -818,5 +861,5 @@ def tiles(solid: mf.Manifold, edges: tuple[np.ndarray, np.ndarray]) -> list[tupl
             if r < ny - 1:
                 t = t.trim_by_plane((0.0, -1.0, 0.0), -float(ys[r + 1]))
             if not t.is_empty():
-                out.append((f"site-r{r + 1}c{c + 1}", t))
+                out.append((f"site-r{r + 1}c{c + 1}", without_empty_bodies(t)))
     return out

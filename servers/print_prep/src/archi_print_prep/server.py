@@ -13,6 +13,7 @@ import time
 from typing import Annotated, Any, Callable, Literal
 
 import anyio
+from anyio.lowlevel import RunVar
 from mcp.server import MCPServer
 from mcp.server.apps import client_supports_apps
 from mcp.server.mcpserver import Context
@@ -20,7 +21,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
 
-from . import __version__, config, core, i18n, viewer
+from . import __version__, config, core, i18n, viewer, worker
 from .config import ArchiError
 from .jobs import append_log
 
@@ -227,26 +228,57 @@ def _shows_apps(ctx: Context | None) -> bool:
         return False
 
 
+KILL_GRACE_S = 10.0  # after a cancel, or past ARCHI_MAX_SECONDS, before a worker process is stopped outright
+_PARALLEL: RunVar[anyio.CapacityLimiter] = RunVar("archi_parallel")
+
+
+def _parallel() -> anyio.CapacityLimiter:
+    """Calls running at once, ARCHI_MAX_PARALLEL (2): each big site or model build can take gigabytes."""
+    try:
+        return _PARALLEL.get()
+    except LookupError:
+        limiter = anyio.CapacityLimiter(config.env_limits().max_parallel)
+        _PARALLEL.set(limiter)
+        return limiter
+
+
 async def _run(tool: str, args: dict[str, Any], fn: Callable[..., core.ToolOutput],
                model: type[BaseModel], ctx: Context | None = None) -> CallToolResult:
-    """Run a tool in a worker thread. While it works, send a progress update every HEARTBEAT_S so the client
-    keeps waiting; if the client cancels or gives up, the work stops at its next deadline check."""
+    """Run a tool in its own process (see worker.py), at most ARCHI_MAX_PARALLEL at once.
+
+    While it waits or works, send a progress update every HEARTBEAT_S so the client keeps waiting. If the client
+    cancels or gives up, the work stops at its next deadline check, and the process is stopped KILL_GRACE_S later if
+    it is still running, as it is when it overruns ARCHI_MAX_SECONDS inside one long native step. A function that a
+    process can't import by name (or ARCHI_WORKER=thread) runs in a thread of the server instead.
+    """
     start = time.monotonic()
     log_job = args.get("job_id")
+    limits = config.env_limits()
+    isolated = limits.worker == "process" and worker.importable(fn)
+    hard_limit = limits.max_seconds + KILL_GRACE_S
+    overrun = (f"{tool} took longer than {limits.max_seconds:.0f} s and was stopped inside a step that can't be "
+               "interrupted. Use a smaller area or scale, leave out buildings, or raise ARCHI_MAX_SECONDS.")
     cancel = threading.Event()
     done = anyio.Event()
     result: dict[str, Any] = {}
+    state: dict[str, Any] = {"since": None, "child": None}
 
-    def work() -> core.ToolOutput:
+    def in_thread() -> core.ToolOutput:
         config.set_cancel_event(cancel)
         try:
             return fn(**args)
         finally:
             config.set_cancel_event(None)
 
-    async def worker() -> None:
+    async def work() -> None:
         try:
-            result["out"] = await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
+            async with _parallel():
+                state["since"] = time.monotonic()
+                if isolated:
+                    state["child"] = child = worker.Child(fn, args)
+                    result["out"] = await anyio.to_thread.run_sync(child.result, abandon_on_cancel=True)
+                else:
+                    result["out"] = await anyio.to_thread.run_sync(in_thread, abandon_on_cancel=True)
         except Exception as exc:  # noqa: BLE001 - reported below
             result["exc"] = exc
         finally:
@@ -254,18 +286,28 @@ async def _run(tool: str, args: dict[str, Any], fn: Callable[..., core.ToolOutpu
 
     try:
         async with anyio.create_task_group() as tg:
-            tg.start_soon(worker)
+            tg.start_soon(work)
             while not done.is_set():
                 with anyio.move_on_after(HEARTBEAT_S):
                     await done.wait()
-                if not done.is_set() and ctx is not None:
-                    seconds = time.monotonic() - start
+                if done.is_set():
+                    break
+                now = time.monotonic()
+                child = state["child"]
+                if child is not None and now - state["since"] > hard_limit:
+                    child.kill(overrun)  # the call then ends with this error
+                if ctx is not None:
+                    seconds = now - start
+                    message = (f"{tool}: working, {now - state['since']:.0f} s" if state["since"] is not None
+                               else f"{tool}: waiting for another call to finish, {seconds:.0f} s")
                     try:
-                        await ctx.report_progress(seconds, message=f"{tool}: working, {seconds:.0f} s")
+                        await ctx.report_progress(seconds, message=message)
                     except Exception:  # noqa: BLE001 - a lost update must not stop the work
                         pass
     finally:
         cancel.set()  # stops a cancelled call at its next deadline check; harmless after a normal finish
+        if state["child"] is not None:
+            state["child"].stop(KILL_GRACE_S, f"{tool} was stopped because the call was cancelled.")
     exc = result.get("exc")
     if isinstance(exc, ArchiError):
         append_log(log_job, {"tool": tool, "args": args, "ok": False, "error": str(exc),
@@ -274,7 +316,8 @@ async def _run(tool: str, args: dict[str, Any], fn: Callable[..., core.ToolOutpu
     if exc is not None:  # report, don't crash the server
         append_log(log_job, {"tool": tool, "args": args, "ok": False, "error": repr(exc),
                              "seconds": round(time.monotonic() - start, 2)})
-        raise ToolError(f"{tool} failed unexpectedly ({type(exc).__name__}: {exc}). "
+        kind = exc.type_name if isinstance(exc, worker.WorkerError) else type(exc).__name__
+        raise ToolError(f"{tool} failed unexpectedly ({kind}: {exc}). "
                         "This is a bug in archi-print-prep; the call is logged in the jobs folder.") from exc
     out = result["out"]
     structured = model.model_validate(out.data).model_dump(mode="json")
@@ -458,7 +501,7 @@ async def fetch_site_data(
                                                description="[easting, northing] in EPSG:2180")] = None,
     bbox: Annotated[list[float] | None, Field(min_length=4, max_length=4,
                                               description="[min_e, min_n, max_e, max_n] in EPSG:2180")] = None,
-    size_m: Annotated[float | None, Field(ge=20, le=1500, description=(
+    size_m: Annotated[float | None, Field(ge=20, le=config.env_limits().max_side_m, description=(
         "Side of a square area centred on the point, address or parcel (a side, not a radius: '200 m around' "
         "each way is 400). Default: the parcel plus margin_m when the point or address lies in a parcel, "
         "otherwise a 120 m square (one 1:500 tile)"))] = None,
@@ -502,20 +545,29 @@ async def build_site(
         "streets (default): road parcels 0.2 mm deep with carriageways 0.6 mm deep inside, footpaths at 1:1000 "
         "and larger; engraved: carriageways only, 0.6 mm; raised: carriageways as raised strips; none"))] = "streets",
     mark_parcel: Annotated[bool, Field(description="Engrave the plot boundary as a 1 mm groove")] = True,
-    base_mm: Annotated[float, Field(ge=1, le=20, description="Base thickness under the lowest terrain")] = 3.0,
+    base_mm: Annotated[float, Field(ge=1, le=20, description=(
+        "Base thickness under the lowest terrain, or under datum_h when given"))] = 3.0,
     bridges: Annotated[bool, Field(description=(
         "Bridges and viaducts as decks over the road, rail or river below, with piers where a span is too long "
         "to print without supports or a tile seam cuts a deck (default). False leaves the gap the bare-ground "
         "elevation model has under them"))] = True,
+    datum_h: Annotated[float | None, Field(ge=-100, le=3000, description=(
+        "For a grid of jobs that must meet flush: a height in metres (PL-KRON86-NH) at or below every job's "
+        "lowest ground, the same in every job, usually the lowest terrain min_h of them all. The base's top and "
+        "the contour levels count from it. Give the same scale, terrain, contour_interval_m, "
+        "vertical_exaggeration and base_mm to every job. Default: each job counts from its own lowest point"))
+    ] = None,
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, BuildSiteOut]:
     """Builds a printable site model from the job's 00-gis data: terrain in the chosen preset, buildings joined
     into blocks, streets and roads, bridges, plot boundary, on a base; split into tiles when larger than the bed.
-    Writes part STL files to 02-prep, readable by check_printability, render_preview and export_job."""
+    Writes part STL files to 02-prep, readable by check_printability, render_preview and export_job.
+    An area too big for one job (see ARCHI_MAX_SIDE_M and ARCHI_MAX_TILES) can be built as a grid of jobs with
+    the same datum_h."""
     args = {"job_id": job_id, "scale": scale, "printer_profile_id": printer_profile, "terrain": terrain,
             "contour_interval_m": contour_interval_m, "vertical_exaggeration": vertical_exaggeration,
             "buildings": buildings, "roads": roads, "mark_parcel": mark_parcel, "base_mm": base_mm,
-            "bridges": bridges}
+            "bridges": bridges, "datum_h": datum_h}
     from .site.tools import build_site as fn
 
     return await _run("build_site", args, fn, BuildSiteOut, ctx)

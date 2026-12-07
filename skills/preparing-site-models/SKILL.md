@@ -66,6 +66,13 @@ and the binding text is the plan resolution.
 6. Call `archi-print-prep:export_job`. It writes one 3MF per plate in the job's `02-prep/` folder. Slicing and
    printing follow printing-architectural-models (Creality Print by hand until the slicer server exists).
 
+## Areas bigger than one fetch
+One fetch covers at most 1500 m a side, and one build at most `scale_fit.max_tiles` tiles (the user can raise
+`ARCHI_MAX_SIDE_M` and `ARCHI_MAX_TILES`). For more, fetch a grid of jobs whose `bbox` edges meet, then build every
+job with the same scale, printer, terrain, `contour_interval_m` and `base_mm`, and `datum_h` set to the lowest
+`terrain.min_h` of all the jobs. Then the base, the ground and the contour steps meet flush from job to job.
+Without `datum_h` each job counts heights from its own lowest point, and neighbours don't line up.
+
 ## Site maps
 When the user wants a map rather than a model, or both, call `archi-print-prep:make_site_map` after step 1 (no
 build needed). It writes a PDF named after the sheet, such as `site-map-A3-1-2000.pdf` (true to scale when
