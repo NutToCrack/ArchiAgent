@@ -19,12 +19,30 @@ def to_trimesh(verts: np.ndarray, faces: np.ndarray, process: bool = True) -> tr
     return trimesh.Trimesh(vertices=np.asarray(verts, dtype=np.float64), faces=np.asarray(faces), process=process)
 
 
-def ray_distances(mesh: trimesh.Trimesh, origins: np.ndarray, directions: np.ndarray) -> np.ndarray:
-    """Distance to the first hit along each ray, inf where the ray escapes."""
+CUT_SIDE_MM = 0.02  # a hit this close to the part's bounding box side counts as on that side
+
+
+def ray_distances(mesh: trimesh.Trimesh, origins: np.ndarray, directions: np.ndarray,
+                  open_sides: bool = False) -> np.ndarray:
+    """Distance to the first hit along each ray, inf where the ray escapes.
+
+    open_sides: a hit on the part's vertical sides (its bounding box in x and y) is no hit, for a ray that does
+    not itself start on a side. For a tile of a site model those sides are cuts: the model goes on in the next
+    tile, so a ray from a face inside the tile that leaves through one has measured only how close the face is to
+    the cut, not a thin wall or a gap. A face on a side is measured as always (a fin lying on the edge is thin).
+    """
     dist = np.full(len(origins), np.inf)
     if len(origins) == 0:
         return dist
     locations, index_ray, _ = mesh.ray.intersects_location(origins, directions, multiple_hits=False)
+    if len(index_ray) and open_sides:
+        lo, hi = mesh.bounds[0][:2], mesh.bounds[1][:2]
+
+        def at_side(xy: np.ndarray) -> np.ndarray:
+            return (np.abs(xy - lo) < CUT_SIDE_MM).any(axis=1) | (np.abs(xy - hi) < CUT_SIDE_MM).any(axis=1)
+
+        leaves = at_side(locations[:, :2]) & ~at_side(origins[index_ray][:, :2])
+        locations, index_ray = locations[~leaves], index_ray[~leaves]
     if len(index_ray):
         d = np.linalg.norm(locations - origins[index_ray], axis=1)
         # several hits per ray can come back on some backends; keep the nearest
@@ -43,7 +61,7 @@ def sample_faces(mesh: trimesh.Trimesh, cap: int = RAY_SAMPLE_CAP, seed: int = 0
     return np.sort(rng.choice(n, size=cap, replace=False, p=p))
 
 
-def face_thickness(mesh: trimesh.Trimesh, faces: np.ndarray, eps: float) -> np.ndarray:
+def face_thickness(mesh: trimesh.Trimesh, faces: np.ndarray, eps: float, open_sides: bool = False) -> np.ndarray:
     """Through-thickness at each face: cast inward from the face centre to the opposite surface.
 
     Near-horizontal faces (tops, undersides, gently sloping terrain) are probed straight down or up:
@@ -56,14 +74,14 @@ def face_thickness(mesh: trimesh.Trimesh, faces: np.ndarray, eps: float) -> np.n
     directions[flat] = 0.0
     directions[flat, 2] = -np.sign(normals[flat, 2])
     origins = mesh.triangles_center[faces] + directions * eps
-    return ray_distances(mesh, origins, directions) + eps
+    return ray_distances(mesh, origins, directions, open_sides) + eps
 
 
-def face_gap(mesh: trimesh.Trimesh, faces: np.ndarray, eps: float) -> np.ndarray:
+def face_gap(mesh: trimesh.Trimesh, faces: np.ndarray, eps: float, open_sides: bool = False) -> np.ndarray:
     """Clear distance in front of each face: cast outward until the ray meets the model again."""
     normals = mesh.face_normals[faces]
     origins = mesh.triangles_center[faces] + normals * eps
-    return ray_distances(mesh, origins, normals) + eps
+    return ray_distances(mesh, origins, normals, open_sides) + eps
 
 
 def weighted_percentile(values: np.ndarray, weights: np.ndarray, q: float) -> float:

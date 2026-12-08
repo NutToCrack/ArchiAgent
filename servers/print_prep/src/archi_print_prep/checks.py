@@ -35,8 +35,8 @@ def check_part(mesh: trimesh.Trimesh, profile: dict[str, Any], fits_bed: bool, s
 
     idx = sample_faces(mesh)
     eps = 1e-4
-    thick = face_thickness(mesh, idx, eps)
-    gap = face_gap(mesh, idx, eps)
+    thick = face_thickness(mesh, idx, eps, open_sides=site)  # a tile's cut sides are not walls
+    gap = face_gap(mesh, idx, eps, open_sides=site)
     areas = mesh.area_faces[idx]
     finite_t = np.isfinite(thick)
     thin = finite_t & (thick < min_wall * 0.95)

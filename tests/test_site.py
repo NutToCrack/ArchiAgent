@@ -248,6 +248,30 @@ def test_check_advice_for_site_tiles_names_site_options():
     assert not any("thin_policy" in n for n in site["notes"]) and any("larger scale" in n for n in site["notes"])
 
 
+def test_a_tiles_cut_sides_are_not_walls_to_the_check():
+    """A slanted wall close to a seam sends its probe out through the cut side after a fraction of a millimetre.
+    On the glued model the wall goes on in the next tile, so a site tile must not read it as thin; a real thin
+    wall away from the cut still fails, and a building (not a tile) keeps its sides."""
+    import trimesh
+
+    from archi_print_prep import checks
+
+    prof = {"min_wall_mm": 0.8, "target_wall_mm": 1.2, "min_gap_mm": 0.5}
+    # a 0.5 mm wall turned 12 degrees off the seam at x = 0, cut by the seam: its faces' probes leave through x = 0
+    import manifold3d as mf
+
+    cut = (mf.Manifold.cube((0.5, 6.0, 10.0), center=True).rotate((0, 0, 12.0)).translate((0.0, 0.0, 5.0))
+           ^ mf.Manifold.cube((20.0, 20.0, 20.0)).translate((-20.0, -10.0, 0.0)))  # keep x < 0
+    m = cut.to_mesh()
+    wall = trimesh.Trimesh(m.vert_properties[:, :3], m.tri_verts, process=True)
+    tile, _ = checks.check_part(wall, prof, True, site=True)
+    whole, _ = checks.check_part(wall, prof, True)
+    assert tile["thin_area_mm2"] < whole["thin_area_mm2"]
+    fin = trimesh.creation.box(extents=[10.0, 0.5, 10.0])
+    fin.apply_translation([0, 0, 5.0])
+    assert checks.check_part(fin, prof, True, site=True)[0]["status"] == "fail"  # thin in the middle: still thin
+
+
 def test_terrain_filters_treat_seams_as_edges():
     from archi_print_prep.site.build import _open_at_edges, _per_tile
 
