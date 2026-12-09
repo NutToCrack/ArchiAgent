@@ -45,6 +45,7 @@ tools do the work:
   - streets in two levels: road parcels 0.2 mm deep, carriageways 0.6 mm deep inside them, with rounded kerb
     corners; footpaths 0.2 mm at 1:1000 and larger (`roads`: `streets`, `engraved`, `raised` or `none`);
   - the plot boundary is a 1 mm groove;
+  - bridges and viaducts stand over the roads and railways they cross (`bridges`, on by default);
   - the model sits on a base;
   - it's split into tiles when bigger than the bed.
 
@@ -56,8 +57,8 @@ tools do the work:
 
   | File | Contents | Opens in |
   |---|---|---|
-  | `site.ifc` | Georeferenced terrain, road surfaces, context buildings and plot outline | Revit, Archicad, FreeCAD, Bonsai |
-  | `site.dxf` | 3D faces by layer, with the plot as a 3D polyline | Revit, Archicad, AutoCAD |
+  | `site.ifc` | Georeferenced terrain, road surfaces, bridge decks, context buildings and plot outline | Revit, Archicad, FreeCAD, Bonsai |
+  | `site.dxf` | 3D faces by layer (bridge decks on `BRIDGES`), with the plot as a 3D polyline | Revit, Archicad, AutoCAD |
   | `site.obj` | Grouped meshes | Blender, Rhino, SketchUp |
   | `terrain-points.csv` | Terrain points | Revit Toposolid from points |
 
@@ -66,7 +67,7 @@ tools do the work:
   and a PNG preview per page. Drawing another sheet keeps the ones before. The scale is the largest standard
   one at which the area fits the sheet, or the one you ask for.
   - **Site plan:** terrain shading and contours, every parcel with its number, road parcels and carriageways,
-    paths and railways, buildings, green areas and water, the plot in red, grid crosses in PL-1992.
+    paths and railways, bridges and viaducts, buildings, green areas and water, the plot in red, grid crosses in PL-1992.
   - **Zoning:** one page per plan kind found over the area (local plans, general plan or its draft), in the
     plans' own colours, with parcels and buildings on top. The legend lists the plans with their resolutions,
     the zones present, and the plot's limits.
@@ -85,7 +86,14 @@ How it's built:
   junctions and roundabouts as drawn over aerial photos, and paths, bridges and tunnels. Each carriageway takes
   its measured width from a BDOT10k carriageway running along it within 8 m, or a width for its road class.
   Junction corners get a 4 m kerb radius. Road parcels from the land register give the street between plots,
-  with its real corner splays. Bridges, tunnels, driveways and parking aisles aren't engraved.
+  with its real corner splays. Tunnels, driveways and parking aisles aren't engraved.
+- **Bridges and viaducts:** the elevation model is bare ground, so a bridge leaves a gap where its deck was.
+  OpenStreetMap's bridges become decks bent between the road heights at their two ends (the abutments). A deck
+  is about 1.5 m deep at real size, and never thinner than 1 mm or the minimum wall. A deck that lies on the
+  ground, such as an embankment the elevation model keeps, stays an ordinary road. Piers stand where a span
+  would be longer than 40 mm, moved off the roads and railways beneath, and wherever a tile seam or the model's
+  edge cuts a deck in the air, so every tile prints as one piece. The piers are Archi's, not the real
+  supports.
 - **Tile seams:** placed before anything is built. A building that crosses a seam by less than a wall is
   trimmed back from it. Where a wall crosses a seam at an angle, the building ends square to the seam instead
   of in a thin wedge. The terrain gets the same rule along each tile's edges, after the other filters so none
@@ -95,6 +103,8 @@ Known limits:
 
 - LoD1 has one flat roof per building.
 - Tiles have no alignment pins.
+- A tile seam across a bridge over a road puts the piers that hold the cut ends on that road.
+- Bridge decks run straight from one abutment to the other, with no crest.
 - In dense areas a few tiles can keep 2–4 mm² of surface just under the minimum wall near a seam, enough
   for `check_printability` to mark them red. The other tiles stay under its 2 mm² limit.
 - Poland only, 20–1500 m per side.
@@ -444,6 +454,9 @@ waiting. A call Claude cancels stops at its next check instead of running on.
   can't be read.
 - Beyond the spec: every parcel around the plot (EGiB), zoning (local and general plans) and `make_site_map`,
   which draws the site plan and zoning maps the plan's glance page (C1) asked for.
+- Bridges and viaducts come from OpenStreetMap, over terrain from the elevation model, which is bare ground. The
+  spec names only the elevation model for terrain, and without the bridges a road over a motorway ended at a
+  gap.
 - Results show in the chat through an MCP App (the `io.modelcontextprotocol/ui` extension), not A2UI. A2UI
   reaches Claude only through MCP Apps anyway, and there it would need a renderer bundle and the model to write
   the interface as JSON (more output tokens); the viewer is a fixed page the server ships.

@@ -89,6 +89,44 @@ def test_parse_bdot10k_roads(tmp_path):
     assert by_id["R3"].width_source == "class default"
 
 
+@pytest.mark.parametrize("limit", [1000, 300])
+def test_every_terrain_point_gets_its_own_height(monkeypatch, limit):
+    """The height service lists points past its limit without a height; none may be filled from a neighbour."""
+
+    def service(url, data=None, **_):
+        pts = [p.split() for p in data["list"].split(",")]
+        return ",".join(f"{n} {e} {100 + float(n) % 1000 + float(e) % 1000 / 1000:.3f}" if i < limit else f"{n} {e}"
+                        for i, (n, e) in enumerate(pts)).encode()
+
+    monkeypatch.setattr(services, "_request", service)
+    es, ns, grid = services.terrain_grid((1000.0, 2000.0, 1060.5, 2050.5), 1.0, Deadline(30, "test"))
+    assert grid.shape == (51, 61)  # 3,111 points: four requests, each answered at most `limit` heights
+    expected = 100 + (ns[:, None] % 1000) + (es[None, :] % 1000) / 1000
+    assert np.allclose(grid, expected, atol=1e-3)
+
+
+def test_terrain_from_the_old_fetch_asks_for_a_refetch(jobs):
+    """Terrain fetched before the 1000-point requests was mostly copied from neighbours: the build, the map and
+    the CAD export say so, and a job fetched since says nothing."""
+    import json
+
+    from archi_print_prep.site.sitemap import make_site_map
+    from archi_print_prep.site.tools import export_site_model
+
+    job = "site-synthetic-stale000"
+    gis = write_site(jobs / job)
+    data = build_site(job, 1000, "creality-k2-0.4", terrain="flat").data
+    assert not any("layers" in i for i in data["issues"])
+    sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
+    del sources["terrain"]["points_per_request"]
+    (gis / "sources.json").write_text(json.dumps(sources), encoding="utf-8")
+    stale = build_site(job, 1000, "creality-k2-0.4", terrain="flat").data["issues"][0]
+    assert 'layers ["terrain"]' in stale
+    assert stale in make_site_map(job, pages=["plan"]).data["issues"]
+    out = export_site_model(job, ["csv"])
+    assert out.data["issues"] == [stale] and stale in out.summary
+
+
 @pytest.fixture(scope="module")
 def site_job(jobs):
     job = "site-synthetic-00000000"

@@ -8,6 +8,8 @@ Two techniques, each used where it is robust:
   and slivers, a closing with a disk the size of the minimum gap fills grooves too tight to print.
 - Buildings are vector prisms with true vertical walls: footprints merged in 2D into blocks, one prism
   per roof height within each group of touching buildings, unioned onto the terrain.
+- Bridges are vector decks across the gap the elevation model leaves under them, at the height of the road
+  where it reaches their ends, with piers where a print needs them (see bridges.py).
 
 Model frame: x = (E - E0) * k, y = (N - N0) * k, with (E0, N0) the centre of the area and
 k = 1000 / scale millimetres per metre. Terrain height H maps to
@@ -22,12 +24,15 @@ from typing import Any
 
 import manifold3d as mf
 import numpy as np
+import shapely
 from PIL import Image, ImageDraw
 from scipy import ndimage
 from scipy.interpolate import RegularGridInterpolator
+from shapely.geometry import LineString
 
 from ..config import ArchiError, Deadline
 from ..i18n import tr
+from . import bridges as bridge_shapes
 from . import roads as road_shapes
 
 LAYER_MM = 0.2
@@ -41,6 +46,14 @@ SIMPLIFY_MM = 0.02  # flat roofs and terraces collapse to a few triangles; nothi
 TERRAIN_PRESETS = ("flat", "minimal", "contour", "exact")
 SMOOTHING_M = {"contour": 2.0, "minimal": 4.0, "exact": 0.7}  # Gaussian sigma on the ground, per preset
 ROAD_MODES = ("streets", "engraved", "raised", "none")
+DECK_MIN_MM = 1.0  # a deck is never thinner, five layers: stiff enough to bridge a span
+PIER_M = 1.2  # a pier's thickness along the deck; never thinner than 1.5 minimum walls
+MAX_SPAN_MM = 40.0  # longest deck span left without a pier: most printers bridge this without supports
+# Terraces, streets and road grooves all lie on whole layers. A deck's top half a layer above the road, and a
+# deck of whole layers, never lie flush with any of them: faces that nearly coincide leave vertices a few
+# nanometres apart, which the STL's 32-bit floats merge into a tile that is no longer closed.
+DECK_LIFT_MM = LAYER_MM / 2
+PIER_INSET_MM = 0.02  # a pier's sides stay this far inside the deck's, so no faces coincide
 
 
 @dataclass
@@ -63,6 +76,7 @@ class SiteOptions:
     vertical_exaggeration: float = 1.0
     buildings: bool = True
     roads: str = "streets"
+    bridges: bool = True
     mark_parcel: bool = True
     base_mm: float = 3.0
     min_wall_mm: float = 0.8
@@ -453,6 +467,164 @@ def _building_prisms(placed: list[tuple[mf.CrossSection, float]], area_in: mf.Cr
     return prisms, filled
 
 
+def deck_clearance(opts: SiteOptions) -> float:
+    """Under a deck, the ground fills up to it where the opening is lower than this, so what stays open under a
+    deck is never a slot too narrow to print; a deck that nowhere clears the ground by this much is no deck."""
+    return 2 * opts.min_gap_mm
+
+
+def deck_thickness(f: Frame, opts: SiteOptions) -> float:
+    return math.ceil(max(bridge_shapes.DECK_M * f.k, DECK_MIN_MM, opts.min_wall_mm) / LAYER_MM - 1e-9) * LAYER_MM
+
+
+def _deck_offset(kind: str, opts: SiteOptions) -> float:
+    """Where a deck's top sits against the ground at its ends: on the road surface as the model has it there,
+    lifted by DECK_LIFT_MM."""
+    if kind == "road":
+        road = {"streets": -ROAD_DEPTH_MM, "engraved": -ROAD_DEPTH_MM, "raised": ROAD_DEPTH_MM}.get(opts.roads, 0.0)
+    elif kind == "path" and opts.roads == "streets" and opts.scale <= PATH_MAX_SCALE:
+        road = -STREET_DEPTH_MM
+    else:
+        road = 0.0
+    return road + DECK_LIFT_MM
+
+
+def _decks(site: SiteInput, f: Frame, opts: SiteOptions, grid: Raster, ground: np.ndarray
+           ) -> tuple[list[tuple[bridge_shapes.Deck, float]], list[bridge_shapes.Deck], int]:
+    """Bridges as decks: (decks that clear the ground, with their top's offset; decks that don't; how many
+    were left out because the ground at all their ends lies outside the model).
+
+    A deck whose underside nowhere clears the ground by deck_clearance carries a way the elevation model already
+    has, as over a culvert, on a low viaduct the scan kept, or where the scan predates the bridge: that way is
+    engraved like any other.
+    """
+    levels = ("road", "rail") + (("path",) if opts.scale <= PATH_MAX_SCALE else ())
+    at = RegularGridInterpolator((grid.ys, grid.xs), ground, bounds_error=False, fill_value=np.nan)
+
+    def ground_at(p: np.ndarray) -> np.ndarray:
+        return at(np.column_stack([p[:, 1], p[:, 0]]))
+
+    thick = deck_thickness(f, opts)
+    real, low, unknown = [], [], 0
+    for d in bridge_shapes.find_decks(site.roads, levels, f.xy, f.k, ground_at):
+        if not d.known:
+            unknown += 1
+            continue
+        off = _deck_offset(d.kind, opts)
+        pts = np.vstack([bridge_shapes.sample_chain(c, 0.5)[1] for c in d.chains])
+        g = ground_at(pts)
+        ok = np.isfinite(g)
+        if ok.any() and float(np.max(d.top(pts[ok], off) - thick - g[ok])) >= deck_clearance(opts):
+            real.append((d, off))
+        else:
+            low.append(d)
+    return real, low, unknown
+
+
+def _bridge_solids(decks: list[tuple[bridge_shapes.Deck, float]], f: Frame, opts: SiteOptions, grid: Raster,
+                   z: np.ndarray, below: np.ndarray, edges: tuple[np.ndarray, np.ndarray],
+                   area_in: mf.CrossSection) -> tuple[np.ndarray, list[mf.Manifold], int, int]:
+    """Decks and piers as solids, and the ground with the gaps under the decks closed where too narrow to print.
+
+    Returns (ground, solids, decks built, piers). Decks are trimmed at the seams like buildings. Where the gap
+    between a deck and the ground under it is narrower than the minimum gap, near an abutment, the ground rises
+    into the deck. Piers (see bridges.pier_plan) stand where a seam or the model's edge cuts a deck in the air,
+    flush with the cut, and along spans longer than MAX_SPAN_MM, off the carriageways and tracks below (below:
+    how much of each pixel they cover) wherever there is room.
+    """
+    ex, ey = edges
+    x0, y0, x1, y1 = float(ex[0]), float(ey[0]), float(ex[-1]), float(ey[-1])
+    c = SEAM_CLEARANCE_MM
+    thick = deck_thickness(f, opts)
+    t = max(PIER_M * f.k, 1.5 * opts.min_wall_mm)
+    r = opts.min_wall_mm / 2
+    z = z.copy()
+    built = []
+    for d, off in decks:
+        cs = bridge_shapes.to_cross_section(d.outline) ^ area_in
+        cs = cs.offset(-r, mf.JoinType.Miter).offset(r, mf.JoinType.Square) ^ area_in
+        cs = _trim_at_seams(cs, ex[1:-1], ey[1:-1], opts.min_wall_mm, (x0, y0, x1, y1))
+        if cs.is_empty() or cs.area() < opts.min_wall_mm ** 2:
+            continue
+        under = grid.coverage([np.asarray(q) for q in cs.to_polygons()]) > 0.5
+        rr, cc = np.nonzero(under)
+        bottom = np.full(z.shape, np.inf)
+        bottom[rr, cc] = d.top(np.column_stack([grid.xs[cc], grid.ys[rr]]), off) - thick
+        # the ground fills up into the deck where the opening is low, in a shape with no fin or slot under a wall
+        wall = _disk(grid.px(opts.min_wall_mm / 2))
+        low = ndimage.binary_closing(under & (bottom - z < deck_clearance(opts)), structure=wall) & under
+        low = ndimage.binary_opening(low, structure=wall) & (z < bottom + 0.4 * thick)
+        z[low] = bottom[low] + 0.4 * thick  # into the deck, clear of its faces and of the piers' tops
+        built.append((d, off, cs))
+
+    ground = RegularGridInterpolator((grid.ys, grid.xs), z, bounds_error=False, fill_value=np.nan)
+    taken = RegularGridInterpolator((grid.ys, grid.xs), below, method="nearest", bounds_error=False, fill_value=0.0)
+    solids: list[mf.Manifold] = []
+    piers = 0
+    big = 1e4
+    for d, off, cs in built:
+        def top(p: np.ndarray, d=d, off=off) -> np.ndarray:
+            return d.top(p, off)
+
+        solids.append(bridge_shapes.deck_solid(cs, top, thick, step=2.0))
+        feet: list[mf.CrossSection] = []
+        for chain, hw in zip(d.chains, d.half_width):
+            s, pts, tan = bridge_shapes.sample_chain(chain, min(0.5, t / 2))
+            g = ground(pts[:, ::-1])
+            up = np.isfinite(g) & (top(pts) - thick - g >= opts.min_gap_mm)
+            inside = (pts[:, 0] > x0 + c) & (pts[:, 0] < x1 - c) & (pts[:, 1] > y0 + c) & (pts[:, 1] < y1 - c)
+            col, row = np.searchsorted(ex, pts[:, 0]), np.searchsorted(ey, pts[:, 1])
+            piece = np.where(inside, row * (len(ex) + 1) + col, -1)
+            nrm = np.column_stack([-tan[:, 1], tan[:, 0]])
+            u, v = np.linspace(-hw, hw, 9), np.linspace(-t / 2, t / 2, 3)
+            probe = (pts[:, None, None, :] + nrm[:, None, None, :] * u[None, :, None, None]
+                     + tan[:, None, None, :] * v[None, None, :, None]).reshape(-1, 2)
+            free = taken(probe[:, ::-1]).reshape(len(pts), -1).max(axis=1) < 0.05
+            for k, why, nb in bridge_shapes.pier_plan(s, up, piece, free, MAX_SPAN_MM, t / 2 + c):
+                p = pts[k]
+                if why == "seam":
+                    # a wall under the cut end, flush with the seam or the model's edge it was cut at
+                    window = _rect(p[0] - 2 * hw - t, p[1] - 2 * hw - t, p[0] + 2 * hw + t, p[1] + 2 * hw + t)
+                    bands = []
+                    if col[k] != col[nb]:
+                        e = float(ex[col[k]] if pts[nb, 0] > p[0] else ex[col[k] - 1])
+                        bands.append(_rect(e - c - t, -big, e - c, big) if pts[nb, 0] > p[0]
+                                     else _rect(e + c, -big, e + c + t, big))
+                    if row[k] != row[nb]:
+                        e = float(ey[row[k]] if pts[nb, 1] > p[1] else ey[row[k] - 1])
+                        bands.append(_rect(-big, e - c - t, big, e - c) if pts[nb, 1] > p[1]
+                                     else _rect(-big, e + c, big, e + c + t))
+                    if not bands:  # left the model past a corner: fall back to a pier across the deck
+                        bands = [mf.CrossSection([np.array([p - tan[k] * t / 2 - nrm[k] * 2 * hw,
+                                                            p + tan[k] * t / 2 - nrm[k] * 2 * hw,
+                                                            p + tan[k] * t / 2 + nrm[k] * 2 * hw,
+                                                            p - tan[k] * t / 2 + nrm[k] * 2 * hw])])]
+                    foot = mf.CrossSection.batch_boolean(bands, mf.OpType.Add) ^ window
+                else:
+                    foot = mf.CrossSection([np.array([p - tan[k] * t / 2 - nrm[k] * 1.5 * hw,
+                                                      p + tan[k] * t / 2 - nrm[k] * 1.5 * hw,
+                                                      p + tan[k] * t / 2 + nrm[k] * 1.5 * hw,
+                                                      p - tan[k] * t / 2 + nrm[k] * 1.5 * hw])])
+                    ci, ri = int(np.clip(col[k], 1, len(ex) - 1)), int(np.clip(row[k], 1, len(ey) - 1))
+                    foot = foot ^ _rect(ex[ci - 1] + c, ey[ri - 1] + c, ex[ci] - c, ey[ri] - c)
+                foot = _open(foot ^ cs, r)
+                if not foot.is_empty() and foot.area() >= opts.min_wall_mm ** 2:
+                    feet.append(foot)
+        # piers that touch (where a deck crosses two seams at a corner, or chains meet) become one
+        if not feet:
+            continue
+        for foot in mf.CrossSection.batch_boolean(feet, mf.OpType.Add).decompose():
+            foot = foot.offset(-PIER_INSET_MM, mf.JoinType.Miter)
+            if foot.is_empty():
+                continue
+            q = np.vstack([np.asarray(x) for x in foot.to_polygons()])
+            height = float(np.min(top(q))) - 0.4 * thick - f.base / 2  # into the deck, above the raised ground
+            if height > 0:
+                solids.append(foot.extrude(height).translate([0.0, 0.0, f.base / 2]))
+                piers += 1
+    return z, solids, len(built), piers
+
+
 def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max_triangles: int | None = None
                      ) -> tuple[mf.Manifold, Frame, TerrainInfo, dict[str, Any], tuple[np.ndarray, np.ndarray]]:
     """The whole site as one closed solid, and the tile edges to cut it along (see tiles).
@@ -479,7 +651,8 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     info = TerrainInfo(opts.terrain, round(h_min, 2), round(h_max, 2), round(relief, 2),
                        pixel_mm=round(grid.res, 3))
     counts: dict[str, Any] = {"buildings": 0, "buildings_skipped": 0, "roads": 0, "street_parcels": 0,
-                              "parcel_marked": False}
+                              "parcel_marked": False, "bridges": 0, "bridge_piers": 0, "bridges_on_ground": 0,
+                              "bridges_left_out": 0}
 
     # 1. terrain
     if opts.terrain == "flat" or relief < LAYER_MM:
@@ -534,6 +707,11 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     clear = ndimage.uniform_filter(
         (~ndimage.binary_dilation(built, structure=_disk(grid.px(opts.min_gap_mm)))).astype(np.float32), size=3)
 
+    # 2b. bridges: decks where they clear the ground; the others carry roads the ground already has
+    decks, low, unknown = _decks(site, f, opts, grid, ground) if opts.bridges and site.roads else ([], [], 0)
+    ground_roads = site.roads + [dict(site.roads[i], brunnel="") for d in low for i in d.roads]
+    counts["bridges_on_ground"], counts["bridges_left_out"] = len(low), unknown
+
     # 3. street space, carriageways, paths and the plot boundary on the raster, kept clear of buildings
     roads = streets = walks = np.zeros(z.shape, dtype=np.float32)
     near = (site.bbox[0] - 20, site.bbox[1] - 20, site.bbox[2] + 20, site.bbox[3] + 20)
@@ -543,10 +721,10 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
         return grid.coverage([f.xy(r) for r in outer], [f.xy(r) for r in holes]) * clear
 
     if opts.roads != "none" and site.roads:
-        roads = draw(road_shapes.carriageways(site.roads))
-        counts["roads"] = sum(road_shapes.engraved(r) for r in site.roads)
+        roads = draw(road_shapes.carriageways(ground_roads))
+        counts["roads"] = sum(road_shapes.engraved(r) for r in ground_roads)
         if opts.roads == "streets" and opts.scale <= PATH_MAX_SCALE:
-            walks = draw(road_shapes.paths(site.roads))
+            walks = draw(road_shapes.paths(ground_roads))
     if opts.roads == "streets" and site.land_parcels:
         streets = draw(road_shapes.street_space(site.land_parcels))
         counts["street_parcels"] = sum(road_shapes.is_road_parcel(p.get("uses", [])) for p in site.land_parcels)
@@ -573,6 +751,17 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     removed, filled = removed_px * grid.res ** 2, filled_px * grid.res ** 2
     deadline.check()
 
+    # 4b. bridges: decks and piers; the ground rises into a deck where the gap under it is too narrow to print
+    bridge_solids: list[mf.Manifold] = []
+    if decks:
+        below = roads if opts.roads != "none" else draw(road_shapes.carriageways(ground_roads))
+        rails = road_shapes.path_lines(site.roads, "rail", bridges=False)
+        if rails:
+            below = np.maximum(below, draw(shapely.union_all([LineString(x).buffer(2.5) for x in rails])))
+        z, bridge_solids, counts["bridges"], counts["bridge_piers"] = _bridge_solids(
+            decks, f, opts, grid, z, below, edges, area_in)
+        deadline.check()
+
     # 5. mesh the terrain, add the buildings
     # A cut exactly through a row of grid points can leave vertices a few nanometres apart where a groove crosses
     # the seam; STL keeps 32-bit floats, so reading the tile back merged them into a pinch (not watertight,
@@ -582,15 +771,16 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     mesh_ys[rows[1:-1]] -= SEAM_NUDGE_MM
     solid = _heightfield(mesh_xs, mesh_ys, z).simplify(SIMPLIFY_MM)
     prisms, gaps_closed = _building_prisms(placed, area_in, opts.min_gap_mm, f.base / 2, deadline)
+    prisms += bridge_solids
     if prisms:
         deadline.check()
         # the union runs in one native call that no deadline can interrupt: refuse one that is too big
         triangles = sum(p.num_tri() for p in prisms)
         if max_triangles and triangles > max_triangles:
             raise ArchiError(
-                f"The {len(placed)} buildings would need {triangles:,} triangles, more than the "
-                f"{max_triangles:,} Archi joins in one go. Use a smaller area or a smaller scale (a larger "
-                "denominator), leave buildings out, or raise ARCHI_MAX_TRIANGLES.")
+                f"The {len(placed)} buildings and {counts['bridges']} bridges would need {triangles:,} triangles, "
+                f"more than the {max_triangles:,} Archi joins in one go. Use a smaller area or a smaller scale (a "
+                "larger denominator), leave buildings or bridges out, or raise ARCHI_MAX_TRIANGLES.")
         solid = mf.Manifold.batch_boolean([solid, *prisms], mf.OpType.Add)
         pieces = solid.decompose()
         if len(pieces) > 1:

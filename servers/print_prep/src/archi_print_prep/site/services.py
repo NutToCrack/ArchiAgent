@@ -25,6 +25,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,7 +43,10 @@ NMT_POINTS = "https://services.gugik.gov.pl/nmt/"
 BUILDINGS_WMS = "https://integracja.gugik.gov.pl/cgi-bin/ModeleBudynkow3D"
 BUILDINGS_BASE = "https://integracja.gugik.gov.pl/Budynki3D/"
 EGIB_WFS = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza"
-POINTS_PER_REQUEST = 10_000
+# The height service answers at most 1,000 heights per request (checked December 2026): past that it lists the
+# points without a height. Larger requests left nine points in ten to be filled from a neighbour.
+POINTS_PER_REQUEST = 1000
+NMT_WORKERS = 4  # requests in flight at once; one takes 2-3 s, so a 400 x 400 m grid at 1 m takes about 2 min
 CACHE_DAYS = 180
 WFS_PAGE = 1000  # the most the parcel service returns in one answer
 WFS_MAX_PAGES = 30
@@ -203,6 +207,33 @@ def geocode(address: str) -> tuple[float, float, str]:
 # ----------------------------------------------------------------------------- terrain
 
 
+def _heights(pts: np.ndarray, deadline: Deadline, depth: int = 0) -> np.ndarray:
+    """Heights at points (northing, easting) from the height service, NaN where it gives none."""
+    vals = np.full(len(pts), np.nan)
+    for attempt in range(3):
+        deadline.check()
+        listing = ",".join(f"{n:.2f} {e:.2f}" for n, e in pts)
+        text = _request(NMT_POINTS, {"request": "GetHByPointList", "list": listing}, timeout=90).decode()
+        vals[:] = np.nan
+        for i, item in enumerate(text.strip().split(",")[: len(pts)]):
+            parts = item.split()
+            if len(parts) >= 3:
+                try:
+                    vals[i] = float(parts[2])
+                except ValueError:
+                    pass
+        # the service sometimes answers a whole batch with 0.0 when it is busy; ask again
+        if np.nanmax(np.abs(vals), initial=0.0) > 0 or attempt == 2:
+            break
+        time.sleep(2.0)
+    # points past the service's limit come back without a height: should the limit drop below
+    # POINTS_PER_REQUEST, ask again for the rest, a request at a time
+    missing = ~np.isfinite(vals) | (vals == 0.0)
+    if missing.any() and not missing.all() and depth < 20:
+        vals[missing] = _heights(pts[missing], deadline, depth + 1)
+    return vals
+
+
 def terrain_grid(bbox: tuple[float, float, float, float], resolution: float, deadline: Deadline
                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Sample terrain heights on a regular grid. Returns (eastings, northings, heights[rows=north, cols=east])."""
@@ -212,25 +243,18 @@ def terrain_grid(bbox: tuple[float, float, float, float], resolution: float, dea
     ee, nn = np.meshgrid(es, ns)
     pts = np.column_stack([nn.ravel(), ee.ravel()])  # the service wants northing first
     heights = np.full(len(pts), np.nan)
-    for start in range(0, len(pts), POINTS_PER_REQUEST):
-        deadline.check()
-        chunk = pts[start:start + POINTS_PER_REQUEST]
-        for attempt in range(3):
-            listing = ",".join(f"{n:.2f} {e:.2f}" for n, e in chunk)
-            text = _request(NMT_POINTS, {"request": "GetHByPointList", "list": listing}, timeout=90).decode()
-            vals = np.full(len(chunk), np.nan)
-            for i, item in enumerate(text.strip().split(",")[: len(chunk)]):
-                parts = item.split()
-                if len(parts) >= 3:
-                    try:
-                        vals[i] = float(parts[2])
-                    except ValueError:
-                        pass
-            # the service sometimes answers a whole batch with 0.0 when it is busy; ask again
-            if np.nanmax(np.abs(vals), initial=0.0) > 0 or attempt == 2:
-                break
-            time.sleep(2.0)
-        heights[start:start + len(chunk)] = vals
+    starts = range(0, len(pts), POINTS_PER_REQUEST)
+    with ThreadPoolExecutor(NMT_WORKERS) as pool:
+        jobs = {pool.submit(_heights, pts[s:s + POINTS_PER_REQUEST], deadline): s for s in starts}
+        try:
+            for done in as_completed(jobs):
+                deadline.check()
+                s = jobs[done]
+                heights[s:s + POINTS_PER_REQUEST] = done.result()
+        except BaseException:
+            for j in jobs:
+                j.cancel()
+            raise
     grid = heights.reshape(len(ns), len(es))
     bad = ~np.isfinite(grid) | (grid == 0.0)
     if bad.all():

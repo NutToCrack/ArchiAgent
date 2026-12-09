@@ -444,6 +444,7 @@ class BuildSiteOut(BaseModel):
     terrain: dict[str, Any]
     buildings: int
     roads: int
+    bridges: int = Field(0, description="Bridge decks spanning the gaps the elevation model leaves under them")
     parcel_marked: bool
     issues: list[str]
     report_path: str
@@ -502,14 +503,19 @@ async def build_site(
         "and larger; engraved: carriageways only, 0.6 mm; raised: carriageways as raised strips; none"))] = "streets",
     mark_parcel: Annotated[bool, Field(description="Engrave the plot boundary as a 1 mm groove")] = True,
     base_mm: Annotated[float, Field(ge=1, le=20, description="Base thickness under the lowest terrain")] = 3.0,
+    bridges: Annotated[bool, Field(description=(
+        "Bridges and viaducts as decks over the road, rail or river below, with piers where a span is too long "
+        "to print without supports or a tile seam cuts a deck (default). False leaves the gap the bare-ground "
+        "elevation model has under them"))] = True,
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, BuildSiteOut]:
     """Builds a printable site model from the job's 00-gis data: terrain in the chosen preset, buildings joined
-    into blocks, streets and roads, plot boundary, on a base; split into tiles when larger than the bed.
+    into blocks, streets and roads, bridges, plot boundary, on a base; split into tiles when larger than the bed.
     Writes part STL files to 02-prep, readable by check_printability, render_preview and export_job."""
     args = {"job_id": job_id, "scale": scale, "printer_profile_id": printer_profile, "terrain": terrain,
             "contour_interval_m": contour_interval_m, "vertical_exaggeration": vertical_exaggeration,
-            "buildings": buildings, "roads": roads, "mark_parcel": mark_parcel, "base_mm": base_mm}
+            "buildings": buildings, "roads": roads, "mark_parcel": mark_parcel, "base_mm": base_mm,
+            "bridges": bridges}
     from .site.tools import build_site as fn
 
     return await _run("build_site", args, fn, BuildSiteOut, ctx)
@@ -567,9 +573,11 @@ class ExportSiteOut(BaseModel):
     terrain_resolution_m: float
     terrain_triangles: int
     road_triangles: int
+    bridge_decks: int = Field(0, description="Bridge and viaduct decks over the gaps the bare-ground terrain leaves")
     buildings: int
     plot_outlines: int
     ifc_elements: dict[str, int] | None = None
+    issues: list[str] = Field(default_factory=list)
 
 
 @mcp.tool(name="export_site_model", title="Export a site for Revit, Archicad and others", annotations=WRITES_NEW)
@@ -579,8 +587,8 @@ async def export_site_model(
         description="Files to write. Default: all four")] = None,
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, ExportSiteOut]:
-    """Writes the site at real size, in metres, for design software: terrain, road surfaces, context buildings
-    and the plot outline. IFC4 (georeferenced, for Revit, Archicad, FreeCAD, Bonsai), DXF with 3D faces, OBJ,
+    """Writes the site at real size, in metres, for design software: terrain, road surfaces, bridge and viaduct
+    decks, context buildings and the plot outline. IFC4 (georeferenced, for Revit, Archicad, FreeCAD, Bonsai), DXF with 3D faces, OBJ,
     and a CSV of terrain points. Local origin at the area centre; the EPSG:2180 offset is in the IFC and in
     README.txt. Writes into the job's cad/ folder. Runs offline from 00-gis."""
     from .site.tools import export_site_model as fn

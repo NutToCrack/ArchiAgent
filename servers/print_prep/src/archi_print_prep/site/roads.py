@@ -117,7 +117,8 @@ def from_osm(osm_roads: list[dict[str, Any]], bdot: list[Any] | None = None) -> 
                         name = max(set(found_names), key=found_names.count)
         out.append({"id": f"osm-{i}", "source": "osm", "kind": cls, "level": level,
                     "subclass": r.get("subclass", ""), "service": r.get("service", ""),
-                    "brunnel": r.get("brunnel", ""), "oneway": oneway, "surface": r.get("surface", ""),
+                    "brunnel": r.get("brunnel", ""), **({"layer": r["layer"]} if r.get("layer") else {}),
+                    "oneway": oneway, "surface": r.get("surface", ""),
                     "name": name, "width_m": width, "width_source": source,
                     "line": np.round(line, 3).tolist()})
     return out

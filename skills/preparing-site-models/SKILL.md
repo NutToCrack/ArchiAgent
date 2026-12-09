@@ -59,6 +59,9 @@ and the binding text is the plan resolution.
    - Thin spots of a few mm² at sharp building corners or along tile seams are typical for site models; say where
      they are and let the user decide.
    - Gaps narrower than the printer can print are filled automatically; the build reports how much.
+   - Bridges and viaducts: the build reports the decks and the piers it placed. Say the piers are Archi's, for
+     printing, not the real supports. A user who wants the bare ground (a terrain study) gets it with
+     `bridges=false`.
 5. **GATE 2.** If the user only wanted to look, stop here: the previews are the result. To print, ask for approval.
 6. Call `archi-print-prep:export_job`. It writes one 3MF per plate in the job's `02-prep/` folder. Slicing and
    printing follow printing-architectural-models (Creality Print by hand until the slicer server exists).
@@ -81,7 +84,7 @@ When the user wants the site to model on, not to print, call `archi-print-prep:e
 (no build needed). It writes the job's `cad/` folder at real size in metres, local origin at the area centre:
 - `site.ifc`: terrain, road surfaces, context buildings, plot outline; georeferenced (EPSG:2180). Revit: Link IFC.
   Archicad: Open or Merge.
-- `site.dxf`: 3D faces on layers TERRAIN, ROADS, BUILDINGS and the plot as a 3D polyline (layer PLOT). Use it for
+- `site.dxf`: 3D faces on layers TERRAIN, ROADS, BRIDGES, BUILDINGS and the plot as a 3D polyline (layer PLOT). Use it for
   setbacks: some programs skip IFC annotations.
 - `site.obj`: Blender, Rhino, SketchUp, FreeCAD (z up).
 - `terrain-points.csv`: x, y, z points for terrain tools that build from survey points (Revit Toposolid).
@@ -95,7 +98,8 @@ Tell the user the origin offset from the result, and that `README.txt` in the fo
 - Reuse the job: `build_site` and `make_site_map` run offline from `00-gis/` and are cheap to repeat with other
   options. To refresh one layer, call `fetch_site_data` again with the same location and `layers=["roads"]` (for
   example). Jobs fetched before parcels and zoning existed need `layers=["roads", "parcels", "landcover",
-  "zoning"]` for streets and maps.
+  "zoning"]` for streets and maps. If build_site, make_site_map or export_site_model warns that the terrain came
+  from an older Archi (blocky steps), refetch it with `layers=["terrain"]` before building again.
 - Never start a print without an explicit yes in this conversation.
 - Data, accuracy and limits: [references/site-data.md](references/site-data.md).
 - In apps that show MCP Apps (Claude desktop, claude.ai), the results of build_site, check_printability, render_preview, make_site_map and export_job also open the Archi

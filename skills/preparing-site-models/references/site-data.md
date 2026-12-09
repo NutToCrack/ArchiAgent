@@ -5,7 +5,7 @@ All data is free for any use (Polish open geodata). Sources, fetch dates and lic
 
 | Layer | Source | What it is | Accuracy on the model |
 |---|---|---|---|
-| Terrain | GUGiK elevation model (NMT), sampled through the point height service | 1 m grid from laser scanning, PL-KRON86-NH heights | Decimetres: under 1 mm at 1:500 |
+| Terrain | GUGiK elevation model (NMT), sampled through the point height service, 1000 points per request (it answers no more) | 1 m grid from laser scanning, PL-KRON86-NH heights; bare ground, so bridges and viaducts are missing from it | Decimetres: under 1 mm at 1:500 |
 | Buildings | GUGiK 3D buildings, LoD1, per county | BDOT10k footprints with courtyards; one height per building from laser scanning | Footprints good; complex buildings get one flat roof at their highest point |
 | Roads | OpenStreetMap through OpenFreeMap vector tiles (zoom 14); BDOT10k carriageways (`OT_SKJZ_L`) for widths | Carriageways per direction, junctions, paths, bridges and tunnels; measured surface width where a BDOT10k carriageway runs along the same line | Positions to about 0.4 m; widths without a measurement use a default per road class |
 | Plot | ULDK parcel register | Parcel outline | Cadastral |
@@ -36,10 +36,17 @@ and asks the service for the zone's limits.
   user these are small spots at the cut, not broken geometry.
 - Streets have two levels (`roads="streets"`, the default): road parcels from the land register (parcels whose
   only land use is road, "dr") are 0.2 mm deep, and carriageways inside them 0.6 mm (three 0.2 mm layers). Junction
-  corners get a 4 m kerb radius. Footpaths are 0.2 mm grooves at 1:1000 and larger. Bridges, tunnels, driveways and
+  corners get a 4 m kerb radius. Footpaths are 0.2 mm grooves at 1:1000 and larger. Tunnels, driveways and
   parking aisles are not engraved. Everything is kept at least one minimum gap away from buildings.
   `roads="engraved"` gives carriageways only.
 - Contour steps are whole 0.2 mm layers. At 1:500 a 0.5 m contour is a 1 mm step.
+- Bridges and viaducts (`bridges=true`, the default): OpenStreetMap bridges for roads and railways, and for
+  footbridges at 1:1000 and larger, become decks over the gap the bare-ground terrain leaves. Each deck runs
+  between the road heights at its abutments, 1.5 m deep at real size (at least 1 mm and the minimum wall). Piers
+  split spans longer than 40 mm, standing off the roads and railways beneath where there is room, and hold each
+  end a tile seam or the model's edge cuts in the air. A deck lying on the ground (an embankment the elevation
+  model keeps) stays an ordinary road. The CAD export has the decks at real size, without piers; the map draws
+  them with dark edges over what they cross.
 
 ## Presets
 
@@ -55,7 +62,12 @@ and asks the service for the zone's limits.
 - Poland only. Each side of the area must be 20-1500 m.
 - LoD1 has no roof shapes. A tower on a podium comes out as one block at the tower's height.
 - Tiles have no alignment pins yet.
-- Bridges and tunnels are left out of the road grooves.
+- Tunnels are left out of the road grooves.
+- Bridge piers are placed by Archi, not surveyed. A tile seam across a bridge over a road puts the piers holding
+  the cut ends on that road. Decks run straight between their abutments, with no crest.
+- Terrain fetched by an older Archi got a height for only the first 1000 points of each request; the rest were
+  copied from neighbours, so the ground came out in blocky steps. The tools warn about such a job; refetch with
+  `layers=["terrain"]`.
 - Where the land register has no road parcel (a road inside a larger plot), the model shows the carriageway only.
   Some counties, Warsaw among them, publish no land use at all; there streets show carriageways only, and
   fetch_site_data warns.

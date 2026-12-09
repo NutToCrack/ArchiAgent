@@ -9,9 +9,12 @@ their origin (Revit warns beyond about 30 km), so the offset is stored instead: 
 IfcMapConversion, and in a README next to the files.
 
 Formats:
-- IFC4: terrain as IfcGeographicElement (TERRAIN), roads as IfcCivilElement, buildings as
+- IFC4: terrain as IfcGeographicElement (TERRAIN), roads and bridge decks as IfcCivilElement, buildings as
   IfcBuildingElementProxy, plot outline as IfcAnnotation. Opens in Revit, Archicad, FreeCAD, Bonsai.
-- DXF (R12): 3DFACE entities on layers TERRAIN, ROADS, BUILDINGS, plot outline as a 3D polyline.
+- DXF (R12): 3DFACE entities on layers TERRAIN, ROADS, BRIDGES, BUILDINGS, plot outline as a 3D polyline.
+
+Bridge decks span the gaps the elevation model (bare ground) has under bridges, as in the printed model
+(see bridges.py), but at their real size and without the piers a print needs.
 - OBJ + MTL: one group per kind, z up. Opens in Blender, Rhino, SketchUp, FreeCAD.
 - CSV: terrain points x, y, z, for terrain tools that build from survey points.
 """
@@ -31,6 +34,7 @@ from scipy.interpolate import RegularGridInterpolator
 
 from ..config import ArchiError
 from ..i18n import tr
+from . import bridges as bridge_shapes
 from . import roads as road_shapes
 from .build import SiteInput
 
@@ -38,6 +42,7 @@ FORMATS = ("ifc", "dxf", "obj", "csv")
 MAX_TERRAIN_POINTS = 250_000
 BUILDING_SINK_M = 0.3  # buildings start a little below the lowest ground under them, so none float
 SMOOTHING_M = 0.7
+DECK_CLEARANCE_M = 1.0  # a bridge whose deck nowhere clears the ground by this much is left to the terrain
 
 
 class SiteGeometry:
@@ -72,6 +77,8 @@ class SiteGeometry:
         road_tri = on_road[ri, ci]
         self.terrain_faces, self.road_faces = tris[~road_tri], tris[road_tri]
         self.buildings = self._buildings(site)
+        self.bridges = self._bridges(site, RegularGridInterpolator((ys, xs), h, bounds_error=False,
+                                                                   fill_value=np.nan), xs, ys)
         self.parcel_lines = self._parcel(site)
 
     def local(self, pts: np.ndarray) -> np.ndarray:
@@ -103,6 +110,30 @@ class SiteGeometry:
             mesh = cs.extrude(b["top_h"] - base).translate([0.0, 0.0, base]).to_mesh()
             out.append({"id": b["id"], "height_m": round(b["top_h"] - b["base_h"], 2), "source": b.get("source", ""),
                         "vertices": np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3],
+                        "faces": np.asarray(mesh.tri_verts, dtype=np.int64)})
+        return out
+
+    def _bridges(self, site: SiteInput, ground: RegularGridInterpolator, xs: np.ndarray, ys: np.ndarray
+                 ) -> list[dict[str, Any]]:
+        """Bridge decks: the outline from OpenStreetMap, the top at the ground's height at the ends."""
+        def ground_at(p: np.ndarray) -> np.ndarray:
+            return ground(np.column_stack([p[:, 1], p[:, 0]]))
+
+        area = mf.CrossSection([np.array([[xs[0], ys[0]], [xs[-1], ys[0]], [xs[-1], ys[-1]], [xs[0], ys[-1]]])])
+        out = []
+        for d in bridge_shapes.find_decks(site.roads, bridge_shapes.LEVEL_ORDER, self.local, 1.0, ground_at):
+            if not d.known:
+                continue
+            pts = np.vstack([bridge_shapes.sample_chain(c, 1.0)[1] for c in d.chains])
+            g = ground_at(pts)
+            ok = np.isfinite(g)
+            if not ok.any() or float(np.max(d.top(pts[ok]) - bridge_shapes.DECK_M - g[ok])) < DECK_CLEARANCE_M:
+                continue
+            cs = bridge_shapes.to_cross_section(d.outline) ^ area
+            if cs.is_empty():
+                continue
+            mesh = bridge_shapes.deck_solid(cs, d.top, bridge_shapes.DECK_M, step=2.0).to_mesh()
+            out.append({"kind": d.kind, "vertices": np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3],
                         "faces": np.asarray(mesh.tri_verts, dtype=np.int64)})
         return out
 
@@ -171,6 +202,11 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
     if len(geo.road_faces):
         element("IfcCivilElement", "Roads", *compact(geo.road_faces))
         roads = 1
+    for i, b in enumerate(geo.bridges):
+        el = element("IfcCivilElement", f"Bridge deck {i + 1}", b["vertices"], b["faces"])
+        ps = pset.add_pset(f, product=el, name="Archi_BridgeDeck")
+        pset.edit_pset(f, pset=ps, properties={"Carries": b["kind"], "Depth": bridge_shapes.DECK_M,
+                                               "Source": "OpenStreetMap bridge; height from the terrain at its ends"})
     for b in geo.buildings:
         el = element("IfcBuildingElementProxy", f"Context building {b['id'][-12:]}", b["vertices"], b["faces"])
         ps = pset.add_pset(f, product=el, name="Archi_ContextBuilding")
@@ -184,7 +220,8 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
         geometry.edit_object_placement(f, product=ann)
         spatial.assign_container(f, products=[ann], relating_structure=site_el)
     f.write(str(path))
-    return {"terrain": 1, "roads": roads, "buildings": len(geo.buildings), "plot_outlines": len(geo.parcel_lines)}
+    return {"terrain": 1, "roads": roads, "bridge_decks": len(geo.bridges), "buildings": len(geo.buildings),
+            "plot_outlines": len(geo.parcel_lines)}
 
 
 def write_dxf(geo: SiteGeometry, path: Path) -> None:
@@ -200,6 +237,8 @@ def write_dxf(geo: SiteGeometry, path: Path) -> None:
 
     faces("TERRAIN", geo.terrain_vertices, geo.terrain_faces)
     faces("ROADS", geo.terrain_vertices, geo.road_faces)
+    for b in geo.bridges:
+        faces("BRIDGES", b["vertices"], b["faces"])
     for b in geo.buildings:
         faces("BUILDINGS", b["vertices"], b["faces"])
     for line in geo.parcel_lines:
@@ -217,6 +256,7 @@ def write_obj(geo: SiteGeometry, path: Path) -> None:
     mtl.write_text("\n".join([
         "newmtl terrain", "Kd 0.72 0.74 0.62",
         "newmtl roads", "Kd 0.35 0.35 0.37",
+        "newmtl bridges", "Kd 0.62 0.62 0.64",
         "newmtl buildings", "Kd 0.92 0.91 0.88",
         "newmtl plot", "Kd 0.85 0.20 0.20", ""]), encoding="ascii")
     lines = [f"# Archi site export, metres, z up; local origin E {geo.E0:.0f} N {geo.N0:.0f} (EPSG:2180)",
@@ -235,6 +275,8 @@ def write_obj(geo: SiteGeometry, path: Path) -> None:
     block("terrain", "terrain", geo.terrain_vertices, geo.terrain_faces)
     if len(geo.road_faces):
         block("roads", "roads", geo.terrain_vertices, geo.road_faces)
+    for i, b in enumerate(geo.bridges):
+        block(f"bridge_{i + 1}", "bridges", b["vertices"], b["faces"])
     for i, b in enumerate(geo.buildings):
         block(f"building_{i + 1}", "buildings", b["vertices"], b["faces"])
     for i, line in enumerate(geo.parcel_lines):
@@ -257,7 +299,8 @@ def write_readme(geo: SiteGeometry, path: Path, label: str, files: list[str], so
                       fetched=v.get("fetched", "")) for k, v in sources.items())
     path.write_text(tr("cad.readme", label=label, written=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                       e=float(geo.E0), n=float(geo.N0), res=float(geo.resolution), smooth=float(SMOOTHING_M),
-                      buildings=len(geo.buildings), files=", ".join(files), sources=src), encoding="utf-8")
+                      buildings=len(geo.buildings), bridges=len(geo.bridges), deck=bridge_shapes.DECK_M,
+                      files=", ".join(files), sources=src), encoding="utf-8")
 
 
 def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sources: dict[str, Any]
@@ -289,6 +332,7 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
         "terrain_resolution_m": geo.resolution,
         "terrain_triangles": int(len(geo.terrain_faces)),
         "road_triangles": int(len(geo.road_faces)),
+        "bridge_decks": len(geo.bridges),
         "buildings": len(geo.buildings),
         "plot_outlines": len(geo.parcel_lines),
         "files": files + ["README.txt"],

@@ -1,7 +1,8 @@
 """A synthetic site in the 00-gis format, so site tests run without the network.
 
 Around a point in Warsaw (EPSG:2180): a gentle hill, a terrace of three houses sharing party walls,
-a courtyard block, a lone tower, two crossing roads and a parcel.
+a courtyard block, a lone tower, two crossing roads and a parcel. write_bridge_site makes a second one:
+a motorway in a cutting with a road crossing it on a bridge.
 """
 
 from __future__ import annotations
@@ -85,6 +86,7 @@ def write_site(job_dir: Path, side: float = 120.0, resolution: float = 1.0) -> P
     now = "2026-11-30T00:00:00+00:00"
     sources = {k: {"source": f"synthetic {k}", "licence": "test", "fetched": now}
                for k in ("terrain", "buildings", "roads", "parcel", "parcels", "landcover", "zoning")}
+    sources["terrain"]["points_per_request"] = 1000
     (gis / "sources.json").write_text(json.dumps(sources), encoding="utf-8")
     site = {"job_id": job_dir.name, "label": "synthetic site", "crs": "EPSG:2180", "height_datum": "PL-KRON86-NH",
             "bbox": [e0, n0, e1, n1], "size_m": [side, side], "fetched": now,
@@ -118,3 +120,40 @@ def _write_zoning(folder: Path, bbox: tuple[float, float, float, float], res: fl
                                 "max_site_coverage_pct": 30.0, "min_biologically_active_pct": 50.0,
                                 "status": "w opracowaniu", "share_of_plot": 1.0}]}}
     (folder / "zoning.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+
+BRIDGE_E = E0 + 20.0  # the bridge runs north-south along this easting
+GROUND_M = 110.4
+# the cutting's floor reaches 30 m each side of N0; 6.3 m deep keeps the ground off the contour levels, which
+# start at the lowest point (ground exactly on a level comes out half a step lower)
+CUT_HALF_M, CUT_DEPTH_M, CUT_SLOPE_M = 30.0, 6.3, 6.0
+
+
+def write_bridge_site(job_dir: Path, side: float = 160.0) -> Path:
+    """Flat ground at 110.4 m with a motorway in a cutting 6.3 m deep along N0, and a road crossing it on a bridge.
+
+    The bridge comes as two OpenStreetMap lines meeting mid-span, the way tiles and tag changes split it, from
+    the top of one side of the cutting to the other.
+    """
+    gis = write_site(job_dir, side=side)
+    t = np.load(gis / "terrain.npz")
+    nn = np.meshgrid(t["es"], t["ns"])[1]
+    depth = CUT_DEPTH_M * np.clip((CUT_HALF_M + CUT_SLOPE_M - np.abs(nn - N0)) / CUT_SLOPE_M, 0.0, 1.0)
+    np.savez_compressed(gis / "terrain.npz", es=t["es"], ns=t["ns"], heights=(GROUND_M - depth).astype(np.float32))
+    (gis / "buildings.json").write_text("[]", encoding="utf-8")
+    e0, n0, e1, n1 = E0 - side / 2, N0 - side / 2, E0 + side / 2, N0 + side / 2
+    abut = CUT_HALF_M + CUT_SLOPE_M
+
+    def way(i: str, kind: str, line, width: float, brunnel: str = "") -> dict:
+        return {"id": i, "source": "osm", "kind": kind, "level": "road", "brunnel": brunnel, "width_m": width,
+                "width_source": "class default", "line": line}
+
+    roads = [
+        way("osm-m", "motorway", [[e0 - 5, N0], [e1 + 5, N0]], 22.0),
+        way("osm-n", "minor", [[BRIDGE_E, n1 + 5], [BRIDGE_E, N0 + abut]], 7.0),
+        way("osm-s", "minor", [[BRIDGE_E, N0 - abut], [BRIDGE_E, n0 - 5]], 7.0),
+        way("osm-b1", "minor", [[BRIDGE_E, N0 + abut], [BRIDGE_E, N0]], 7.0, "bridge"),
+        way("osm-b2", "minor", [[BRIDGE_E, N0], [BRIDGE_E, N0 - abut]], 7.0, "bridge"),
+    ]
+    (gis / "roads.json").write_text(json.dumps(roads), encoding="utf-8")
+    return gis

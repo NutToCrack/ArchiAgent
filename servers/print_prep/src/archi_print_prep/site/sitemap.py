@@ -31,6 +31,7 @@ from ..core import ToolOutput, _rel
 from ..i18n import current, precinct, tr
 from ..jobs import job_dir
 from ..render import _font
+from . import bridges as bridge_shapes
 from . import roads as road_shapes
 from . import zoning
 
@@ -60,6 +61,8 @@ CEMETERY = (219, 229, 213)
 STREET = (231, 229, 225)
 CARRIAGEWAY = (255, 255, 255)
 CASING = (138, 138, 138)
+BRIDGE = (238, 236, 232)  # a deck's edges, beside the way it carries
+BRIDGE_LINE = (45, 45, 45)
 PATH = (168, 118, 80)
 RAIL = (70, 70, 70)
 CONTOUR = (205, 165, 125)
@@ -436,17 +439,35 @@ def plan_page(d: SiteData, sheet: Sheet) -> tuple[Image.Image, list[tuple[str, A
     _terrain(c, d.terrain, interval, shade=True)
     space = road_shapes.street_space(d.land)
     c.fill_shape(space, STREET)
-    ways = road_shapes.carriageways(d.roads, private=True, bridges=True)
     casing = 0.12 * sheet.scale / 1000
-    c.fill_shape(ways.buffer(casing) if not ways.is_empty else ways, CASING)
-    c.fill_shape(ways, CARRIAGEWAY)
-    paths = road_shapes.path_lines(d.roads)
-    for line in paths:
-        c.line(line, PATH, 0.22, dash_mm=(1.1, 0.7))
-    rails = road_shapes.path_lines(d.roads, "rail")
-    for line in rails:
-        c.line(line, RAIL, 0.6)
-        c.line(line, (255, 255, 255), 0.25, dash_mm=(1.5, 1.5))
+
+    def ways_paths_rails(roads: list[dict[str, Any]], bridges: bool, within: Any = None) -> tuple[Any, list, list]:
+        ways = road_shapes.carriageways(roads, private=True, bridges=bridges)
+        edged = ways.buffer(casing) if not ways.is_empty else ways
+        if within is not None:  # a deck's ways end square with it
+            ways, edged = ways.intersection(within), edged.intersection(within)
+        c.fill_shape(edged, CASING)
+        c.fill_shape(ways, CARRIAGEWAY)
+        paths = road_shapes.path_lines(roads, bridges=bridges)
+        for line in paths:
+            c.line(line, PATH, 0.22, dash_mm=(1.1, 0.7))
+        rails = road_shapes.path_lines(roads, "rail", bridges=bridges)
+        for line in rails:
+            c.line(line, RAIL, 0.6)
+            c.line(line, (255, 255, 255), 0.25, dash_mm=(1.5, 1.5))
+        return ways, paths, rails
+
+    # what runs on the ground first, then each level of bridges over it: a deck with dark edges, square at the
+    # abutments, and the ways it carries on top
+    ways, paths, rails = ways_paths_rails(d.roads, bridges=False)
+    decks = bridge_shapes.outlines(d.roads)
+    edge = max(0.25 * sheet.scale / 1000, 0.25)  # about 0.25 mm on paper
+    for layer, deck in decks:
+        on = [r for r in d.roads if bridge_shapes.is_bridge(r) and bridge_shapes.layer_of(r) == layer]
+        c.fill_shape(deck.buffer(edge, cap_style="flat", join_style="mitre"), BRIDGE_LINE)
+        c.fill_shape(deck, BRIDGE)
+        w, p, rl = ways_paths_rails([dict(r, brunnel="") for r in on], bridges=False, within=deck)
+        ways, paths, rails = ways.union(w), paths + p, rails + rl
     _draw_parcels(c, d, PARCEL, 0.13)
     _draw_buildings(c, d, BUILDING, 0.2)
     _draw_plot(c, d)
@@ -463,6 +484,8 @@ def plan_page(d: SiteData, sheet: Sheet) -> tuple[Image.Image, list[tuple[str, A
         legend.append(("fill", STREET, tr("map.street_space")))
     if not ways.is_empty:
         legend.append(("road", None, tr("map.carriageways")))
+    if decks:
+        legend.append(("bridge", None, tr("map.bridges")))
     if paths:
         legend.append(("dash", PATH, tr("map.paths")))
     if rails:
@@ -571,6 +594,12 @@ def _swatch(draw: ImageDraw.ImageDraw, kind: str, colour: Any, box: tuple[float,
         draw.rectangle(box, outline=colour, width=max(1, int(0.45 * mm)))
     elif kind == "road":
         draw.rectangle(box, fill=CARRIAGEWAY, outline=CASING, width=max(1, int(0.25 * mm)))
+    elif kind == "bridge":
+        h = (y1 - y0) * 0.3
+        draw.rectangle(box, fill=BRIDGE)
+        draw.rectangle((x0, ym - h, x1, ym + h), fill=CARRIAGEWAY)
+        for y in (y0, y1):
+            draw.line([(x0, y), (x1, y)], fill=BRIDGE_LINE, width=max(1, int(0.3 * mm)))
     elif kind == "dash":
         x = x0
         while x < x1:
@@ -741,7 +770,7 @@ def sheet_stem(paper: str, scale: int) -> str:
 
 def make_site_map(job_id: str, scale: int | None = None, paper: str = "A3", pages: list[str] | None = None
                   ) -> ToolOutput:
-    from .tools import GIS_DIR, zoning_summary
+    from .tools import GIS_DIR, terrain_stale, zoning_summary
 
     pages = list(pages or PAGES)
     bad = [p for p in pages if p not in PAGES]
@@ -749,7 +778,8 @@ def make_site_map(job_id: str, scale: int | None = None, paper: str = "A3", page
         raise ArchiError(f"Unknown page(s) {', '.join(bad)}. Use any of: {', '.join(PAGES)}.")
     d = load(job_dir(job_id) / GIS_DIR)
     sheet = choose_sheet(tuple(d.meta["bbox"]), paper, scale, _focus(d))
-    issues: list[str] = []
+    stale = terrain_stale(job_dir(job_id) / GIS_DIR)
+    issues: list[str] = [stale] if stale else []
     if sheet.cropped:
         issues.append(tr("map.cropped", scale=sheet.scale, paper=paper))
     if not d.land:

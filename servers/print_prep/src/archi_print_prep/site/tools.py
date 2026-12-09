@@ -30,7 +30,7 @@ from ..meshutil import fit_on_bed
 from ..report import write_report
 from . import osm, services, zoning
 from . import roads as road_shapes
-from .build import ROAD_MODES, TERRAIN_PRESETS, SiteInput, SiteOptions, build_site_solid, tiles
+from .build import MAX_SPAN_MM, ROAD_MODES, TERRAIN_PRESETS, SiteInput, SiteOptions, build_site_solid, tiles
 from .geo import in_poland
 
 SITE_SCALES = (200, 500, 1000)  # shown in every fetch result; build_site takes any scale in the range
@@ -227,7 +227,8 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
     if "terrain" in layers or not (gis / "terrain.npz").is_file():
         es, ns, grid = services.terrain_grid(area, resolution, dl)
         np.savez_compressed(gis / "terrain.npz", es=es, ns=ns, heights=grid.astype(np.float32))
-        sources["terrain"] = {**services.SOURCES["terrain"], "fetched": now, "resolution_m": resolution}
+        sources["terrain"] = {**services.SOURCES["terrain"], "fetched": now, "resolution_m": resolution,
+                              "points_per_request": services.POINTS_PER_REQUEST}
     else:
         t = np.load(gis / "terrain.npz")
         grid, resolution = t["heights"], float(t["es"][1] - t["es"][0])
@@ -368,6 +369,16 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
 # ----------------------------------------------------------------------------- build
 
 
+def terrain_stale(gis: Path) -> str | None:
+    """A warning for terrain fetched before Archi asked the height service for at most 1000 points at a time. The
+    service answers only the first 1000 points of a request, and the rest were copied from neighbouring points,
+    so that terrain comes out in blocky steps. Fetches since then record points_per_request."""
+    path = gis / "sources.json"
+    sources = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    t = sources.get("terrain")
+    return tr("site.terrain_stale") if t and "points_per_request" not in t else None
+
+
 def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
     site = json.loads((gis / "site.json").read_text(encoding="utf-8"))
     t = np.load(gis / "terrain.npz")
@@ -386,7 +397,7 @@ def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
 def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, terrain: str = "contour",
                contour_interval_m: float | None = None, vertical_exaggeration: float = 1.0,
                buildings: bool = True, roads: str = "streets", mark_parcel: bool = True,
-               base_mm: float = 3.0) -> ToolOutput:
+               base_mm: float = 3.0, bridges: bool = True) -> ToolOutput:
     scale = check_scale(scale, MIN_SITE_SCALE, MAX_SITE_SCALE)
     if terrain not in TERRAIN_PRESETS:
         raise ArchiError(f"terrain must be one of {', '.join(TERRAIN_PRESETS)}, not '{terrain}'.")
@@ -412,7 +423,7 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
                   "Use a smaller area or a smaller scale (a larger denominator), or raise ARCHI_MAX_SECONDS.")
     opts = SiteOptions(scale=scale, terrain=terrain, contour_interval_m=contour_interval_m,
                        vertical_exaggeration=vertical_exaggeration, buildings=buildings, roads=roads,
-                       mark_parcel=mark_parcel, base_mm=base_mm, min_wall_mm=float(prof["min_wall_mm"]),
+                       bridges=bridges, mark_parcel=mark_parcel, base_mm=base_mm, min_wall_mm=float(prof["min_wall_mm"]),
                        min_gap_mm=float(prof["min_gap_mm"]),
                        tile_mm=(prof["bed_mm"][0] - 2 * BED_MARGIN_MM, prof["bed_mm"][1] - 2 * BED_MARGIN_MM))
     solid, frame, info, counts, edges = build_site_solid(site, opts, dl, limits.max_triangles)
@@ -421,7 +432,8 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
     out.mkdir(parents=True, exist_ok=True)
     prep._clear_outputs(out)
     bed = tuple(prof["bed_mm"])
-    issues = list(info.notes)
+    stale = terrain_stale(gis)
+    issues = ([stale] if stale else []) + list(info.notes)
     pieces = tiles(solid, edges)
     if len(pieces) > 1:
         issues.append(tr("site.tiles", n=len(pieces)))
@@ -446,12 +458,19 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
         issues.append(tr("site.gaps_filled", gap=float(prof["min_gap_mm"]), area=float(counts["gaps_filled_mm2"])))
     if counts["buildings_skipped"]:
         issues.append(tr("site.buildings_skipped", n=counts["buildings_skipped"], scale=scale))
+    if counts["bridges"]:
+        issues.append(tr("site.bridges", n=counts["bridges"]))
+    if counts["bridge_piers"]:
+        issues.append(tr("site.bridge_piers", n=counts["bridge_piers"], span=MAX_SPAN_MM))
+    if counts["bridges_left_out"]:
+        issues.append(tr("site.bridges_left_out", n=counts["bridges_left_out"]))
     issues += site_meta.get("warnings", [])
     sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
 
     options = {"scale": scale, "printer_profile": prof["id"], "terrain": terrain,
                "contour_interval_m": contour_interval_m, "vertical_exaggeration": vertical_exaggeration,
-               "buildings": buildings, "roads": roads, "mark_parcel": mark_parcel, "base_mm": base_mm}
+               "buildings": buildings, "roads": roads, "bridges": bridges, "mark_parcel": mark_parcel,
+               "base_mm": base_mm}
     manifest = {
         "kind": "site",
         "job_id": job_id,
@@ -476,6 +495,7 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
         "terrain": {k: v for k, v in info.__dict__.items() if k != "notes"},
         "buildings": counts["buildings"],
         "roads": counts["roads"],
+        "bridges": counts["bridges"],
         "parcel_marked": counts["parcel_marked"],
         "issues": issues,
         "report_path": _rel(report),
@@ -500,10 +520,13 @@ def export_site_model(job_id: str, formats: list[str] | None = None) -> ToolOutp
     sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
     out = job_dir(job_id) / CAD_DIR
     result = cad.export(site, out, site_meta["label"], list(formats or cad.FORMATS), sources)
+    stale = terrain_stale(gis)
     data = {"job_id": job_id, "folder": _rel(out),
-            "paths": [_rel(out / name) for name in result.pop("files")], **result}
+            "paths": [_rel(out / name) for name in result.pop("files")], **result, "issues": [stale] if stale else []}
     e0, n0 = result["origin_2180"]
     summary = tr("export_site.summary", label=site_meta["label"], out=str(out),
                 buildings=tr("n.buildings", n=result["buildings"]), n_buildings=result["buildings"],
                 res=float(result["terrain_resolution_m"]), e=float(e0), n=float(n0))
+    if stale:
+        summary += " " + stale
     return ToolOutput(data, summary, job_id=job_id)
