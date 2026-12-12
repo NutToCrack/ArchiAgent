@@ -546,8 +546,8 @@ async def build_site(
         "on one tile"))],
     printer_profile: Profile = None,
     terrain: Annotated[Literal["flat", "minimal", "contour", "exact"], Field(description=(
-        "flat: level plinth; minimal: 2-3 broad steps; contour: one step per contour interval (default); "
-        "exact: smooth surface"))] = "contour",
+        "flat: level plinth (default); contour: layered, one step per contour interval; minimal: 2-3 broad "
+        "steps; exact: the real, smooth surface. Use a relief only when the user asks for one"))] = "flat",
     contour_interval_m: Annotated[float | None, Field(gt=0, le=50, description=(
         "Height between contour steps. Default: chosen so steps are whole 0.2 mm layers"))] = None,
     vertical_exaggeration: Annotated[float, Field(ge=1.0, le=3.0, description="Stretch terrain heights")] = 1.0,

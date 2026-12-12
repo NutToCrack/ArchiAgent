@@ -77,7 +77,7 @@ def test_piers_split_long_spans_off_the_roads_and_hold_cut_ends():
 
 
 def test_the_model_bridges_the_cutting(jobs, bridge_job):
-    data = build_site(bridge_job, 1000, PRINTER).data
+    data = build_site(bridge_job, 1000, PRINTER, terrain="contour").data
     manifest = core.read_manifest(bridge_job)
     counts = manifest["site"]["counts"]
     assert data["bridges"] == 1 and counts["bridges"] == 1 and len(data["parts"]) == 1
@@ -116,7 +116,7 @@ def test_the_opening_under_a_deck_is_never_too_low_to_print(jobs, bridge_job):
 
 
 def test_without_bridges_the_gap_stays(jobs, bridge_job):
-    data = build_site(bridge_job, 1000, PRINTER, bridges=False).data
+    data = build_site(bridge_job, 1000, PRINTER, terrain="contour", bridges=False).data
     assert data["bridges"] == 0 and core.read_manifest(bridge_job)["options"]["bridges"] is False
     mesh = _model(jobs, bridge_job)
     x = (BRIDGE_E - E0) * core.read_manifest(bridge_job)["mm_per_m"]
@@ -124,7 +124,7 @@ def test_without_bridges_the_gap_stays(jobs, bridge_job):
 
 
 def test_a_deck_cut_by_a_seam_stands_on_piers_in_every_tile(jobs, bridge_job):
-    data = build_site(bridge_job, 500, PRINTER).data
+    data = build_site(bridge_job, 500, PRINTER, terrain="contour").data
     assert len(data["parts"]) == 4 and data["bridges"] == 1
     for part in core.check_printability(bridge_job).data["parts"]:
         assert part["watertight"] and part["bodies"] == 1 and part["floating_bodies"] == 0, part

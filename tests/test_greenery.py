@@ -270,7 +270,7 @@ def test_cad_export_has_real_trees_greenery_and_line_weights(green_job, jobs):
     assert {"LWPOLYLINE", "CIRCLE", "HATCH", "TEXT"} <= kinds
     hatch_at = pairs.index(("0", "HATCH"))
     assert ("8", "GREEN_MEDIUM") in pairs[hatch_at:hatch_at + 8]
-    circles = [i for i, p in enumerate(pairs) if p == ("0", "CIRCLE")]
+    circles = [i for i, p in enumerate(pairs) if p == ("0", "CIRCLE") and ("8", "TREES") in pairs[i:i + 8]]
     radii = sorted(float(dict(pairs[i:i + 12])["40"]) for i in circles)
     assert radii.count(TREE_R) == 3 and radii.count(0.15) == 3  # crowns, and trunks at their estimated width
     # a building's walls are single straight lines: a 10 x 12 m house is four segments, not a run of short ones

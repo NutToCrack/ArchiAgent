@@ -509,9 +509,10 @@ def test_export_for_design_software(site_job, jobs):
     assert data["origin_2180"] == [637000.0, 487000.0] and data["buildings"] == 6 and data["plot_outlines"] == 1
     cad = jobs / site_job / "cad"
     model = load_model(cad / "site.ifc", env_limits(), Deadline(60, "test"))
-    # terrain and the lawn; carriageways and sidewalks
-    assert model.counts_by_class == {"IfcAnnotation": 1, "IfcBuildingElementProxy": 6, "IfcCivilElement": 2,
-                                     "IfcGeographicElement": 2}
+    # terrain, the pond and the lawn; carriageways, the track bed and sidewalks; the plot, parcels, their
+    # numbers, spot heights and the study area
+    assert model.counts_by_class == {"IfcAnnotation": 5, "IfcBuildingElementProxy": 6, "IfcCivilElement": 3,
+                                     "IfcGeographicElement": 3}
     lo, hi = model.bounds()
     assert hi[2] == pytest.approx(150.0, abs=0.01)  # the 40 m tower on 110 m ground, true heights
     ifc = ifcopenshell.open(str(cad / "site.ifc"))

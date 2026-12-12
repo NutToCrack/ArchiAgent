@@ -174,19 +174,26 @@ To jedyne narzędzie Archi, które łączy się z internetem, i wysyła tylko mo
   jest stylizowane: rzeczywiste wysokości, bez podniesionej zieleni i obniżonych ulic, drzewa w wymiarach ze
   skaningu (korona ze skaningu, pień szacowany). Jezdnie, chodniki i zieleń są osobnymi powierzchniami
   wyciętymi dokładnie po obrysie, nie w schodkach siatki terenu, a prosta krawędź jest jedną prostą linią;
-  budynki to wyciągnięcia obrysów. `site-plan.dxf` to plan sytuacyjny 2D z osobną warstwą dla każdego
-  elementu, w grubościach linii:
+  budynki to wyciągnięcia obrysów. Każdy rodzaj elementu jest na osobnej warstwie, o tej samej nazwie we
+  wszystkich plikach: warstwy prezentacji w IFC (Archicad wczytuje je jako swoje warstwy), warstwy DXF, grupy
+  OBJ. Revit nie czyta warstw IFC, tylko sortuje według klas IFC, a ObjectType każdego elementu (`Carriageway`,
+  `Sidewalk`, `Lawns`, `Tree`, `ExistingOnPlot`, …) rozróżnia je w filtrach. Zapisywane są tylko warstwy, na
+  których coś jest. Warstwy i grubości linii na planie sytuacyjnym 2D (`site-plan.dxf`):
 
-  | Element | Grubość |
-  |---|---|
-  | granica działki projektowanej | 0,50 mm |
-  | obrysy budynków, tory | 0,35 mm |
-  | krawężniki, obiekty mostowe | 0,25 mm |
-  | krawędzie chodników, korony drzew, lasy, warstwice główne | 0,18 mm |
-  | granice działek, zieleń średnia (kreskowana), zieleń niska, warstwice pośrednie, ścieżki | 0,13 mm |
+  | Grupa | Warstwy | Grubość |
+  |---|---|---|
+  | Teren | `TEREN`; warstwice `WARSTWICE_GLOWNE` (0,18), `WARSTWICE`; rzędne w narożnikach działki i w siatce na niej `RZEDNE`; skarpy i budowle ziemne z BDOT10k `SKARPY` | 0,13 mm |
+  | Komunikacja | jezdnie `JEZDNIE` (krawędzie na `KRAWEZNIKI`, 0,25); tory `TORY` (0,35); obiekty mostowe `MOSTY` (0,25); ścieżki gruntowe `SCIEZKI` (przerywane, 0,13) | |
+  | Nawierzchnie | `CHODNIKI` (krawędzie na `KRAWEDZIE_CHODNIKOW`, 0,18); place i strefy piesze `PLACE` (0,18); ciągi piesze poza ulicą `CIAGI_PIESZE`; drogi rowerowe `DROGI_ROWEROWE`; parkingi `PARKINGI` | 0,13 mm |
+  | Zieleń | drzewa `ZIELEN_WYSOKA` (0,18); lasy `LASY` (0,18); krzewy, kreskowane, `ZIELEN_SREDNIA`; trawniki `ZIELEN_NISKA`; boiska i place zabaw `TERENY_REKREACYJNE` | 0,13 mm |
+  | Woda | `WODY` (0,18); cieki i rowy `CIEKI` | 0,13 mm |
+  | Budynki | `BUDYNKI`; budynki na działce `BUDYNKI_NA_DZIALCE` | 0,35 mm |
+  | Granice | działka projektowana `DZIALKA_PROJEKTOWANA` (0,50); działki `DZIALKI`; numery `NUMERY_DZIALEK`; granica pobranego obszaru `OBSZAR_OPRACOWANIA` (przerywana) | 0,13 mm |
 
-  Nazwy warstw idą za ustawieniem języka (`DZIALKA_PROJEKTOWANA`, `BUDYNKI`, `KRAWEZNIKI`, `ZIELEN_WYSOKA`,
-  `ZIELEN_SREDNIA`, …). Instrukcja otwierania plików jest w `README.txt` obok nich. Pliki DXF zapisuje Archi
+  Nazwy warstw idą za ustawieniem języka (po angielsku `PLOT`, `BUILDINGS`, `SIDEWALKS`, …). Parkingi to tylko
+  te, które rysuje BDOT10k (większe); skarpy są z BDOT10k w skali 1:10 000. Ciągi piesze, drogi rowerowe i place
+  pochodzą z klas ścieżek OpenStreetMap; obszarami są tylko utwardzone. Instrukcja otwierania plików jest
+  w `README.txt` obok nich. Pliki DXF zapisuje Archi
   (format AutoCAD 2000); sprawdzone w LibreOffice i Blenderze, jeszcze nie w Archicadzie, Revicie ani AutoCAD-zie.
 
 Dane dróg © autorzy OpenStreetMap (ODbL); kafle OpenFreeMap, © OpenMapTiles. Modele drzew © GUGiK (CC BY 4.0).
@@ -275,8 +282,8 @@ Wyeksportuj ten teren do Archicada.
 ```
 
 `export_site_model` zapisuje `cad/site.ifc`, `site.dxf`, `site-plan.dxf`, `site.obj` i `terrain-points.csv` w
-rzeczywistej wielkości, w metrach, bez stylizacji makiety do druku. `site-plan.dxf` to plan 2D z warstwą na
-każdy element, w grubościach linii z tabeli wyżej. `README.txt` obok nich podaje przesunięcie początku układu.
+rzeczywistej wielkości, w metrach, bez stylizacji makiety do druku, każdy rodzaj elementu na osobnej warstwie
+(te same nazwy we wszystkich plikach). `site-plan.dxf` to plan 2D w grubościach linii z tabeli wyżej. `README.txt` obok nich podaje przesunięcie początku układu.
 
 **8. Rozłóż do druku.**
 

@@ -43,8 +43,8 @@ tools do the work:
   It's the only Archi tool that goes online, and it sends only the area being modelled. County packages and
   map tiles are cached in `<jobs folder>/_cache/`.
 - `build_site` turns that into a printable model at any scale from 1:100 to 1:5000, in up to 36 tiles by default
-  (`fetch_site_data` reports the largest scale that fits one tile), with `flat`, `minimal`, `contour` (default)
-  or `exact` terrain:
+  (`fetch_site_data` reports the largest scale that fits one tile), on a flat plinth by default, or with the
+  relief when asked: `contour` (layered), `minimal` or `exact` (the real surface):
   - stylised like a model maker's city model, so it reads: green areas 0.4 mm up, plots at 0, sidewalks 0.2 mm
     and carriageways 0.6 mm down, with rounded kerb corners; unpaved paths 0.2 mm at 1:1000 and larger
     (`roads`: `streets`, `engraved`, `raised` or `none`; `greenery`);
@@ -67,24 +67,30 @@ tools do the work:
 
   | File | Contents | Opens in |
   |---|---|---|
-  | `site.ifc` | Georeferenced terrain, carriageways, sidewalks, greenery, bridge decks, context buildings, trees and plot outline | Revit, Archicad, FreeCAD, Bonsai |
-  | `site.dxf` | The same in 3D, a layer per element, with the plot as a 3D polyline | Revit, Archicad, AutoCAD |
+  | `site.ifc` | Georeferenced terrain, carriageways, track beds, paved areas, water, greenery, bridge decks, buildings, trees, plot, parcels and spot heights, each on its layer | Revit, Archicad, FreeCAD, Bonsai |
+  | `site.dxf` | The same in 3D on the same layers, with the plot, parcels and study area as 3D polylines | Revit, Archicad, AutoCAD |
   | `site-plan.dxf` | 2D site plan with drawing line weights (below) | Archicad, Revit, AutoCAD |
   | `site.obj` | Grouped meshes | Blender, Rhino, SketchUp |
   | `terrain-points.csv` | Terrain points | Revit Toposolid from points |
 
-  Line weights on the site plan and the map:
+  Every kind of element is on its own layer, with the same name in every file: presentation layers in the IFC
+  (Archicad imports them as its layers), DXF layers, OBJ groups. Revit doesn't read IFC layers; it sorts by IFC
+  class, and each element's ObjectType (`Carriageway`, `Sidewalk`, `Lawns`, `Tree`, `ExistingOnPlot`, …) tells
+  them apart. Only layers with something on them are written. The layers, with their weights on the site plan
+  (the map uses the same weights for what it draws):
 
-  | Element | Weight |
-  |---|---|
-  | Plot | 0.50 mm |
-  | Buildings, railways | 0.35 mm |
-  | Kerbs, bridges | 0.25 mm |
-  | Sidewalk edges, tree crowns, woods, index contours | 0.18 mm |
-  | Parcels, shrubs (hatched), lawns, contours, paths | 0.13 mm |
+  | Group | Layers (English / Polish) | Weight |
+  |---|---|---|
+  | Terrain | `TERRAIN` / `TEREN`; contours `CONTOURS_INDEX` / `WARSTWICE_GLOWNE` (0.18), `CONTOURS` / `WARSTWICE`; spot heights at the plot's corners and on a grid over it `SPOT_HEIGHTS` / `RZEDNE`; slopes and earthworks from BDOT10k `SLOPES` / `SKARPY` | 0.13 mm |
+  | Traffic | carriageways `ROADS` / `JEZDNIE` (edges on `KERBS` / `KRAWEZNIKI`, 0.25); railways `RAILWAYS` / `TORY` (0.35); bridges `BRIDGES` / `MOSTY` (0.25); unpaved paths `PATHS` / `SCIEZKI` (dashed, 0.13) | |
+  | Paved areas | `SIDEWALKS` / `CHODNIKI` (edges on `SIDEWALK_EDGES` / `KRAWEDZIE_CHODNIKOW`, 0.18); squares and pedestrian areas `SQUARES` / `PLACE` (0.18); footpaths away from the street `FOOTPATHS` / `CIAGI_PIESZE`; cycleways `CYCLEWAYS` / `DROGI_ROWEROWE`; car parks `PARKING` / `PARKINGI` | 0.13 mm |
+  | Greenery | trees `TREES` / `ZIELEN_WYSOKA` (0.18); woods `WOODS` / `LASY` (0.18); shrubs, hatched, `GREEN_MEDIUM` / `ZIELEN_SREDNIA`; lawns `GREEN_LOW` / `ZIELEN_NISKA`; pitches and playgrounds `RECREATION` / `TERENY_REKREACYJNE` | 0.13 mm |
+  | Water | `WATER` / `WODY` (0.18); streams and ditches `WATERWAYS` / `CIEKI` | 0.13 mm |
+  | Buildings | `BUILDINGS` / `BUDYNKI`; on the plot `PLOT_BUILDINGS` / `BUDYNKI_NA_DZIALCE` | 0.35 mm |
+  | Boundaries | plot `PLOT` / `DZIALKA_PROJEKTOWANA` (0.50); parcels `PARCELS` / `DZIALKI`; numbers `PARCEL_NUMBERS` / `NUMERY_DZIALEK`; the fetched area `STUDY_AREA` / `OBSZAR_OPRACOWANIA` (dashed) | 0.13 mm |
 
-  Layer names follow the language setting (Polish: `DZIALKA_PROJEKTOWANA`, `BUDYNKI`, `KRAWEZNIKI`,
-  `ZIELEN_WYSOKA`, `ZIELEN_SREDNIA`, …).
+  Car parks are only those BDOT10k draws (the bigger ones); slopes come from BDOT10k at 1:10 000. Footpaths,
+  cycleways and squares come from OpenStreetMap's path classes, and only the paved ones are areas.
 
 - `make_site_map` draws the site as a map to scale, offline, into the job's `map/` folder: one PDF per sheet,
   named after its paper and scale (`site-map-A3-1-1000.pdf`; A4 to A0; printed at 100 % it is true to scale),
@@ -366,8 +372,8 @@ Export this site for Archicad.
 ```
 
 `export_site_model` writes `cad/site.ifc`, `site.dxf`, `site-plan.dxf`, `site.obj` and `terrain-points.csv` at
-real size in metres, without the print model's cheated levels. `site-plan.dxf` is the 2D plan with a layer per
-element in the line weights above. `README.txt` next to them gives the origin offset.
+real size in metres, without the print model's cheated levels, every kind of element on its own layer (the
+same names in every file). `site-plan.dxf` is the 2D plan in the line weights above. `README.txt` next to them gives the origin offset.
 
 **8. Lay it out for printing.**
 

@@ -31,7 +31,9 @@ and the binding text is the plan resolution.
   or point (one 1:500 tile), or the parcel plus 40 m. Read "200 m around" as the side (`size_m` 200) and say
   so in one line ("a 200 × 200 m square"); a radius doubles the side and quadruples the data.
 - Scale: any from 1:100 to 1:5000, or a size ("30 cm across"), or "as big as fits on one tile".
-  Terrain: `contour` (default), `minimal`, `exact` or `flat`.
+  Terrain: `flat` (default, a level plinth). Only when the user asks for the relief: `contour` (layered, one
+  step per contour interval: "warstwicowy", "layered", "stepped"), `exact` (the real smooth surface: "real",
+  "rzeczywisty", "dokładny") or `minimal` (2-3 broad steps).
 
 ## Steps
 1. Call `archi-print-prep:fetch_site_data`. Before the first call in a conversation, say that it sends the
@@ -48,9 +50,10 @@ and the binding text is the plan resolution.
    - "As big as fits": offer `scale_fit.largest_scale_one_tile` and its standard scale.
    - A size: the scale is the longer side of `size_m` × 1000 / the size in mm, rounded up.
    - `scale_fit.largest_scale_allowed` is the biggest model build_site will make (at most `max_tiles` tiles).
-2. **GATE 1.** The user picks scale and terrain preset. Point out:
+2. **GATE 1.** The user picks the scale. The terrain stays `flat` unless they ask for a relief; mention once
+   that it can be layered (`contour`) or real (`exact`), with the relief at that scale from `at_scales`. Point out:
    - more than one tile means gluing tiles together (no alignment pins yet);
-   - relief under 2 mm reads as flat: suggest `vertical_exaggeration` 1.5-2, or the `flat` preset;
+   - with a relief asked for, under 2 mm reads as flat: suggest `vertical_exaggeration` 1.5-2;
    - buildings taller than the bed (`bed_mm` of the printer profile) cannot print at that scale.
 3. Call `archi-print-prep:build_site` with the chosen options and the printer profile marked `"default": true`
    in resource `archi://printers` (the user's printer), unless the user names another.
@@ -99,19 +102,27 @@ When the user wants the site to model on, not to print, call `archi-print-prep:e
 (no build needed). Unlike the print model, nothing is stylised: real heights, no raised green or sunken streets,
 trees at their scanned size. It writes the job's `cad/` folder at real size in metres, local origin at the area
 centre:
-- `site.ifc`: terrain with carriageways, sidewalks and greenery as separate surfaces, bridge decks, context
-  buildings as extrusions, trees (scanned crown, estimated trunk), plot outline; georeferenced (EPSG:2180).
-  Revit: Link IFC. Archicad: Open or Merge.
-- `site.dxf`: the same in 3D, a layer per element (polyface meshes, folds of the terrain shown, the triangles'
-  diagonals hidden), with the plot as a 3D polyline.
-- `site-plan.dxf`: a 2D site plan for drawing on: plot, buildings, railways, kerbs, sidewalk edges, trees
-  (crown and trunk circles), greenery outlines with shrubs hatched, contours and index contours, parcels and their
-  numbers, each on its own layer with its line weight (as on the map). Straight edges stay single straight lines.
-  Use it for setbacks: some programs skip IFC annotations.
+- `site.ifc`: terrain with carriageways, track beds, paved areas (cycleways, car parks, squares, footpaths,
+  sidewalks), water, pitches and greenery as separate surfaces, bridge decks, buildings as extrusions (those on
+  the plot apart), trees (scanned crown, estimated trunk), plot, parcels, parcel numbers and spot heights;
+  georeferenced (EPSG:2180). Every element is on a layer (Archicad imports them as its layers) and has an
+  ObjectType: Revit doesn't read IFC layers, it sorts by IFC class, and ObjectType tells the surfaces apart in
+  its filters. Revit: Link IFC. Archicad: Open or Merge.
+- `site.dxf`: the same in 3D on the same layers (polyface meshes, folds of the terrain shown, the triangles'
+  diagonals hidden), with the plot, parcels and study area as 3D polylines.
+- `site-plan.dxf`: a 2D site plan for drawing on: plot, buildings (on the plot apart), railways, kerbs, sidewalk
+  edges, squares, footpaths, cycleways, car parks, water and waterways, trees (crown and trunk circles), greenery
+  outlines with shrubs hatched, contours, slopes, spot heights, parcels and their numbers, the study area, each on
+  its own layer with its line weight. Areas are closed outlines. Straight edges stay single straight lines. Use
+  it for setbacks: some programs skip IFC annotations.
 - `site.obj`: Blender, Rhino, SketchUp, FreeCAD (z up).
 - `terrain-points.csv`: x, y, z points for terrain tools that build from survey points (Revit Toposolid).
-Tell the user the origin offset from the result, and that `README.txt` in the folder repeats it. Layer names
-follow the language setting (Polish: TEREN, JEZDNIE, CHODNIKI, ZIELEN_WYSOKA, ZIELEN_SREDNIA, ...).
+Tell the user the origin offset from the result, and that `README.txt` in the folder repeats it. The result's
+`layers` lists the layers that have something on them (`model` for the IFC, site.dxf and OBJ; `plan` for
+site-plan.dxf, with weights in mm); only those are written. Layer names follow the language setting (Polish:
+TEREN, JEZDNIE, CHODNIKI, PLACE, DROGI_ROWEROWE, PARKINGI, BUDYNKI_NA_DZIALCE, RZEDNE, ZIELEN_WYSOKA, ...).
+Car parks are only those BDOT10k draws (the bigger ones). Slopes come with the terrain and car parks with the
+roads: for a job fetched before they existed, refetch `layers=["terrain", "roads"]` if the user wants them.
 
 ## Rules
 - Never fetch without a location the user gave or confirmed.

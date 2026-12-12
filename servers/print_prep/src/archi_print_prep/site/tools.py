@@ -43,8 +43,8 @@ BED_MARGIN_MM = 5.0
 GIS_DIR = "00-gis"
 ZONING_DIR = "zoning"
 LAYERS = ("terrain", "buildings", "roads", "parcel", "parcels", "landcover", "greenery", "trees", "zoning")
-# the county packages of GUGiK (BDOT10k, 3D buildings and trees) these layers read
-COUNTY_LAYERS = {"buildings", "roads", "greenery", "trees"}
+# the county packages of GUGiK (BDOT10k, 3D buildings and trees) these layers read; terrain reads BDOT10k's slopes
+COUNTY_LAYERS = {"terrain", "buildings", "roads", "greenery", "trees"}
 
 
 def zoning_summary(meta: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -238,6 +238,13 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
     else:
         t = np.load(gis / "terrain.npz")
         grid, resolution = t["heights"], float(t["es"][1] - t["es"][0])
+    if "terrain" in layers and counties:
+        try:
+            slope_list = services.slopes_in(area, counties, cache / "bdot10k", dl)
+            (gis / "slopes.json").write_text(json.dumps(slope_list), encoding="utf-8")
+            sources["slopes"] = {**services.SOURCES["slopes"], "fetched": now, "counties": counties}
+        except ArchiError as exc:
+            warnings.append(str(exc))
 
     buildings: list[dict[str, Any]] = keep("buildings.json", [])
     if "buildings" in layers:
@@ -451,6 +458,7 @@ def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
         cover=read("osm.json", None),
         trees=read("trees.json", []),
         tree_crowns=crowns,
+        slopes=read("slopes.json", []),
     )
 
 
@@ -526,7 +534,7 @@ def without_membranes(mesh: Any) -> tuple[Any, int]:
     return mesh, int(empty.sum())
 
 
-def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, terrain: str = "contour",
+def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, terrain: str = "flat",
                contour_interval_m: float | None = None, vertical_exaggeration: float = 1.0,
                buildings: bool = True, roads: str = "streets", mark_parcel: bool = True,
                base_mm: float = 3.0, bridges: bool = True, trees: bool = True, greenery: bool = True,

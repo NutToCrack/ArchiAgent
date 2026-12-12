@@ -82,12 +82,13 @@ class SiteInput:
     cover: dict[str, Any] | None = None  # OpenStreetMap land cover and water (osm.json)
     trees: list[dict[str, Any]] = field(default_factory=list)  # GUGiK's trees (trees.json, see greenery.trees_in)
     tree_crowns: dict[str, np.ndarray] | None = None  # their crowns as scanned (trees.npz)
+    slopes: list[dict[str, Any]] = field(default_factory=list)  # BDOT10k slopes and earthworks (slopes.json)
 
 
 @dataclass
 class SiteOptions:
     scale: int
-    terrain: str = "contour"
+    terrain: str = "flat"  # the relief only when asked for: contour (layered), minimal, or exact (real)
     contour_interval_m: float | None = None
     vertical_exaggeration: float = 1.0
     buildings: bool = True

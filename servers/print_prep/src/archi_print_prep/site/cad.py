@@ -2,8 +2,14 @@
 
 Unlike build_site, which makes a model to print and look at (levels cheated so they read, trees as clusters of
 balls on thick trunks, everything grown to the printer's minimum wall), this writes the site as it is, for
-Archicad and Revit: terrain, carriageways, sidewalks and green areas as surfaces of one ground, context
-buildings, trees at their scanned size, and the plot, in metres.
+Archicad and Revit: terrain, carriageways, track beds, paved areas (cycleways, car parks, squares, footpaths,
+sidewalks), water and green areas as surfaces of one ground, buildings (those on the plot apart), trees at their
+scanned size, and the plot, parcels, spot heights and slopes, in metres.
+
+Every kind of thing has its own layer, with the same name in every file (see LAYERS_3D, LAYERS_2D and the dxf.*
+names in the message catalogs): IfcPresentationLayerAssignment in the IFC (Archicad takes its layers from it),
+DXF layers, OBJ groups. Revit doesn't read IFC layers: it sorts by IFC class, so each IFC element also carries
+an ObjectType (Carriageway, Sidewalk, Lawns, Tree, ExistingOnPlot...).
 
 Coordinates are local: x = E - E0, y = N - N0 with (E0, N0) the area centre rounded to whole metres
 in EPSG:2180, and z the true height (PL-KRON86-NH). CAD programs misbehave hundreds of kilometres from
@@ -11,14 +17,15 @@ their origin (Revit warns beyond about 30 km), so the offset is stored instead: 
 IfcMapConversion, and in a README next to the files.
 
 Formats:
-- IFC4: terrain and its green areas as IfcGeographicElement, carriageways, sidewalks and bridge decks as
-  IfcCivilElement, buildings as IfcBuildingElementProxy extruded from their outline (clean cuts in plans), trees
-  as IfcGeographicElement (trunk and scanned crown), plot outline as IfcAnnotation. Opens in Revit, Archicad,
-  FreeCAD, Bonsai.
+- IFC4: terrain, water and green areas as IfcGeographicElement; carriageways, track beds, paved areas and bridge
+  decks as IfcCivilElement; buildings as IfcBuildingElementProxy extruded from their outline (clean cuts in
+  plans); trees as IfcGeographicElement (trunk and scanned crown); plot, parcels, their numbers, spot heights and
+  the study area as IfcAnnotation. Opens in Revit, Archicad, FreeCAD, Bonsai.
 - DXF (R2000), two files. site.dxf is the 3D model: polyface meshes on a layer per kind, with the triangles'
   diagonals hidden, so plans and wireframes show real edges only. site-plan.dxf is the 2D site plan: outlines on
-  layers with lineweights (plot 0.50, buildings and tracks 0.35, kerbs 0.25, sidewalk edges, tree crowns and
-  index contours 0.18, parcels, medium greenery with its hatch and contours 0.13 mm).
+  layers with lineweights (plot 0.50, buildings and tracks 0.35, kerbs and bridges 0.25, sidewalk edges, squares,
+  water, tree crowns, woods and index contours 0.18, everything else 0.13 mm). Only layers with something on
+  them are written.
 - OBJ + MTL: one group per kind, z up. Opens in Blender, Rhino, SketchUp, FreeCAD.
 - CSV: terrain points x, y, z, for terrain tools that build from survey points.
 
@@ -34,7 +41,7 @@ import json
 import math
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 import manifold3d as mf
 import numpy as np
@@ -66,19 +73,47 @@ TRUNK_SEGMENTS = 10
 CONTOUR_SMOOTHING_M = 2.0  # contours follow the ground generalised like a surveyor's, not every kerb
 PARCEL_TEXT_M = 1.2
 
-# Surfaces of the ground, each kept out of the ones before it. Kind -> IFC class, predefined or object type.
-SURFACES = ("roads", "sidewalks", "green_medium", "woods", "green_low")
-SURFACE_IFC = {"roads": ("IfcCivilElement", None), "sidewalks": ("IfcCivilElement", None),
+PLOT_SHARE = 0.5  # a building with at least this share of its footprint on the plot is on the plot
+SPOT_STEPS_M = (10.0, 20.0, 25.0, 50.0, 100.0)  # spot heights on a grid at the first step giving at most SPOT_MAX
+SPOT_MAX = 150
+SPOT_TEXT_M = 0.8
+SPOT_MARK_M = 0.15  # the radius of a spot height's dot
+SPOT_CLEAR_M = 1.0  # grid points keep this far from the plot's edge and from buildings
+SPOT_SPACING_M = 2.0  # a spot height closer than this to one before it is left out (a notch in the plot)
+RECREATION = {("landuse", "pitch"), ("landuse", "playground"), ("landuse", "track")}  # OpenMapTiles land use
+WATERWAYS = ("river", "canal", "stream", "ditch", "drain")
+
+# Surfaces of the ground, each kept out of the ones before it.
+SURFACES = ("roads", "tracks") + road_shapes.PAVED_KINDS + ("water", "recreation", "green_medium", "woods",
+                                                             "green_low")
+# kind -> IFC class and ObjectType. Archicad takes IFC elements' layers from the layer assignment; Revit sorts them
+# by class and keeps the ObjectType, which its filters and schedules can use.
+SURFACE_IFC = {"roads": ("IfcCivilElement", "Carriageway"), "tracks": ("IfcCivilElement", "Railway"),
+               "cycleways": ("IfcCivilElement", "Cycleway"), "parking": ("IfcCivilElement", "Parking"),
+               "squares": ("IfcCivilElement", "Square"), "footpaths": ("IfcCivilElement", "Footway"),
+               "sidewalks": ("IfcCivilElement", "Sidewalk"), "water": ("IfcGeographicElement", "Water"),
+               "recreation": ("IfcGeographicElement", "Recreation"),
                "green_medium": ("IfcGeographicElement", "Shrubs"), "woods": ("IfcGeographicElement", "Woods"),
                "green_low": ("IfcGeographicElement", "Lawns")}
+SURFACE_NAMES = {"roads": "Carriageways", "tracks": "Track beds", "cycleways": "Cycleways", "parking": "Car parks",
+                 "squares": "Squares and pedestrian areas", "footpaths": "Footpaths", "sidewalks": "Sidewalks",
+                 "water": "Water", "recreation": "Pitches and playgrounds",
+                 "green_medium": "Medium greenery (shrubs, hedges)", "woods": "High greenery (woods)",
+                 "green_low": "Low greenery (lawns)"}
 # DXF layers: kind -> (ACI colour, lineweight in mm or None for the default)
-LAYERS_3D = {"terrain": (8, None), "roads": (250, None), "sidewalks": (9, None), "green_medium": (3, None),
-             "woods": (94, None), "green_low": (83, None), "trees": (94, None), "buildings": (7, None),
-             "bridges": (252, None), "plot": (1, 0.50)}
-LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "tracks": (7, 0.35), "kerbs": (7, 0.25),
-             "bridges": (7, 0.25), "sidewalk_edges": (8, 0.18), "trees": (94, 0.18), "woods": (94, 0.18),
-             "contours_major": (34, 0.18), "parcels": (8, 0.13), "green_medium": (3, 0.13),
-             "contours": (32, 0.13), "green_low": (83, 0.13), "trails": (8, 0.13), "parcel_numbers": (8, 0.13)}
+LAYERS_3D = {"terrain": (8, None), "roads": (250, None), "tracks": (8, None), "cycleways": (12, None),
+             "parking": (251, None), "squares": (254, None), "footpaths": (31, None), "sidewalks": (9, None),
+             "water": (150, None), "recreation": (72, None), "green_medium": (3, None), "woods": (94, None),
+             "green_low": (83, None), "trees": (94, None), "buildings": (7, None), "plot_buildings": (7, None),
+             "bridges": (252, None), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13)}
+LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.35), "tracks": (7, 0.35),
+             "kerbs": (7, 0.25), "bridges": (7, 0.25), "sidewalk_edges": (8, 0.18), "squares": (8, 0.18),
+             "water": (5, 0.18), "trees": (94, 0.18), "woods": (94, 0.18), "contours_major": (34, 0.18),
+             "parcels": (8, 0.13), "footpaths": (8, 0.13), "cycleways": (12, 0.13), "parking": (8, 0.13),
+             "recreation": (72, 0.13), "green_medium": (3, 0.13), "green_low": (83, 0.13),
+             "contours": (32, 0.13), "slopes": (33, 0.13), "waterways": (5, 0.13), "trails": (8, 0.13),
+             "spot_heights": (7, 0.13), "parcel_numbers": (8, 0.13), "study_area": (8, 0.13)}
+DASHED = ("trails", "study_area")
 
 
 def layer_name(kind: str) -> str:
@@ -216,10 +251,18 @@ class SiteGeometry:
         green = shapely.union_all([g for g in levels.values() if not g.is_empty]) \
             if any(not g.is_empty for g in levels.values()) else Polygon()
         ways = road_shapes.carriageways(roads) if site.roads else Polygon()
-        walks = road_shapes.sidewalks(roads, site.land_parcels, site.street_land, green, footprints) \
-            if site.roads else Polygon()
-        wanted = {"roads": ways, "sidewalks": walks, "green_medium": levels["medium"], "woods": levels["high"],
-                  "green_low": levels["low"]}
+        paved = road_shapes.paved_areas(roads, site.land_parcels, site.street_land, green, footprints) \
+            if site.roads else {k: Polygon() for k in road_shapes.PAVED_KINDS}
+        cover = (site.cover or {}).get("areas", [])
+
+        def areas(test: Any) -> Any:
+            return road_shapes.polygons_shape([a["rings"] for a in cover
+                                               if test(a) and a.get("brunnel", "") != "tunnel" and a.get("rings")])
+
+        wanted = {"roads": ways, "tracks": road_shapes.rail_beds(roads) if site.roads else Polygon(), **paved,
+                  "water": areas(lambda a: a.get("layer") == "water"),
+                  "recreation": areas(lambda a: (a.get("layer"), a.get("class")) in RECREATION),
+                  "green_medium": levels["medium"], "woods": levels["high"], "green_low": levels["low"]}
         shapes, taken = {}, Polygon()
         for kind in SURFACES:
             s = _straight(local(wanted[kind]))
@@ -233,14 +276,79 @@ class SiteGeometry:
         self.terrain_faces = faces[0]
         self.surfaces = dict(zip(SURFACES, faces[1:]))
         self.road_faces = self.surfaces["roads"]
+        self.inside = box(self.xs[0], self.ys[0], self.xs[-1], self.ys[-1])
+        self.plot = self._plot_shape(site)
         self.buildings = self._buildings(site)
         self.trees = self._trees(site)
         self.parcel_lines = self._parcel(site)
-        self.plan = self._plan(site, roads, ways, walks, local)
+        self.land_lines = self._land_lines(site)
+        self.study_area = self._drape(np.asarray(self.inside.exterior.coords))
+        self.spot_heights = self._spot_heights()
+        self.plan = self._plan(site, roads, local)
 
     def local(self, pts: np.ndarray) -> np.ndarray:
         pts = np.asarray(pts, dtype=np.float64)
         return np.column_stack([pts[:, 0] - self.E0, pts[:, 1] - self.N0])
+
+    def _drape(self, pts: np.ndarray, lift: float = 0.05) -> np.ndarray:
+        """A line laid on the ground: points every metre, `lift` above it."""
+        pts = np.asarray(pts, dtype=np.float64)[:, :2]
+        dense = [pts[0]]
+        for p, q in zip(pts[:-1], pts[1:]):
+            n = max(1, int(np.ceil(np.hypot(*(q - p)))))
+            dense += [p + (q - p) * t for t in np.linspace(0, 1, n + 1)[1:]]
+        dense = np.array(dense)
+        z = self.ground(np.column_stack([dense[:, 1], dense[:, 0]])) + lift
+        return np.column_stack([dense, z])
+
+    def _plot_shape(self, site: SiteInput) -> Any:
+        polys = []
+        for poly in site.parcels:
+            if poly and len(poly[0]) >= 4:
+                polys.append(shapely.make_valid(Polygon(self.local(np.array(poly[0])),
+                                                        [self.local(np.array(r)) for r in poly[1:] if len(r) >= 4])))
+        return shapely.union_all(polys) if polys else Polygon()
+
+    def _land_lines(self, site: SiteInput) -> list[np.ndarray]:
+        """The parcels' boundaries inside the area, each shared boundary once, laid on the ground."""
+        rings = [LineString(self.local(np.array(r))) for p in site.land_parcels for poly in p["polygons"]
+                 for r in poly if len(r) >= 2]
+        if not rings:
+            return []
+        net = shapely.line_merge(shapely.union_all(rings).intersection(self.inside))
+        return [self._drape(line) for line in _lines(net)]
+
+    def _spot_heights(self) -> list[tuple[np.ndarray, float]]:
+        """Heights of the ground at the plot's corners and on a grid over the plot, or over the whole area when
+        there is no plot; not under buildings, where the elevation model only bridges the gap."""
+        region = self.plot.intersection(self.inside) if not self.plot.is_empty else self.inside
+        if region.is_empty:
+            return []
+        pts: list[np.ndarray] = []
+        for p in _polys(_straight(region, 0.5)) if not self.plot.is_empty else []:
+            pts += list(np.asarray(p.exterior.coords)[:-1])
+        step = next((s for s in SPOT_STEPS_M if region.area / s ** 2 <= SPOT_MAX), SPOT_STEPS_M[-1])
+        x0, y0, x1, y1 = region.bounds
+        gx = np.arange(math.ceil(x0 / step) * step, x1 + 1e-6, step)
+        gy = np.arange(math.ceil(y0 / step) * step, y1 + 1e-6, step)
+        if len(gx) and len(gy):
+            X, Y = np.meshgrid(gx, gy)
+            grid = np.column_stack([X.ravel(), Y.ravel()])
+            keep = region.buffer(-SPOT_CLEAR_M) if not self.plot.is_empty else region
+            ok = shapely.contains_xy(keep, grid[:, 0], grid[:, 1])
+            footprints = [p for b in self.buildings for p in b["outline"]]
+            if footprints:
+                ok &= ~shapely.contains_xy(shapely.union_all(footprints).buffer(SPOT_CLEAR_M), grid[:, 0], grid[:, 1])
+            pts += list(grid[ok])
+        kept: list[np.ndarray] = []
+        for p in pts:  # the plot's corners first, then the grid
+            if all(np.hypot(*(p - q)) >= SPOT_SPACING_M for q in kept):
+                kept.append(np.asarray(p, dtype=np.float64))
+        if not kept:
+            return []
+        xy = np.round(np.array(kept), 2)
+        z = self.ground(np.column_stack([xy[:, 1], xy[:, 0]]))
+        return [(p, round(float(h), 2)) for p, h in zip(xy, z)]
 
     def _buildings(self, site: SiteInput) -> list[dict[str, Any]]:
         out = []
@@ -258,8 +366,10 @@ class SiteGeometry:
             ground = float(np.min(self.ground(np.column_stack([pts[:, 1], pts[:, 0]]))))
             base = min(ground, b["base_h"]) - BUILDING_SINK_M
             mesh = cs.extrude(b["top_h"] - base).translate([0.0, 0.0, base]).to_mesh()
+            area = sum(p.area for p in polys)
+            on_plot = not self.plot.is_empty and sum(p.intersection(self.plot).area for p in polys) >= PLOT_SHARE * area
             out.append({"id": b["id"], "height_m": round(b["top_h"] - b["base_h"], 2), "source": b.get("source", ""),
-                        "outline": polys, "base": base, "top": float(b["top_h"]),
+                        "on_plot": bool(on_plot), "outline": polys, "base": base, "top": float(b["top_h"]),
                         "vertices": np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3],
                         "faces": np.asarray(mesh.tri_verts, dtype=np.int64)})
         return out
@@ -328,28 +438,21 @@ class SiteGeometry:
         return out, on_ground
 
     def _parcel(self, site: SiteInput) -> list[np.ndarray]:
+        """The plot's outline, laid on the ground."""
         lines = []
         for poly in site.parcels:
             for ring in poly:
                 pts = self.local(np.array(ring))
                 if not np.allclose(pts[0], pts[-1]):
                     pts = np.vstack([pts, pts[:1]])
-                # densify every metre so the outline follows the ground
-                dense = [pts[0]]
-                for p, q in zip(pts[:-1], pts[1:]):
-                    n = max(1, int(np.ceil(np.hypot(*(q - p)))))
-                    dense += [p + (q - p) * t for t in np.linspace(0, 1, n + 1)[1:]]
-                dense = np.array(dense)
-                z = self.ground(np.column_stack([dense[:, 1], dense[:, 0]])) + 0.05
-                lines.append(np.column_stack([dense, z]))
+                lines.append(self._drape(pts))
         return lines
 
-    def _plan(self, site: SiteInput, roads: list[dict[str, Any]], ways: Any, walks: Any, local: Any
-              ) -> dict[str, Any]:
+    def _plan(self, site: SiteInput, roads: list[dict[str, Any]], local: Any) -> dict[str, Any]:
         """The 2D site plan's linework, in local metres, by layer kind."""
         plan: dict[str, Any] = {k: [] for k in LAYERS_2D}
         plan["hatch"] = []
-        inside = box(self.xs[0], self.ys[0], self.xs[-1], self.ys[-1])
+        inside = self.inside
         for poly in site.parcels:
             plan["plot"] += [self.local(np.array(r)) for r in poly]
         for p in site.land_parcels:
@@ -368,7 +471,7 @@ class SiteGeometry:
                     plan["parcel_numbers"].append(((at.x, at.y), p["number"]))
         for b in self.buildings:
             for p in b["outline"]:
-                plan["buildings"] += _lines(p)
+                plan["plot_buildings" if b["on_plot"] else "buildings"] += _lines(p)
         footprints = shapely.union_all([p for b in self.buildings for p in b["outline"]]) if self.buildings \
             else Polygon()
         kerbs = local(road_shapes.carriageways(roads, private=True)) if roads else Polygon()
@@ -378,7 +481,9 @@ class SiteGeometry:
         if not walk.is_empty:
             keep_off = kerbs.union(footprints).buffer(0.1) if not kerbs.union(footprints).is_empty else Polygon()
             plan["sidewalk_edges"] = _lines(walk.boundary.difference(keep_off).intersection(inside))
-        for kind in ("green_medium", "woods", "green_low"):
+        # areas as closed outlines, so CAD can fill them and measure them
+        for kind in ("squares", "footpaths", "cycleways", "parking", "water", "recreation", "green_medium", "woods",
+                     "green_low"):
             shape = self.shapes[kind].intersection(inside)
             plan[kind] = _lines(shape)
             if kind == "green_medium":
@@ -388,6 +493,14 @@ class SiteGeometry:
             plan["tracks"] += _lines(local(LineString(line)))
         for line in road_shapes.trails(roads):
             plan["trails"] += _lines(local(LineString(line)))
+        for w in (site.cover or {}).get("waterways", []):
+            if w.get("class") in WATERWAYS and w.get("brunnel", "") != "tunnel" and len(w.get("line", [])) >= 2:
+                plan["waterways"] += _lines(local(LineString(w["line"])))
+        for s in site.slopes:
+            if len(s.get("line", [])) >= 2:
+                plan["slopes"] += _lines(local(LineString(s["line"])))
+        plan["spot_heights"] = self.spot_heights
+        plan["study_area"] = [np.asarray(inside.exterior.coords)]
         for b in self.bridges:
             plan["bridges"] += [np.vstack([q, q[:1]]) for q in b["outline"]]
         for t in self.trees:
@@ -530,6 +643,7 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
     import ifcopenshell.api.context as context
     import ifcopenshell.api.georeference as georeference
     import ifcopenshell.api.geometry as geometry
+    import ifcopenshell.api.layer as layer_api
     import ifcopenshell.api.project as project
     import ifcopenshell.api.pset as pset
     import ifcopenshell.api.root as root
@@ -550,25 +664,32 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
         f, coordinate_operation={"Eastings": geo.E0, "Northings": geo.N0, "OrthogonalHeight": 0.0},
         projected_crs={"Name": "EPSG:2180", "Description": "ETRS89 / Poland CS92 (PUWG 1992)",
                        "VerticalDatum": "PL-KRON86-NH"})
+    reps: dict[str, list[Any]] = {}  # layer kind -> the representations on it
+    counts: dict[str, int] = {}
 
-    def place(el: Any, rep: Any) -> Any:
+    def place(kind: str, el: Any, rep: Any) -> Any:
         geometry.assign_representation(f, product=el, representation=rep)
         geometry.edit_object_placement(f, product=el)
         spatial.assign_container(f, products=[el], relating_structure=site_el)
+        reps.setdefault(kind, []).append(rep)
+        counts[kind] = counts.get(kind, 0) + 1
         return el
 
-    def element(cls: str, name: str, vertices: np.ndarray, faces: np.ndarray, predefined: str | None = None,
-                object_type: str | None = None):
+    def element(kind: str, cls: str, name: str, vertices: np.ndarray, faces: np.ndarray,
+                object_type: str | None = None, predefined: str | None = None):
+        if object_type and cls == "IfcGeographicElement" and predefined is None:
+            predefined = "USERDEFINED"
         el = root.create_entity(f, ifc_class=cls, name=name, predefined_type=predefined)
         if object_type:
             el.ObjectType = object_type
         rep = geometry.add_mesh_representation(f, context=body, vertices=[vertices.round(4).tolist()],
                                                faces=[faces.tolist()])
-        return place(el, rep)
+        return place(kind, el, rep)
 
-    def extrusion(name: str, outline: list[Polygon], base: float, top: float):
+    def extrusion(kind: str, name: str, outline: list[Polygon], base: float, top: float, object_type: str):
         """A building as solids extruded from its outline: Archicad and Revit cut these cleanly in plans."""
         el = root.create_entity(f, ifc_class="IfcBuildingElementProxy", name=name)
+        el.ObjectType = object_type
         solids = []
         for p in outline:
             def curve(ring: Any) -> Any:
@@ -584,24 +705,39 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
             solids.append(f.createIfcExtrudedAreaSolid(profile, at, f.createIfcDirection([0.0, 0.0, 1.0]),
                                                        float(top - base)))
         rep = f.createIfcShapeRepresentation(body, "Body", "SweptSolid", solids)
-        return place(el, rep)
+        return place(kind, el, rep)
 
-    element("IfcGeographicElement", "Terrain", *_compact(geo.terrain_vertices, geo.terrain_faces),
+    def polyline(pts: np.ndarray) -> Any:
+        return f.createIfcPolyline([f.createIfcCartesianPoint([float(v) for v in p]) for p in np.round(pts, 3)])
+
+    def text(at: Iterable[float], literal: str) -> Any:
+        where = f.createIfcAxis2Placement3D(f.createIfcCartesianPoint([float(v) for v in at]), None, None)
+        return f.createIfcTextLiteral(literal, where, "RIGHT")
+
+    def annotation(kind: str, name: str, items: list[Any], rep_type: str) -> Any:
+        ann = root.create_entity(f, ifc_class="IfcAnnotation", name=name)
+        rep = f.createIfcShapeRepresentation(body, "Annotation", rep_type, items)
+        ann.Representation = f.createIfcProductDefinitionShape(None, None, [rep])
+        geometry.edit_object_placement(f, product=ann)
+        spatial.assign_container(f, products=[ann], relating_structure=site_el)
+        reps.setdefault(kind, []).append(rep)
+        counts[kind] = counts.get(kind, 0) + 1
+        return ann
+
+    def ground_at(xy: np.ndarray) -> float:
+        return float(geo.ground([[xy[1], xy[0]]])[0])
+
+    element("terrain", "IfcGeographicElement", "Terrain", *_compact(geo.terrain_vertices, geo.terrain_faces),
             predefined="TERRAIN")
-    counts = {"terrain": 1, "roads": 0, "sidewalks": 0, "green_areas": 0}
-    names = {"roads": "Roads", "sidewalks": "Sidewalks", "green_medium": "Medium greenery (shrubs, hedges)",
-             "woods": "High greenery (woods)", "green_low": "Low greenery (lawns)"}
     for kind in SURFACES:
         faces = geo.surfaces[kind]
         if not len(faces):
             continue
         cls, object_type = SURFACE_IFC[kind]
-        element(cls, names[kind], *_compact(geo.terrain_vertices, faces),
-                predefined="USERDEFINED" if object_type else None, object_type=object_type)
-        counts["roads" if kind == "roads" else "sidewalks" if kind == "sidewalks" else "green_areas"] += 1
+        element(kind, cls, SURFACE_NAMES[kind], *_compact(geo.terrain_vertices, faces), object_type=object_type)
     for i, b in enumerate(geo.bridges):
         name = f"Bridge deck {i + 1}" + (" (placeholder)" if b["estimated"] else "")
-        el = element("IfcCivilElement", name, b["vertices"], b["faces"])
+        el = element("bridges", "IfcCivilElement", name, b["vertices"], b["faces"], object_type="BridgeDeck")
         ps = pset.add_pset(f, product=el, name="Archi_BridgeDeck")
         height = ("estimated: its ends lie outside the area, so it stands flat at the headroom of what it crosses"
                   if b["estimated"] else "from the terrain at its ends"
@@ -610,85 +746,116 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
                                                "Placeholder": bool(b["estimated"]),
                                                "Source": f"OpenStreetMap bridge; height {height}"})
     for b in geo.buildings:
-        el = extrusion(f"Context building {b['id'][-12:]}", b["outline"], b["base"], b["top"])
+        if b["on_plot"]:
+            kind, name, object_type = "plot_buildings", "Existing building on the plot", "ExistingOnPlot"
+        else:
+            kind, name, object_type = "buildings", "Context building", "ContextBuilding"
+        el = extrusion(kind, f"{name} {b['id'][-12:]}", b["outline"], b["base"], b["top"], object_type)
         ps = pset.add_pset(f, product=el, name="Archi_ContextBuilding")
-        pset.edit_pset(f, pset=ps, properties={"Height": b["height_m"], "Source": b["source"]})
+        pset.edit_pset(f, pset=ps, properties={"Height": b["height_m"], "OnPlot": b["on_plot"],
+                                               "Source": b["source"]})
     for t in geo.trees:
-        el = element("IfcGeographicElement", f"Tree {t['id']}", *_tree_mesh(t), predefined="USERDEFINED",
-                     object_type="Tree")
+        el = element("trees", "IfcGeographicElement", f"Tree {t['id']}", *_tree_mesh(t), object_type="Tree")
         ps = pset.add_pset(f, product=el, name="Archi_Tree")
         pset.edit_pset(f, pset=ps, properties={
             "Height": round(t["height"], 2), "CrownDiameter": t["crown_d"], "TrunkDiameter": t["trunk_d"],
             "TrunkEstimated": True, "Scanned": t["scanned"],
             "Source": "GUGiK 3D tree models (LoD1), CC BY 4.0; crown from laser scanning, trunk width estimated"})
     for i, line in enumerate(geo.parcel_lines):
-        ann = root.create_entity(f, ifc_class="IfcAnnotation", name=f"Plot boundary {i + 1}")
-        pts = [f.createIfcCartesianPoint([float(v) for v in p]) for p in line.round(3)]
-        curve = f.createIfcPolyline(pts)
-        rep = f.createIfcShapeRepresentation(body, "Annotation", "Curve3D", [curve])
-        ann.Representation = f.createIfcProductDefinitionShape(None, None, [rep])
-        geometry.edit_object_placement(f, product=ann)
-        spatial.assign_container(f, products=[ann], relating_structure=site_el)
+        annotation("plot", f"Plot boundary {i + 1}", [polyline(line)], "Curve3D")
+    if geo.land_lines:
+        annotation("parcels", "Parcel boundaries", [polyline(line) for line in geo.land_lines], "Curve3D")
+    numbers = [text([*at, ground_at(np.asarray(at)) + 0.05], number) for at, number in geo.plan["parcel_numbers"]]
+    if numbers:
+        annotation("parcel_numbers", "Parcel numbers", numbers, "Text")
+    if geo.spot_heights:
+        annotation("spot_heights", "Spot heights",
+                   [text([*xy, z], f"{z:.2f}") for xy, z in geo.spot_heights], "Text")
+    annotation("study_area", "Study area", [polyline(geo.study_area)], "Curve3D")
+    for kind, items in reps.items():
+        layer_api.assign_layer(f, items=items, layer=layer_api.add_layer(f, name=layer_name(kind)))
     f.write(str(path))
-    return {**counts, "bridge_decks": len(geo.bridges), "buildings": len(geo.buildings), "trees": len(geo.trees),
-            "plot_outlines": len(geo.parcel_lines)}
+    return {**counts, "layers": len(reps)}
+
+
+def _layers(d: Dxf, table: dict[str, tuple[int, float | None]], dash: str = "Continuous") -> Any:
+    """A layer's name for a kind, declared the first time something goes on it: no empty layers in the file."""
+    names: dict[str, str] = {}
+
+    def name(kind: str) -> str:
+        if kind not in names:
+            colour, weight = table[kind]
+            names[kind] = d.layer(layer_name(kind), colour, weight, dash if kind in DASHED else "Continuous")
+        return names[kind]
+
+    return name
 
 
 def write_dxf(geo: SiteGeometry, path: Path) -> None:
-    """The 3D model: polyface meshes, the triangles' diagonals hidden, and the plot as a 3D polyline."""
+    """The 3D model: polyface meshes, the triangles' diagonals hidden, and the plot, parcels and the study area as
+    3D polylines on the ground."""
     d = Dxf()
-    name = {k: d.layer(layer_name(k), colour, weight) for k, (colour, weight) in LAYERS_3D.items()}
-    d.mesh(name["terrain"], geo.terrain_vertices, geo.terrain_faces)
+    name = _layers(d, LAYERS_3D, d.linetype("ARCHI_DASH", "Dashed __ __ __", [1.0, -0.6]))
+    d.mesh(name("terrain"), geo.terrain_vertices, geo.terrain_faces)
     for kind in SURFACES:
-        d.mesh(name[kind], geo.terrain_vertices, geo.surfaces[kind])
+        if len(geo.surfaces[kind]):
+            d.mesh(name(kind), geo.terrain_vertices, geo.surfaces[kind])
     for b in geo.bridges:
-        d.mesh(name["bridges"], b["vertices"], b["faces"])
+        d.mesh(name("bridges"), b["vertices"], b["faces"])
     for b in geo.buildings:
-        d.mesh(name["buildings"], b["vertices"], b["faces"])
+        d.mesh(name("plot_buildings" if b["on_plot"] else "buildings"), b["vertices"], b["faces"])
     for t in geo.trees:
         for v, fc in (t["trunk"], t["crown"]):
-            d.mesh(name["trees"], v, fc, feature_edges(v, fc, 30.0))
+            d.mesh(name("trees"), v, fc, feature_edges(v, fc, 30.0))
     for line in geo.parcel_lines:
-        d.polyline(name["plot"], line, closed=True)
+        d.polyline(name("plot"), line, closed=True)
+    for line in geo.land_lines:
+        d.polyline(name("parcels"), line, closed=len(line) > 2 and np.allclose(line[0], line[-1]))
+    d.polyline(name("study_area"), geo.study_area, closed=True)
     d.write(path)
+
+
+PLAN_LINES = ("study_area", "contours", "contours_major", "slopes", "waterways", "green_low", "woods", "green_medium",
+              "recreation", "water", "parking", "footpaths", "cycleways", "squares", "parcels", "sidewalk_edges",
+              "kerbs", "trails", "tracks", "bridges", "buildings", "plot_buildings", "plot")
 
 
 def write_plan_dxf(geo: SiteGeometry, path: Path) -> None:
     """The 2D site plan: outlines on layers with the lineweights of a site plan (see LAYERS_2D)."""
     d = Dxf()
-    dash = d.linetype("ARCHI_DASH", "Dashed __ __ __", [1.0, -0.6])
-    name = {k: d.layer(layer_name(k), colour, weight, dash if k == "trails" else "Continuous")
-            for k, (colour, weight) in LAYERS_2D.items()}
+    name = _layers(d, LAYERS_2D, d.linetype("ARCHI_DASH", "Dashed __ __ __", [1.0, -0.6]))
     plan = geo.plan
-    for kind in ("contours", "contours_major"):
-        for line, _ in plan[kind]:
-            d.polyline(name[kind], line, closed=len(line) > 2 and np.allclose(line[0], line[-1]))
-    for kind in ("green_low", "woods", "green_medium", "parcels", "sidewalk_edges", "kerbs", "trails", "tracks",
-                 "bridges", "buildings", "plot"):
+    for kind in PLAN_LINES:
         for line in plan[kind]:
-            d.polyline(name[kind], line, closed=len(line) > 2 and np.allclose(line[0], line[-1]))
+            if kind in ("contours", "contours_major"):
+                line = line[0]
+            d.polyline(name(kind), line, closed=len(line) > 2 and np.allclose(line[0], line[-1]))
     if plan["hatch"]:
-        d.hatch(name["green_medium"], plan["hatch"], spacing=1.0)
+        d.hatch(name("green_medium"), plan["hatch"], spacing=1.0)
     for _, centre, r in plan["trees"]:
-        d.circle(name["trees"], centre, r)
+        d.circle(name("trees"), centre, r)
     for at, text in plan["parcel_numbers"]:
-        d.text(name["parcel_numbers"], at, PARCEL_TEXT_M, text)
+        d.text(name("parcel_numbers"), at, PARCEL_TEXT_M, text)
+    for xy, z in plan["spot_heights"]:
+        d.circle(name("spot_heights"), xy, SPOT_MARK_M)
+        d.text(name("spot_heights"), (xy[0], xy[1] + SPOT_MARK_M + 0.6 * SPOT_TEXT_M), SPOT_TEXT_M, f"{z:.2f}")
     d.write(path)
 
 
+OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks": "0.55 0.50 0.45",
+               "cycleways": "0.70 0.45 0.42", "parking": "0.55 0.55 0.57", "squares": "0.82 0.80 0.76",
+               "footpaths": "0.80 0.76 0.68", "sidewalks": "0.78 0.77 0.74", "water": "0.45 0.62 0.80",
+               "recreation": "0.62 0.78 0.50", "green_medium": "0.42 0.58 0.32", "woods": "0.30 0.46 0.26",
+               "green_low": "0.60 0.74 0.45", "trees": "0.33 0.50 0.28", "bridges": "0.62 0.62 0.64",
+               "buildings": "0.92 0.91 0.88", "plot_buildings": "0.95 0.86 0.78", "plot": "0.85 0.20 0.20",
+               "parcels": "0.45 0.45 0.45", "study_area": "0.45 0.45 0.45"}
+
+
 def write_obj(geo: SiteGeometry, path: Path) -> None:
+    """One group per element, named for its layer, with a material per layer."""
     mtl = path.with_suffix(".mtl")
-    mtl.write_text("\n".join([
-        "newmtl terrain", "Kd 0.72 0.74 0.62",
-        "newmtl roads", "Kd 0.35 0.35 0.37",
-        "newmtl sidewalks", "Kd 0.78 0.77 0.74",
-        "newmtl green_medium", "Kd 0.42 0.58 0.32",
-        "newmtl woods", "Kd 0.30 0.46 0.26",
-        "newmtl green_low", "Kd 0.60 0.74 0.45",
-        "newmtl trees", "Kd 0.33 0.50 0.28",
-        "newmtl bridges", "Kd 0.62 0.62 0.64",
-        "newmtl buildings", "Kd 0.92 0.91 0.88",
-        "newmtl plot", "Kd 0.85 0.20 0.20", ""]), encoding="ascii")
+    mtl.write_text("\n".join(x for k, c in OBJ_COLOURS.items() for x in (f"newmtl {k}", f"Kd {c}")) + "\n",
+                   encoding="ascii")
     lines = [f"# Archi site export, metres, z up; local origin E {geo.E0:.0f} N {geo.N0:.0f} (EPSG:2180)",
              f"mtllib {mtl.name}"]
     offset = 1
@@ -702,6 +869,13 @@ def write_obj(geo: SiteGeometry, path: Path) -> None:
         lines.extend(f"f {a} {b} {c}" for a, b, c in faces)
         offset += len(used)
 
+    def polyline(name: str, material: str, line: np.ndarray) -> None:
+        nonlocal offset
+        lines.extend([f"g {name}", f"usemtl {material}"])
+        lines.extend(f"v {x:.3f} {y:.3f} {z:.3f}" for x, y, z in line)
+        lines.append("l " + " ".join(str(offset + k) for k in range(len(line))))
+        offset += len(line)
+
     block("terrain", "terrain", geo.terrain_vertices, geo.terrain_faces)
     for kind in SURFACES:
         if len(geo.surfaces[kind]):
@@ -709,14 +883,15 @@ def write_obj(geo: SiteGeometry, path: Path) -> None:
     for i, b in enumerate(geo.bridges):
         block(f"bridge_{i + 1}", "bridges", b["vertices"], b["faces"])
     for i, b in enumerate(geo.buildings):
-        block(f"building_{i + 1}", "buildings", b["vertices"], b["faces"])
+        kind = "plot_buildings" if b["on_plot"] else "buildings"
+        block(f"{kind[:-1]}_{i + 1}", kind, b["vertices"], b["faces"])
     for i, t in enumerate(geo.trees):
         block(f"tree_{i + 1}", "trees", *_tree_mesh(t))
     for i, line in enumerate(geo.parcel_lines):
-        lines.extend([f"g plot_{i + 1}", "usemtl plot"])
-        lines.extend(f"v {x:.3f} {y:.3f} {z:.3f}" for x, y, z in line)
-        lines.append("l " + " ".join(str(offset + k) for k in range(len(line))))
-        offset += len(line)
+        polyline(f"plot_{i + 1}", "plot", line)
+    for i, line in enumerate(geo.land_lines):
+        polyline(f"parcel_{i + 1}", "parcels", line)
+    polyline("study_area", "study_area", geo.study_area)
     path.write_text("\n".join(lines) + "\n", encoding="ascii")
 
 
@@ -730,12 +905,22 @@ def write_csv(geo: SiteGeometry, path: Path) -> None:
 def write_readme(geo: SiteGeometry, path: Path, label: str, files: list[str], sources: dict[str, Any]) -> None:
     src = "\n".join(tr("cad.source", layer=tr(f"layer.{k}"), source=v.get("source", ""), licence=v.get("licence", ""),
                       fetched=v.get("fetched", "")) for k, v in sources.items())
-    layers = ", ".join(f"{layer_name(k)} {w:.2f}" for k, (_, w) in LAYERS_2D.items())
+    layers = ", ".join(f"{layer_name(k)} {w:.2f}" for k, (_, w) in LAYERS_2D.items() if geo.plan.get(k))
     path.write_text(tr("cad.readme", label=label, written=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                       e=float(geo.E0), n=float(geo.N0), res=float(geo.resolution), smooth=float(SMOOTHING_M),
                       buildings=len(geo.buildings), bridges=len(geo.bridges), deck=bridge_shapes.DECK_M,
+                      model_layers=", ".join(layer_name(k) for k in model_layers(geo)),
                       trees=len(geo.trees), contours=float(getattr(geo, "contour_interval", 0.0)),
                       layers=layers, files=", ".join(files), sources=src), encoding="utf-8")
+
+
+def model_layers(geo: SiteGeometry) -> list[str]:
+    """The kinds with something on them in the 3D model, in the order of LAYERS_3D."""
+    used = {"terrain", "study_area"} | {k for k in SURFACES if len(geo.surfaces[k])}
+    used |= {"plot_buildings" if b["on_plot"] else "buildings" for b in geo.buildings}
+    used |= {k for k, items in (("bridges", geo.bridges), ("trees", geo.trees), ("plot", geo.parcel_lines),
+                                ("parcels", geo.land_lines)) if items}
+    return [k for k in LAYERS_3D if k in used]
 
 
 def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sources: dict[str, Any]
@@ -769,11 +954,17 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
         "terrain_triangles": int(len(geo.terrain_faces)),
         "road_triangles": int(len(geo.road_faces)),
         "sidewalk_triangles": int(len(geo.surfaces["sidewalks"])),
+        "paved_triangles": int(sum(len(geo.surfaces[k]) for k in road_shapes.PAVED_KINDS)),
         "green_triangles": int(sum(len(geo.surfaces[k]) for k in ("green_medium", "woods", "green_low"))),
         "bridge_decks": len(geo.bridges),
         "buildings": len(geo.buildings),
+        "buildings_on_plot": sum(b["on_plot"] for b in geo.buildings),
         "trees": len(geo.trees),
         "plot_outlines": len(geo.parcel_lines),
+        "spot_heights": len(geo.spot_heights),
+        # layer names as the files carry them: model for site.ifc, site.dxf and site.obj, plan for site-plan.dxf
+        "layers": {"model": [layer_name(k) for k in model_layers(geo)],
+                   "plan": {layer_name(k): w for k, (_, w) in LAYERS_2D.items() if geo.plan.get(k)}},
         "files": files + ["README.txt"],
         **({"ifc_elements": counts} if counts else {}),
     }

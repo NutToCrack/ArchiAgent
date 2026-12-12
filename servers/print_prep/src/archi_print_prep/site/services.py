@@ -34,7 +34,7 @@ from typing import Any
 
 import numpy as np
 import shapely
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon
 
 from ..config import ArchiError, Deadline
 from .geo import parse_wkt_polygons, ring_area
@@ -72,9 +72,14 @@ SOURCES = {
     "landcover": {"source": "OpenStreetMap land cover, parks and water (OpenFreeMap vector tiles)",
                   "url": "https://openfreemap.org",
                   "licence": "(c) OpenStreetMap contributors, ODbL; tiles (c) OpenMapTiles"},
-    "street_land": {"source": "GUGiK BDOT10k land under roads (OT_PTKM_A) and squares (OT_PTPL_A), for sidewalks",
+    "street_land": {"source": "GUGiK BDOT10k land under roads (OT_PTKM_A) and squares (OT_PTPL_A), for sidewalks; "
+                              "car parks (OT_KUKO_A)",
                     "url": "https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
                     "licence": "Free for any use (Polish open geodata)"},
+    "slopes": {"source": "GUGiK BDOT10k slopes (OT_RTLW_L, kind skarpa) and earthworks: embankments, cuttings, dikes "
+                         "(OT_BUZM_L)",
+               "url": "https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
+               "licence": "Free for any use (Polish open geodata)"},
     "greenery": {"source": "GUGiK BDOT10k woods (OT_PTLZ_A), shrubland (OT_PTRK_A), grass (OT_PTTR_A), hedges and "
                             "shrubs (OT_OIPR_L, OT_OIPR_P)",
                  "url": "https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
@@ -562,7 +567,9 @@ def roads_in(bbox: tuple[float, float, float, float], counties: list[str], cache
     return roads
 
 
-STREET_LAND = {"OT_PTKM_A": "roads", "OT_PTPL_A": "squares"}  # land under roads and railways; squares
+# land under roads and railways; squares; transport complexes, of which car parks are kept
+STREET_LAND = {"OT_PTKM_A": "roads", "OT_PTPL_A": "squares", "OT_KUKO_A": "parking"}
+PARKING = "parking"
 CLIP_MARGIN_M = 30.0
 
 
@@ -583,18 +590,72 @@ def clipped(shape: Any, bbox: tuple[float, float, float, float]) -> list[list[li
 
 def street_land_in(bbox: tuple[float, float, float, float], counties: list[str], cache: Path, deadline: Deadline
                    ) -> dict[str, list[list[list[list[float]]]]]:
-    """BDOT10k's land under roads and railways and its squares, reaching into the area: {"roads", "squares"}, each a
-    list of polygons. Where the land register gives no land use (Warsaw, for one), this is the street from facade
-    to facade, which tells sidewalks from plots."""
-    out: dict[str, list[Any]] = {"roads": [], "squares": []}
+    """BDOT10k's land under roads and railways, its squares and its car parks, reaching into the area: {"roads",
+    "squares", "parking"}, each a list of polygons. Where the land register gives no land use (Warsaw, for one), the
+    land under roads is the street from facade to facade, which tells sidewalks from plots."""
+    out: dict[str, list[Any]] = {"roads": [], "squares": [], "parking": []}
     for teryt in counties:
         for layer, path in bdot_layers(cache, teryt, tuple(STREET_LAND), deadline).items():
-            for _, kind, parts in bdot_features(path, layer, bbox):
+            for props, kind, parts in bdot_features(path, layer, bbox):
+                if STREET_LAND[layer] == "parking" and props.get("rodzaj", "") != PARKING:
+                    continue  # filling stations, depots, stations
                 if kind == "Polygon":
                     for rings in parts:
                         if len(rings[0]) >= 4:
                             out[STREET_LAND[layer]] += clipped(Polygon(rings[0], [r for r in rings[1:]
                                                                                   if len(r) >= 4]), bbox)
+            deadline.check()
+    return out
+
+
+SLOPE_LAYERS = ("OT_RTLW_L", "OT_BUZM_L")  # height lines (contours, slopes, ravines); earthworks
+SLOPE = "skarpa"
+MIN_WIDTH_M = 0.5  # an earthwork narrower than this at its crown or base is drawn by its middle line
+
+
+def slopes_in(bbox: tuple[float, float, float, float], counties: list[str], cache: Path, deadline: Deadline
+              ) -> list[dict[str, Any]]:
+    """Slopes and earthworks reaching into the area, as lines: [{"kind", "line"}], kind "slope" (the top edge of a
+    slope, as BDOT10k draws it), "embankment", "cutting" or "dike".
+
+    BDOT10k draws an earthwork by its middle line, with the widths of its crown and base; it is given here by the
+    edges of both, where they are known, which is how a site plan shows it."""
+    kinds = {"nasyp": "embankment", "fosa sucha lub wykop": "cutting", "wał przeciwpowodziowy lub grobla": "dike"}
+    e0, n0, e1, n1 = bbox
+    m = CLIP_MARGIN_M
+    frame = shapely.box(e0 - m, n0 - m, e1 + m, n1 + m)
+    out: list[dict[str, Any]] = []
+
+    def add(kind: str, line: Any) -> None:
+        for g in getattr(line, "geoms", [line]):
+            if g.geom_type == "LineString" and g.length > 0.5:
+                out.append({"kind": kind, "line": np.round(np.asarray(g.coords), 2).tolist()})
+
+    def width(props: dict[str, str], key: str) -> float:
+        try:
+            return float(props.get(key, "") or 0)
+        except ValueError:
+            return 0.0
+
+    for teryt in counties:
+        for layer, path in bdot_layers(cache, teryt, SLOPE_LAYERS, deadline).items():
+            for props, kind, parts in bdot_features(path, layer, bbox):
+                what = props.get("rodzaj", "")
+                if kind != "LineString" or (layer == "OT_RTLW_L" and what != SLOPE):
+                    continue
+                for pts in parts:
+                    if len(pts) < 2:
+                        continue
+                    line = LineString(pts)
+                    if layer == "OT_RTLW_L":
+                        add("slope", line.intersection(frame))
+                        continue
+                    edges = [w for w in (width(props, "szerokoscKorony"), width(props, "szerokoscPodstawy"))
+                             if w >= MIN_WIDTH_M]
+                    for w in edges or [0.0]:
+                        for side in ((-w / 2, w / 2) if w else (0.0,)):
+                            off = line.offset_curve(side, quad_segs=4, join_style="mitre") if side else line
+                            add(kinds.get(what, "embankment"), off.intersection(frame))
             deadline.check()
     return out
 

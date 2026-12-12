@@ -66,18 +66,19 @@ początku układu.
 
 Sprawdź w Archicadzie (otwórz albo scal `site-plan.dxf`):
 - [ ] Plik się otwiera bez błędu, jednostki to metry. Zanotuj dokładny komunikat, jeśli jakiś się pojawi.
-- [ ] Warstwy: DZIALKA_PROJEKTOWANA, BUDYNKI, TORY, KRAWEZNIKI, KRAWEDZIE_CHODNIKOW, ZIELEN_WYSOKA,
-  ZIELEN_SREDNIA, ZIELEN_NISKA, LASY, WARSTWICE_GLOWNE, WARSTWICE, DZIALKI, SCIEZKI, NUMERY_DZIALEK (i MOSTY,
-  jeśli są).
+- [ ] Warstwy: DZIALKA_PROJEKTOWANA, BUDYNKI, BUDYNKI_NA_DZIALCE, TORY, KRAWEZNIKI, KRAWEDZIE_CHODNIKOW,
+  PLACE, CIAGI_PIESZE, DROGI_ROWEROWE, ZIELEN_WYSOKA, ZIELEN_SREDNIA, ZIELEN_NISKA, LASY, WARSTWICE_GLOWNE,
+  WARSTWICE, RZEDNE, DZIALKI, SCIEZKI, NUMERY_DZIALEK, OBSZAR_OPRACOWANIA (i MOSTY, PARKINGI, WODY, CIEKI,
+  TERENY_REKREACYJNE, SKARPY, jeśli są). Nie ma pustych warstw.
 - [ ] Grubości warstw:
 
   | Warstwa | Grubość |
   |---|---|
   | DZIALKA_PROJEKTOWANA | 0,50 |
-  | BUDYNKI, TORY | 0,35 |
+  | BUDYNKI, BUDYNKI_NA_DZIALCE, TORY | 0,35 |
   | KRAWEZNIKI, MOSTY | 0,25 |
-  | KRAWEDZIE_CHODNIKOW, ZIELEN_WYSOKA, LASY, WARSTWICE_GLOWNE | 0,18 |
-  | DZIALKI, ZIELEN_SREDNIA, ZIELEN_NISKA, WARSTWICE, SCIEZKI, NUMERY_DZIALEK | 0,13 |
+  | KRAWEDZIE_CHODNIKOW, PLACE, WODY, ZIELEN_WYSOKA, LASY, WARSTWICE_GLOWNE | 0,18 |
+  | DZIALKI, CIAGI_PIESZE, DROGI_ROWEROWE, PARKINGI, TERENY_REKREACYJNE, ZIELEN_SREDNIA, ZIELEN_NISKA, WARSTWICE, SKARPY, CIEKI, SCIEZKI, RZEDNE, NUMERY_DZIALEK, OBSZAR_OPRACOWANIA | 0,13 |
 
   Jeśli wszystkie linie wyglądają jednakowo, sprawdź w ustawieniach translatora DXF/DWG, jak grubości linii
   przechodzą na pióra. Zanotuj, co trzeba było zmienić.
@@ -85,6 +86,10 @@ Sprawdź w Archicadzie (otwórz albo scal `site-plan.dxf`):
 - [ ] Krawężnik na prostym odcinku ulicy jest prosty, a zaokrąglenia są tylko na narożnikach skrzyżowań.
 - [ ] Drzewo to dwa okręgi na ZIELEN_WYSOKA: korona (średnica ze skaningu) i pień (szacowany, 0,15–1 m).
 - [ ] Numery działek stoją w działkach, na NUMERY_DZIALEK.
+- [ ] Rzędne (kropka i wysokość) stoją w narożnikach działki 173 i w siatce na niej, poza budynkami, na RZEDNE.
+  Porównaj jedną z Geoportalem: różnica do około 0,2 m.
+- [ ] Budynki stojące na działce 173 są na BUDYNKI_NA_DZIALCE, sąsiednie na BUDYNKI.
+- [ ] Droga rowerowa wzdłuż Mokotowskiej (jeśli jest w OpenStreetMap) jest na DROGI_ROWEROWE, a nie na CHODNIKI.
 - [ ] Wymiar: zmierz długość jednego budynku i porównaj z pomiarem na Geoportalu. Różnica do około 0,3 m.
 
 ### A4. Model 3D do Archicada w rzeczywistych wymiarach
@@ -97,6 +102,11 @@ Powinno się stać: Claude wskazuje `cad/site.ifc` (i `site.dxf` w 3D). Mówi, �
 buduje makiety (`build_site`).
 
 Sprawdź w Archicadzie (scal albo otwórz `site.ifc`):
+- [ ] **Warstwy w Archicadzie** (Dokumentacja > Warstwy): elementy z IFC są na osobnych warstwach o tych samych
+  nazwach co w DXF: TEREN, JEZDNIE, CHODNIKI, PLACE, DROGI_ROWEROWE, ZIELEN_NISKA, ZIELEN_WYSOKA, BUDYNKI,
+  BUDYNKI_NA_DZIALCE, DZIALKA_PROJEKTOWANA, DZIALKI, RZEDNE, OBSZAR_OPRACOWANIA (i inne, jeśli są). Nie ma
+  jednej warstwy ze wszystkim. Ukryj BUDYNKI_NA_DZIALCE: znikają tylko budynki na działce. **To jest właściwy
+  test zgłoszenia „wszystko na jednej warstwie”.** Zanotuj, jeśli Archicad doda swój przedrostek do nazw.
 - [ ] Teren, jezdnie i chodniki to osobne elementy, a jezdnie i chodniki leżą na terenie bez uskoków.
   W tym modelu nie ma podniesionej zieleni ani obniżonych ulic.
 - [ ] Budynki to bryły wyciągnięte z obrysu. Wysokość jednego budynku zgadza się z Geoportalem (LoD1) z
@@ -116,6 +126,9 @@ a jak to wczytać do revita? i czy linie z dxf będą miały te grubości?
 Sprawdź:
 - [ ] Claude radzi Insert → Link IFC dla `site.ifc` i Import CAD (albo Link CAD) dla `site-plan.dxf`.
 - [ ] W Revicie: IFC się linkuje, a elementy terenu, jezdni, chodników, budynków i drzew są widoczne.
+- [ ] Revit nie czyta warstw IFC. Zaznacz chodnik i sprawdź we właściwościach parametr typu obiektu IFC
+  (ObjectType = Sidewalk); budynek na działce ma ExistingOnPlot. Zanotuj, pod jaką nazwą Revit pokazuje ten
+  parametr i czy da się po nim filtrować widok.
 - [ ] DXF: warstwy są widoczne w Visibility/Graphics. Zanotuj, czy grubości przeszły i czy trzeba było mapować
   je ręcznie.
 
@@ -250,8 +263,9 @@ Sprawdź:
 Zmień język Archi na angielski i powtórz A3.
 
 Sprawdź:
-- [ ] Warstwy: PLOT, BUILDINGS, RAILWAYS, KERBS, SIDEWALK_EDGES, TREES, GREEN_MEDIUM, GREEN_LOW, WOODS,
-  CONTOURS_INDEX, CONTOURS, PARCELS, PATHS, PARCEL_NUMBERS, z tymi samymi grubościami.
+- [ ] Warstwy: PLOT, BUILDINGS, PLOT_BUILDINGS, RAILWAYS, KERBS, SIDEWALK_EDGES, SQUARES, FOOTPATHS, CYCLEWAYS,
+  TREES, GREEN_MEDIUM, GREEN_LOW, WOODS, CONTOURS_INDEX, CONTOURS, SPOT_HEIGHTS, PARCELS, PATHS, PARCEL_NUMBERS,
+  STUDY_AREA (i PARKING, WATER, WATERWAYS, RECREATION, SLOPES, jeśli są), z tymi samymi grubościami.
 
 ### C3. Wymiar drzewa w CAD kontra w druku
 

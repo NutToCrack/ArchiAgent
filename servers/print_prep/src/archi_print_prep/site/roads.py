@@ -8,7 +8,8 @@
   with the real corner splays and turning heads. Where the register gives no land use (Warsaw, for one),
   BDOT10k's land under roads and its squares stand in.
 - Sidewalks are the street less its carriageways and green, near a carriageway, with squares and paved
-  footpaths: no open data draws them as areas.
+  footpaths: no open data draws them as areas. For design software (paved_areas) they are split by use:
+  cycleways, car parks (BDOT10k), squares and pedestrian areas, footpaths away from the street, and sidewalks.
 
 Outlines are built in metres (EPSG:2180) with shapely; build.py and cad.py scale them.
 """
@@ -32,6 +33,10 @@ WIDTH_M = {  # carriageway width for both directions; one direction of a split r
 }
 # footpaths with a hard surface, drawn as areas like sidewalks; other paths (tracks, trails) stay lines
 PAVED_PATHS = ("footway", "pedestrian", "steps", "cycleway", "sidewalk", "crossing", "platform", "corridor")
+CYCLE_PATHS = ("cycleway",)
+SQUARE_PATHS = ("pedestrian", "platform")  # pedestrian streets and areas, platforms: squares, not footpaths
+PAVED_KINDS = ("cycleways", "parking", "squares", "footpaths", "sidewalks")  # paved_areas, first claim first
+STREET_SHARE = 0.5  # a footway with at least this share of its length in the street is a sidewalk mapped alone
 SIDEWALK_REACH_M = 12.0  # street land further than this from a carriageway is no sidewalk (a rail yard, a car park)
 RAIL_BED_M = 3.0  # a track's bed, kept out of sidewalks
 ONEWAY_SHARE = 0.5
@@ -235,10 +240,17 @@ def is_paved(road: dict[str, Any]) -> bool:
     return road.get("kind") == "pedestrian" or road.get("subclass", "") in PAVED_PATHS
 
 
-def walkways(roads: list[dict[str, Any]]) -> Any:
-    """Paved footpaths on the ground, widened to their width."""
+def walkways(roads: list[dict[str, Any]], which: Any = None) -> Any:
+    """Paved footpaths on the ground, widened to their width; with `which`, only those it accepts."""
     return _union([LineString(r["line"]).buffer(float(r["width_m"]) / 2, quad_segs=4) for r in roads
-                   if r.get("level") == "path" and is_paved(r) and on_ground(r) and len(r.get("line", [])) >= 2])
+                   if r.get("level") == "path" and is_paved(r) and on_ground(r) and len(r.get("line", [])) >= 2
+                   and (which is None or which(r))])
+
+
+def rail_beds(roads: list[dict[str, Any]]) -> Any:
+    """The beds of the tracks on the ground (not on bridges or in tunnels), RAIL_BED_M wide."""
+    return _union([LineString(line).buffer(RAIL_BED_M / 2, quad_segs=2) for line, _ in _lines(roads, "rail", True)
+                   if len(line) >= 2])
 
 
 def trails(roads: list[dict[str, Any]], bridges: bool = True) -> list[np.ndarray]:
@@ -265,6 +277,25 @@ def street_land(parcels: list[dict[str, Any]], bdot_land: dict[str, Any] | None)
     return space, polygons_shape(bdot_land.get("squares", []))
 
 
+def _beside_streets(roads: list[dict[str, Any]], space: Any) -> Any:
+    """The street land as far as SIDEWALK_REACH_M from a carriageway that has sidewalks: motorways, expressways
+    and their ramps have verges instead."""
+    town = carriageways([r for r in roads if r.get("kind") != "motorway" and not r.get("expressway")
+                         and not r.get("ramp")], fillet_m=0)
+    return space.intersection(town.buffer(SIDEWALK_REACH_M, quad_segs=4)) if not town.is_empty else Polygon()
+
+
+def _cut(shape: Any, roads: list[dict[str, Any]], green: Any, buildings: Any) -> Any:
+    """A paved shape less the carriageways, the tracks' beds, green and buildings, without slivers."""
+    if shape.is_empty:
+        return shape
+    for cut in (carriageways(roads), rail_beds(roads), green, buildings):
+        if cut is not None and not cut.is_empty:
+            shape = shape.difference(cut)
+    # slivers between a kerb and a green strip are no sidewalk
+    return shape.buffer(-0.2, quad_segs=2).buffer(0.2, quad_segs=2)
+
+
 def sidewalks(roads: list[dict[str, Any]], parcels: list[dict[str, Any]], bdot_land: dict[str, Any] | None,
               green: Any = None, buildings: Any = None, paths: bool = True) -> Any:
     """Sidewalks and other paved walking areas, in metres.
@@ -273,22 +304,59 @@ def sidewalks(roads: list[dict[str, Any]], parcels: list[dict[str, Any]], bdot_l
     squares, and with paths, paved footpaths wherever they are. A driveway across a sidewalk stays sidewalk, as
     it is built.
     """
-    ways = carriageways(roads)
     space, squares = street_land(parcels, bdot_land)
-    # motorways, expressways and their ramps have verges, not sidewalks
-    town = carriageways([r for r in roads if r.get("kind") != "motorway" and not r.get("expressway")
-                         and not r.get("ramp")], fillet_m=0)
-    near = space.intersection(town.buffer(SIDEWALK_REACH_M, quad_segs=4)) if not town.is_empty else Polygon()
-    shape = _union([near, squares] + ([walkways(roads)] if paths else []))
-    if shape.is_empty:
+    shape = _union([_beside_streets(roads, space), squares] + ([walkways(roads)] if paths else []))
+    return _cut(shape, roads, green, buildings)
+
+
+def paved_areas(roads: list[dict[str, Any]], parcels: list[dict[str, Any]], bdot_land: dict[str, Any] | None,
+                green: Any = None, buildings: Any = None) -> dict[str, Any]:
+    """The paved areas split by use, for design software, in metres: {"cycleways", "parking", "squares",
+    "footpaths", "sidewalks"}. They never overlap; together they are sidewalks() and the car parks.
+
+    Each claims its part in that order: cycleways their own strips, in the street too (a bike path beside the
+    sidewalk is a bike path); car parks, from BDOT10k (only the bigger ones are drawn there); squares, BDOT10k's
+    and pedestrian streets and areas; paved footpaths away from the street; and the sidewalks the rest, the street
+    land beside carriageways.
+    """
+    walks = sidewalks(roads, parcels, bdot_land, green, buildings)
+    space, squares = street_land(parcels, bdot_land)
+    near = _beside_streets(roads, space)
+    parking = _cut(polygons_shape((bdot_land or {}).get("parking", [])), roads, green, buildings)
+    street = near.buffer(1.0, quad_segs=2) if not near.is_empty else near
+
+    def away(r: dict[str, Any]) -> bool:
+        """A footway mostly off the street; one along it is a sidewalk mapped on its own, and the strip it
+        widens to past the street land is sidewalk too."""
+        line = LineString(r["line"])
+        return street.is_empty or line.length == 0 or line.intersection(street).length < STREET_SHARE * line.length
+
+    foot = walkways(roads, away)
+    claims = {
+        "cycleways": walks.intersection(walkways(roads, lambda r: r.get("subclass", "") in CYCLE_PATHS)),
+        "parking": parking,
+        "squares": walks.intersection(_union([squares, walkways(
+            roads, lambda r: r.get("kind") == "pedestrian" or r.get("subclass", "") in SQUARE_PATHS)])),
+        "footpaths": walks.intersection(foot.difference(near) if not near.is_empty else foot),
+        "sidewalks": walks,
+    }
+    out, taken = {}, Polygon()
+    for kind in PAVED_KINDS:
+        shape = claims[kind]
+        if not shape.is_empty and not taken.is_empty:
+            shape = shape.difference(taken)
+        shape = _polygonal(shape)
+        out[kind] = shape
+        taken = taken.union(shape) if not shape.is_empty else taken
+    return out
+
+
+def _polygonal(shape: Any) -> Any:
+    """The areas of a shape, without the lines and points a clip can leave."""
+    if shape.is_empty or shape.geom_type in ("Polygon", "MultiPolygon"):
         return shape
-    rails = [LineString(line).buffer(RAIL_BED_M / 2, quad_segs=2) for line, _ in _lines(roads, "rail", True)
-             if len(line) >= 2]
-    for cut in (ways, _union(rails), green, buildings):
-        if cut is not None and not cut.is_empty:
-            shape = shape.difference(cut)
-    # slivers between a kerb and a green strip are no sidewalk
-    return shape.buffer(-0.2, quad_segs=2).buffer(0.2, quad_segs=2)
+    polys = [g for g in getattr(shape, "geoms", [shape]) if g.geom_type in ("Polygon", "MultiPolygon")]
+    return _union(polys)
 
 
 def is_road_parcel(uses: list[str]) -> bool:
