@@ -6,7 +6,8 @@ GUGiK (Polish Head Office of Geodesy and Cartography), all free for any use:
 - NMT point service: terrain heights (1 m elevation model), sampled as a grid
 - 3D buildings: LoD1 CityGML per county, cached after the first download
 
-- BDOT10k topographic database: carriageways with measured widths, per county, only the road layer is downloaded
+- BDOT10k topographic database: carriageways with measured widths and greenery (see greenery.py), per county;
+  only the layers used are downloaded
 - EGiB land register: every parcel in an area with its land use, from the national WFS
 
 OpenStreetMap tiles are read in osm.py, zoning in zoning.py.
@@ -32,6 +33,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import shapely
+from shapely.geometry import Polygon
 
 from ..config import ArchiError, Deadline
 from .geo import parse_wkt_polygons, ring_area
@@ -69,6 +72,17 @@ SOURCES = {
     "landcover": {"source": "OpenStreetMap land cover, parks and water (OpenFreeMap vector tiles)",
                   "url": "https://openfreemap.org",
                   "licence": "(c) OpenStreetMap contributors, ODbL; tiles (c) OpenMapTiles"},
+    "street_land": {"source": "GUGiK BDOT10k land under roads (OT_PTKM_A) and squares (OT_PTPL_A), for sidewalks",
+                    "url": "https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
+                    "licence": "Free for any use (Polish open geodata)"},
+    "greenery": {"source": "GUGiK BDOT10k woods (OT_PTLZ_A), shrubland (OT_PTRK_A), grass (OT_PTTR_A), hedges and "
+                            "shrubs (OT_OIPR_L, OT_OIPR_P)",
+                 "url": "https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
+                 "licence": "Free for any use (Polish open geodata)"},
+    "trees": {"source": "GUGiK 3D tree models (Modele 3D drzew, LoD1, 2023), from airborne laser scanning; trunk "
+                        "widths estimated from the height",
+              "url": "https://opendata.geoportal.gov.pl/InneDane/Drzewa3D/",
+              "licence": "CC BY 4.0, Główny Urząd Geodezji i Kartografii"},
     "zoning": {"source": "GUGiK national integration of local plans (KIMPZP) and of general plans (POG), WMS",
                "url": "https://mapy.geoportal.gov.pl/wss/ext/",
                "licence": "Public planning data; the binding text is the plan resolution"},
@@ -449,65 +463,140 @@ class Road:
     line: np.ndarray  # (n, 2) EPSG:2180 centreline
 
 
-def _road_layer(cache: Path, teryt: str, deadline: Deadline) -> Path:
-    """The county's carriageway layer, pulled out of the BDOT10k package once and cached."""
+def bdot_layers(cache: Path, teryt: str, layers: tuple[str, ...], deadline: Deadline) -> dict[str, Path]:
+    """The county's BDOT10k layers (such as OT_SKJZ_L), each pulled out of the package once and cached as its own
+    zip; a layer the package lacks is left out of the answer."""
     cache.mkdir(parents=True, exist_ok=True)
-    path = cache / f"{teryt}_{ROAD_LAYER}.zip"
-    if path.is_file() and (time.time() - path.stat().st_mtime) < CACHE_DAYS * 86400:
-        return path
+    paths = {layer: cache / f"{teryt}_{layer}.zip" for layer in layers}
+    fresh = {layer: p for layer, p in paths.items()
+             if p.is_file() and (time.time() - p.stat().st_mtime) < CACHE_DAYS * 86400}
+    missing = [layer for layer in layers if layer not in fresh]
+    if not missing:
+        return fresh
     deadline.check()
     url = BDOT10K.format(voiv=teryt[:2], teryt=teryt)
     try:
         with zipfile.ZipFile(io.BufferedReader(RangeFile(url), buffer_size=4 << 20)) as z:
-            member = next((i for i in z.infolist() if i.filename.endswith(f"__{ROAD_LAYER}.xml")), None)
-            if member is None:
-                raise ArchiError(f"The BDOT10k package for county {teryt} has no carriageway layer.")
-            data = z.read(member)
+            for layer in missing:
+                member = next((i for i in z.infolist() if i.filename.endswith(f"__{layer}.xml")), None)
+                if member is None:
+                    continue
+                data = z.read(member)
+                tmp = paths[layer].with_suffix(".part")
+                with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as out:
+                    out.writestr(f"{teryt}_{layer}.xml", data)
+                tmp.replace(paths[layer])
+                fresh[layer] = paths[layer]
+                deadline.check()
     except (zipfile.BadZipFile, urllib.error.URLError, TimeoutError) as exc:
         raise ArchiError(f"Could not read the BDOT10k package for county {teryt} ({exc}). Try again later.") from exc
-    tmp = path.with_suffix(".part")
-    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        z.writestr(f"{teryt}_{ROAD_LAYER}.xml", data)
-    tmp.replace(path)
-    return path
+    return fresh
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _xy(el: Any) -> list[np.ndarray]:
+    return [np.array(p.text.split(), dtype=np.float64).reshape(-1, 2) for p in el.iter()
+            if _local(p.tag) in ("posList", "pos") and p.text]
+
+
+def bdot_features(path: Path, layer: str, bbox: tuple[float, float, float, float]):
+    """(attributes, kind, parts) of each feature of a cached BDOT10k layer that reaches into the area.
+
+    kind is "Point", "LineString" or "Polygon". Parts are (n, 2) arrays of points or lines; for polygons each part
+    is a list of rings, the outline first and then its holes.
+    """
+    e0, n0, e1, n1 = bbox
+    with zipfile.ZipFile(path) as z, z.open(z.infolist()[0]) as f:
+        for _, el in ET.iterparse(io.BufferedReader(f), events=("end",)):
+            if not el.tag.endswith(layer):
+                continue
+            # BDOT10k uses GML 3.2, the 3D buildings GML 3.1: match tags by local name
+            props = {_local(c.tag): (c.text or "").strip() for c in el}
+            props["id"] = next((v for k, v in el.attrib.items() if k.endswith("}id")), "")
+            polygons = [[*(_xy(e) for e in poly if _local(e.tag) == "exterior"),
+                         *(_xy(e) for e in poly if _local(e.tag) == "interior")] for poly in el.iter()
+                        if _local(poly.tag) == "Polygon"]
+            polygons = [[np.vstack(r) for r in rings if r] for rings in polygons]
+            polygons = [rings for rings in polygons if rings]
+            if polygons:
+                kind, parts = "Polygon", polygons
+            else:
+                lines = [np.vstack(_xy(g)) for g in el.iter()
+                         if _local(g.tag) in ("LineString", "Curve") and _xy(g)]
+                kind, parts = ("LineString", lines) if lines else ("Point", _xy(el))
+            el.clear()
+            if not parts:
+                continue
+            allc = np.vstack([np.vstack(q) if isinstance(q, list) else q for q in parts])
+            if allc[:, 0].max() < e0 or allc[:, 0].min() > e1 or allc[:, 1].max() < n0 or allc[:, 1].min() > n1:
+                continue
+            yield props, kind, parts
 
 
 def roads_in(bbox: tuple[float, float, float, float], counties: list[str], cache: Path, deadline: Deadline
              ) -> list[Road]:
     """Carriageways from BDOT10k crossing the area, for the given county TERYT codes."""
-    e0, n0, e1, n1 = bbox
     roads: list[Road] = []
     for teryt in counties:
-        path = _road_layer(cache, teryt, deadline)
-        with zipfile.ZipFile(path) as z, z.open(z.infolist()[0]) as f:
-            for _, el in ET.iterparse(io.BufferedReader(f), events=("end",)):
-                if not el.tag.endswith(ROAD_LAYER):
-                    continue
-                props = {c.tag.rsplit("}", 1)[-1]: (c.text or "").strip() for c in el}
-                # BDOT10k uses GML 3.2, the 3D buildings GML 3.1: match tags by local name
-                coords = [np.array(p.text.split(), dtype=np.float64).reshape(-1, 2) for p in el.iter()
-                          if p.tag.endswith("}posList") and p.text]
-                fid = next((v for k, v in el.attrib.items() if k.endswith("}id")), "")
-                el.clear()
-                if not coords:
-                    continue
-                line = np.vstack(coords)
-                if line[:, 0].max() < e0 or line[:, 0].min() > e1 or line[:, 1].max() < n0 or line[:, 1].min() > n1:
-                    continue
-                position = props.get("polozenie", "").lower()
-                if any(s in position for s in SKIP_POSITION):
-                    continue
-                kind = props.get("klasaDrogi", "inna")
-                try:
-                    width, source = float(props["szerokoscNawierzchni"]), "measured"
-                except (KeyError, ValueError):
-                    width, source = ROAD_WIDTH_M.get(kind, 5.0), "class default"
-                if width <= 0:
-                    width, source = ROAD_WIDTH_M.get(kind, 5.0), "class default"
-                name = " ".join(p for p in (props.get("ulicaCecha", ""), props.get("ulicaNazwa1", "")) if p)
-                roads.append(Road(fid, kind, name, props.get("materialNawierzchni", ""), width, source, line))
-            deadline.check()
+        path = bdot_layers(cache, teryt, (ROAD_LAYER,), deadline).get(ROAD_LAYER)
+        if path is None:
+            raise ArchiError(f"The BDOT10k package for county {teryt} has no carriageway layer.")
+        for props, _, parts in bdot_features(path, ROAD_LAYER, bbox):
+            line = np.vstack(parts)
+            position = props.get("polozenie", "").lower()
+            if any(s in position for s in SKIP_POSITION):
+                continue
+            kind = props.get("klasaDrogi", "inna")
+            try:
+                width, source = float(props["szerokoscNawierzchni"]), "measured"
+            except (KeyError, ValueError):
+                width, source = ROAD_WIDTH_M.get(kind, 5.0), "class default"
+            if width <= 0:
+                width, source = ROAD_WIDTH_M.get(kind, 5.0), "class default"
+            name = " ".join(p for p in (props.get("ulicaCecha", ""), props.get("ulicaNazwa1", "")) if p)
+            roads.append(Road(props["id"], kind, name, props.get("materialNawierzchni", ""), width, source, line))
+        deadline.check()
     return roads
+
+
+STREET_LAND = {"OT_PTKM_A": "roads", "OT_PTPL_A": "squares"}  # land under roads and railways; squares
+CLIP_MARGIN_M = 30.0
+
+
+def clipped(shape: Any, bbox: tuple[float, float, float, float]) -> list[list[list[list[float]]]]:
+    """A shape cut to the area and a margin around it, as polygons (rings of [e, n], the outline first)."""
+    e0, n0, e1, n1 = bbox
+    m = CLIP_MARGIN_M
+    shape = shapely.make_valid(shape).intersection(shapely.box(e0 - m, n0 - m, e1 + m, n1 + m))
+    out = []
+    for g in getattr(shape, "geoms", [shape]):
+        if g.geom_type == "Polygon" and g.area > 0.5:
+            out.append([np.round(np.asarray(g.exterior.coords), 2).tolist()]
+                       + [np.round(np.asarray(r.coords), 2).tolist() for r in g.interiors])
+        elif g.geom_type in ("MultiPolygon", "GeometryCollection"):
+            out += clipped(g, bbox)
+    return out
+
+
+def street_land_in(bbox: tuple[float, float, float, float], counties: list[str], cache: Path, deadline: Deadline
+                   ) -> dict[str, list[list[list[list[float]]]]]:
+    """BDOT10k's land under roads and railways and its squares, reaching into the area: {"roads", "squares"}, each a
+    list of polygons. Where the land register gives no land use (Warsaw, for one), this is the street from facade
+    to facade, which tells sidewalks from plots."""
+    out: dict[str, list[Any]] = {"roads": [], "squares": []}
+    for teryt in counties:
+        for layer, path in bdot_layers(cache, teryt, tuple(STREET_LAND), deadline).items():
+            for _, kind, parts in bdot_features(path, layer, bbox):
+                if kind == "Polygon":
+                    for rings in parts:
+                        if len(rings[0]) >= 4:
+                            out[STREET_LAND[layer]] += clipped(Polygon(rings[0], [r for r in rings[1:]
+                                                                                  if len(r) >= 4]), bbox)
+            deadline.check()
+    return out
 
 
 def stamp() -> str:

@@ -116,7 +116,7 @@ def test_terrain_from_the_old_fetch_asks_for_a_refetch(jobs):
     job = "site-synthetic-stale000"
     gis = write_site(jobs / job)
     data = build_site(job, 1000, "creality-k2-0.4", terrain="flat").data
-    assert not any("layers" in i for i in data["issues"])
+    assert not any('layers ["terrain"]' in i for i in data["issues"])
     sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
     del sources["terrain"]["points_per_request"]
     (gis / "sources.json").write_text(json.dumps(sources), encoding="utf-8")
@@ -509,8 +509,9 @@ def test_export_for_design_software(site_job, jobs):
     assert data["origin_2180"] == [637000.0, 487000.0] and data["buildings"] == 6 and data["plot_outlines"] == 1
     cad = jobs / site_job / "cad"
     model = load_model(cad / "site.ifc", env_limits(), Deadline(60, "test"))
-    assert model.counts_by_class == {"IfcAnnotation": 1, "IfcBuildingElementProxy": 6, "IfcCivilElement": 1,
-                                     "IfcGeographicElement": 1}
+    # terrain and the lawn; carriageways and sidewalks
+    assert model.counts_by_class == {"IfcAnnotation": 1, "IfcBuildingElementProxy": 6, "IfcCivilElement": 2,
+                                     "IfcGeographicElement": 2}
     lo, hi = model.bounds()
     assert hi[2] == pytest.approx(150.0, abs=0.01)  # the 40 m tower on 110 m ground, true heights
     ifc = ifcopenshell.open(str(cad / "site.ifc"))
@@ -520,9 +521,10 @@ def test_export_for_design_software(site_job, jobs):
     obj = trimesh.load(cad / "site.obj", force="mesh")
     assert obj.bounds[0][0] == pytest.approx(-60.0) and obj.bounds[1][2] == pytest.approx(150.0, abs=0.01)
     dxf = (cad / "site.dxf").read_text()
-    building_faces = dxf.count("\nBUILDINGS\n")  # one layer tag per building face
-    assert dxf.count("3DFACE") == data["terrain_triangles"] + data["road_triangles"] + building_faces
-    assert "\nPLOT\n" in dxf
+    assert "\nAC1015\n" in dxf and "3DFACE" not in dxf
+    faces = dxf.count("\nAcDbFaceRecord\n")  # polyface meshes, one face record per triangle
+    assert faces >= data["terrain_triangles"] + data["road_triangles"] + data["sidewalk_triangles"]
+    assert "\nPLOT\n" in dxf and "\nSIDEWALKS\n" in dxf and "\nGREEN_LOW\n" in dxf
     assert (cad / "terrain-points.csv").read_text().count("\n") == len(np.arange(-60, 61)) ** 2 + 1
 
 
@@ -534,7 +536,7 @@ def test_fetch_checks_its_input(jobs):
     with pytest.raises(ArchiError, match="between"):
         fetch_site_data(bbox=[637000, 487000, 640000, 490000])
     with pytest.raises(ArchiError, match="Unknown layer"):
-        fetch_site_data(point=[637000, 487000], layers=["trees"])
+        fetch_site_data(point=[637000, 487000], layers=["shrubbery"])
 
 
 def test_build_checks_its_input(site_job):
@@ -674,6 +676,36 @@ def test_bodies_without_volume_are_left_out_of_the_tiles():
     assert len(without_empty_bodies(tile).decompose()) == 1
     stl, removed = stl_ready(mf.Manifold.cube((10, 10, 5)))
     assert removed == 0 and stl.is_watertight
+
+
+def test_surfaces_that_touch_along_an_edge_stay_watertight_in_an_stl():
+    """Two solids touching along an edge are one valid solid with a vertex for each; an STL would join them into
+    an edge of four faces. A tree's crown grazing the ground left 1-13 such edges in tiles of Marki."""
+    import manifold3d as mf
+
+    from archi_print_prep.site.tools import stl_ready
+
+    kiss = mf.Manifold.cube((10, 10, 5)) + mf.Manifold.cube((10, 10, 5)).translate((10, 10, 0))
+    stl, _ = stl_ready(kiss)
+    assert stl.is_watertight and stl.volume == pytest.approx(1000.0, rel=1e-3)
+    assert np.abs(stl.vertices - np.round(stl.vertices)).max() < 2e-3  # moved by a micrometre, no more
+
+
+def test_small_closed_pockets_are_filled():
+    """A pocket a tree's crown and the ground close in is a body of negative volume: a floating body to the
+    check, though a slicer fills it anyway."""
+    import manifold3d as mf
+
+    from archi_print_prep.site.build import without_empty_bodies
+    from archi_print_prep.site.tools import stl_ready
+
+    pocket = mf.Manifold.cube((10, 10, 5)) - mf.Manifold.cube((0.5, 0.5, 0.5)).translate((4, 4, 2))
+    assert len(pocket.decompose()) == 2
+    assert len(without_empty_bodies(pocket).decompose()) == 1
+    stl, removed = stl_ready(pocket)
+    assert removed == 1 and len(stl.split(only_watertight=False)) == 1 and stl.is_watertight
+    big = mf.Manifold.cube((10, 10, 5)) - mf.Manifold.cube((2, 2, 2)).translate((4, 4, 1))
+    assert len(without_empty_bodies(big).decompose()) == 2  # a real hollow stays
 
 
 def test_build_site_leaves_membranes_out(site_job, monkeypatch):

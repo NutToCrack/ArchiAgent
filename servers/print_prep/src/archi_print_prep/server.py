@@ -468,6 +468,10 @@ class FetchSiteOut(BaseModel):
     buildings: dict[str, Any]
     roads: dict[str, int]
     parcels: dict[str, int] = Field(description="Parcels in the area, and how many are road parcels (street space)")
+    trees: dict[str, Any] = Field(default_factory=dict, description=(
+        "Trees GUGiK scanned in the area (count, height range in m), for the model and the CAD export"))
+    greenery_m2: dict[str, float] = Field(default_factory=dict, description=(
+        "Green areas inside the site from BDOT10k, m²: high (woods), medium (shrubs, hedges), low (grass)"))
     zoning: dict[str, Any] | None = Field(None, description=(
         "Local plans over the area (name, resolution, date, link to the text), general plan adopted or draft, and "
         "the plot's zones with their limits (max height, intensity, site coverage, min biologically active area)"))
@@ -488,6 +492,9 @@ class BuildSiteOut(BaseModel):
     buildings: int
     roads: int
     bridges: int = Field(0, description="Bridge decks spanning the gaps the elevation model leaves under them")
+    trees: int = Field(0, description="Model trees placed (clusters of balls on printable trunks)")
+    sidewalks_m2: float = Field(0, description="Sidewalks and paved walks engraved 0.2 mm deep, in m² of the site")
+    green_m2: float = Field(0, description="Green areas raised 0.4 mm, in m² of the site")
     parcel_marked: bool
     issues: list[str]
     report_path: str
@@ -507,16 +514,20 @@ async def fetch_site_data(
         "otherwise a 120 m square (one 1:500 tile)"))] = None,
     margin_m: Annotated[float, Field(ge=0, le=500, description=(
         "Ground kept around the parcel on every side, in metres: use it for 'X m from the plot boundary'"))] = 40.0,
-    layers: Annotated[list[Literal["terrain", "buildings", "roads", "parcel", "parcels", "landcover", "zoning"]] | None,
+    layers: Annotated[list[Literal["terrain", "buildings", "roads", "parcel", "parcels", "landcover", "greenery",
+                                   "trees", "zoning"]] | None,
                       Field(description="What to download. Default: all. Layers not listed keep what an earlier "
-                                        "fetch saved")] = None,
+                                        "fetch saved. trees reads GUGiK's 3D tree models, large files: the first "
+                                        "fetch in a county can take a few minutes")] = None,
     printer_profile: Profile = None,
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, FetchSiteOut]:
     """Downloads a site in Poland into a job's 00-gis folder: terrain heights (GUGiK 1 m elevation model),
     buildings with laser-scanned heights (GUGiK LoD1), roads and paths (OpenStreetMap, widths measured in
-    BDOT10k), the plot (ULDK), every parcel around it with its land use (GUGiK land register), green areas and
-    water (OpenStreetMap), and zoning: local plans and the general plan (GUGiK services). The only Archi tool
+    BDOT10k) and the street land sidewalks come from (BDOT10k), the plot (ULDK), every parcel around it with its
+    land use (GUGiK land register), green areas and water (OpenStreetMap), high, medium and low greenery
+    (BDOT10k), trees with their height and crown (GUGiK 3D tree models, laser-scanned), and zoning: local plans
+    and the general plan (GUGiK services). The only Archi tool
     that goes online. Give exactly one of parcel_id, address, point or bbox. Returns the model size and tile
     count at 1:200, 1:500 and 1:1000, scale_fit (the largest scale on one tile), and the plans and zone limits
     on the plot."""
@@ -542,8 +553,8 @@ async def build_site(
     vertical_exaggeration: Annotated[float, Field(ge=1.0, le=3.0, description="Stretch terrain heights")] = 1.0,
     buildings: Annotated[bool, Field(description="Include neighbouring buildings")] = True,
     roads: Annotated[Literal["streets", "engraved", "raised", "none"], Field(description=(
-        "streets (default): road parcels 0.2 mm deep with carriageways 0.6 mm deep inside, footpaths at 1:1000 "
-        "and larger; engraved: carriageways only, 0.6 mm; raised: carriageways as raised strips; none"))] = "streets",
+        "streets (default): sidewalks 0.2 mm deep and carriageways 0.6 mm deep, footpaths at 1:1000 and larger; "
+        "engraved: carriageways only, 0.6 mm; raised: carriageways as raised strips; none"))] = "streets",
     mark_parcel: Annotated[bool, Field(description="Engrave the plot boundary as a 1 mm groove")] = True,
     base_mm: Annotated[float, Field(ge=1, le=20, description=(
         "Base thickness under the lowest terrain, or under datum_h when given"))] = 3.0,
@@ -551,6 +562,13 @@ async def build_site(
         "Bridges and viaducts as decks over the road, rail or river below, with piers where a span is too long "
         "to print without supports or a tile seam cuts a deck (default). False leaves the gap the bare-ground "
         "elevation model has under them"))] = True,
+    trees: Annotated[bool, Field(description=(
+        "Trees as a model maker's clusters of balls, at their scanned height and crown, on trunks at least the "
+        "printer's target wall thick so slicers keep them, printable without supports (default). Needs the trees "
+        "layer fetched"))] = True,
+    greenery: Annotated[bool, Field(description=(
+        "Raise green areas (woods, shrubs, lawns) 0.4 mm above the plots, so they read against the paving "
+        "(default)"))] = True,
     datum_h: Annotated[float | None, Field(ge=-100, le=3000, description=(
         "For a grid of jobs that must meet flush: a height in metres (PL-KRON86-NH) at or below every job's "
         "lowest ground, the same in every job, usually the lowest terrain min_h of them all. The base's top and "
@@ -560,14 +578,16 @@ async def build_site(
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, BuildSiteOut]:
     """Builds a printable site model from the job's 00-gis data: terrain in the chosen preset, buildings joined
-    into blocks, streets and roads, bridges, plot boundary, on a base; split into tiles when larger than the bed.
+    into blocks, green areas raised and sidewalks and carriageways stepped down like a model maker's city model,
+    trees, bridges, plot boundary, on a base; split into tiles when larger than the bed. The model is stylised
+    to print and read well; export_site_model gives the site at its real dimensions for Archicad and Revit.
     Writes part STL files to 02-prep, readable by check_printability, render_preview and export_job.
     An area too big for one job (see ARCHI_MAX_SIDE_M and ARCHI_MAX_TILES) can be built as a grid of jobs with
     the same datum_h."""
     args = {"job_id": job_id, "scale": scale, "printer_profile_id": printer_profile, "terrain": terrain,
             "contour_interval_m": contour_interval_m, "vertical_exaggeration": vertical_exaggeration,
             "buildings": buildings, "roads": roads, "mark_parcel": mark_parcel, "base_mm": base_mm,
-            "bridges": bridges, "datum_h": datum_h}
+            "bridges": bridges, "trees": trees, "greenery": greenery, "datum_h": datum_h}
     from .site.tools import build_site as fn
 
     return await _run("build_site", args, fn, BuildSiteOut, ctx)
@@ -625,8 +645,11 @@ class ExportSiteOut(BaseModel):
     terrain_resolution_m: float
     terrain_triangles: int
     road_triangles: int
+    sidewalk_triangles: int = Field(0, description="Terrain triangles of sidewalks, squares and paved paths")
+    green_triangles: int = Field(0, description="Terrain triangles of lawns, shrubs and woods")
     bridge_decks: int = Field(0, description="Bridge and viaduct decks over the gaps the bare-ground terrain leaves")
     buildings: int
+    trees: int = Field(0, description="Trees at their scanned size: crown as GUGiK scanned it, trunk estimated")
     plot_outlines: int
     ifc_elements: dict[str, int] | None = None
     issues: list[str] = Field(default_factory=list)
@@ -639,10 +662,14 @@ async def export_site_model(
         description="Files to write. Default: all four")] = None,
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, ExportSiteOut]:
-    """Writes the site at real size, in metres, for design software: terrain, road surfaces, bridge and viaduct
-    decks, context buildings and the plot outline. IFC4 (georeferenced, for Revit, Archicad, FreeCAD, Bonsai), DXF with 3D faces, OBJ,
-    and a CSV of terrain points. Local origin at the area centre; the EPSG:2180 offset is in the IFC and in
-    README.txt. Writes into the job's cad/ folder. Runs offline from 00-gis."""
+    """Writes the site at real size, in metres, for design software: terrain with carriageways, sidewalks and
+    greenery as separate surfaces, bridge and viaduct decks, context buildings, trees (scanned crowns, estimated
+    trunks) and the plot outline. Unlike build_site's print model nothing is stylised or exaggerated. IFC4
+    (georeferenced, for Revit, Archicad, FreeCAD, Bonsai); DXF in two files, the 3D model and a 2D site plan with
+    a layer per element and drawing line weights (plot 0.50, buildings 0.35, kerbs 0.25, sidewalks and trees 0.18,
+    parcels 0.13 mm, shrubs hatched, contours); OBJ; and a CSV of terrain points. Local origin at the area centre;
+    the EPSG:2180 offset is in the IFC and in README.txt. Writes into the job's cad/ folder. Runs offline from
+    00-gis."""
     from .site.tools import export_site_model as fn
 
     return await _run("export_site_model", {"job_id": job_id, "formats": formats}, fn, ExportSiteOut, ctx)

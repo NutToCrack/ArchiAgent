@@ -276,19 +276,25 @@ def _ground(site, opts):
     return at, f.base
 
 
-def test_streets_step_down_twice(jobs, site_job):
+def test_levels_read_like_a_model_makers(jobs, site_job):
+    """Green +0.4 mm, plots 0, sidewalks -0.2 mm, carriageways -0.6 mm."""
     from archi_print_prep.site.tools import _load
 
     _, site = _load(jobs / site_job / "00-gis")
     at, base = _ground(site, build.SiteOptions(scale=500, terrain="flat"))
     assert at(E0 + 20, N0 - 10) == pytest.approx(base - 0.6, abs=0.02)  # carriageway
-    assert at(E0 + 20, N0 - 5) == pytest.approx(base - 0.2, abs=0.02)  # street space beside it
+    assert at(E0 + 20, N0 - 5) == pytest.approx(base - 0.2, abs=0.02)  # sidewalk: the street beside it
     assert at(E0 + 20, N0 + 2) == pytest.approx(base, abs=0.02)  # a plot
-    assert at(E0 + 45, N0 + 25) == pytest.approx(base - 0.2, abs=0.02)  # the footpath, at 1:500
+    assert at(E0 + 52, N0 + 30) == pytest.approx(base + 0.4, abs=0.02)  # the lawn
+    assert at(E0 + 48, N0 + 12) == pytest.approx(base, abs=0.02)  # the hole in the lawn
+    assert at(E0 + 45, N0 + 25) == pytest.approx(base - 0.2, abs=0.02)  # the footpath across it, at 1:500
     at, base = _ground(site, build.SiteOptions(scale=500, terrain="flat", roads="engraved"))
-    assert at(E0 + 20, N0 - 5) == pytest.approx(base, abs=0.02) and at(E0 + 45, N0 + 25) == pytest.approx(base)
+    assert at(E0 + 20, N0 - 5) == pytest.approx(base, abs=0.02)
+    assert at(E0 + 45, N0 + 25) == pytest.approx(base + 0.4, abs=0.02)  # no footpath: lawn
     at, base = _ground(site, build.SiteOptions(scale=2000, terrain="flat"))
-    assert at(E0 + 45, N0 + 25) == pytest.approx(base, abs=0.05)  # footpaths are left out at small scales
+    assert at(E0 + 45, N0 + 25) == pytest.approx(base + 0.4, abs=0.05)  # footpaths are left out at small scales
+    at, base = _ground(site, build.SiteOptions(scale=500, terrain="flat", greenery=False))
+    assert at(E0 + 52, N0 + 30) == pytest.approx(base, abs=0.02)
 
 
 def test_build_site_reports_street_parcels(site_job):

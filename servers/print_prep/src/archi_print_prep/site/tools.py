@@ -2,8 +2,9 @@
 
 A site job is a normal job folder with one more stage:
 
-    <job_id>/00-gis/    site.json, terrain.npz, buildings.json, roads.json, parcel.json, parcels.json,
-                        osm.json (land cover and water), zoning/ (plan images, zoning.json), sources.json
+    <job_id>/00-gis/    site.json, terrain.npz, buildings.json, roads.json, street_land.json, parcel.json,
+                        parcels.json, osm.json (land cover and water), greenery.json, trees.json and trees.npz
+                        (crowns), zoning/ (plan images, zoning.json), sources.json
     <job_id>/02-prep/   part STL files and manifest.json, readable by check_printability,
                         render_preview and export_job like any other job
 """
@@ -28,9 +29,9 @@ from ..core import ToolOutput, _rel
 from ..jobs import JOB_ID_RE, PREP_DIR, job_dir
 from ..meshutil import fit_on_bed
 from ..report import write_report
-from . import osm, services, zoning
+from . import greenery, osm, services, zoning
 from . import roads as road_shapes
-from .build import (EMPTY_BODY_MM3, MAX_SPAN_MM, ROAD_MODES, TERRAIN_PRESETS, SiteInput, SiteOptions,
+from .build import (EMPTY_BODY_MM3, MAX_SPAN_MM, SMALL_VOID_MM3, ROAD_MODES, TERRAIN_PRESETS, SiteInput, SiteOptions,
                     build_site_solid, tiles)
 from .geo import in_poland
 
@@ -41,7 +42,9 @@ MIN_SIDE_M = 20.0
 BED_MARGIN_MM = 5.0
 GIS_DIR = "00-gis"
 ZONING_DIR = "zoning"
-LAYERS = ("terrain", "buildings", "roads", "parcel", "parcels", "landcover", "zoning")
+LAYERS = ("terrain", "buildings", "roads", "parcel", "parcels", "landcover", "greenery", "trees", "zoning")
+# the county packages of GUGiK (BDOT10k, 3D buildings and trees) these layers read
+COUNTY_LAYERS = {"buildings", "roads", "greenery", "trees"}
 
 
 def zoning_summary(meta: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -214,7 +217,7 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
     gis = jobs_dir() / job_id / GIS_DIR
     gis.mkdir(parents=True, exist_ok=True)
     cache = jobs_dir() / "_cache"
-    pkgs = services.building_packages(area) if {"buildings", "roads"} & set(layers) else []
+    pkgs = services.building_packages(area) if COUNTY_LAYERS & set(layers) else []
     counties = [p["teryt"] for p in pkgs]
     src_file = gis / "sources.json"
     # layers not asked for keep what an earlier fetch of the same area saved
@@ -272,6 +275,34 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                       "line": r.line.round(3).tolist()} for r in bdot]
             sources["roads"] = {**services.SOURCES["roads_bdot10k"], "fetched": now, "counties": counties}
     (gis / "roads.json").write_text(json.dumps(roads, ensure_ascii=False), encoding="utf-8")
+    if "roads" in layers:
+        try:
+            street = services.street_land_in(area, counties, cache / "bdot10k", dl)
+            (gis / "street_land.json").write_text(json.dumps(street), encoding="utf-8")
+            sources["street_land"] = {**services.SOURCES["street_land"], "fetched": now, "counties": counties}
+        except ArchiError as exc:
+            warnings.append(str(exc))
+
+    green: dict[str, Any] = keep("greenery.json", {})
+    if "greenery" in layers:
+        try:
+            green = greenery.areas_in(area, counties, cache / "bdot10k", dl)
+            sources["greenery"] = {**services.SOURCES["greenery"], "fetched": now, "counties": counties}
+        except ArchiError as exc:
+            warnings.append(tr("site.greenery_failed", error=str(exc)))
+    (gis / "greenery.json").write_text(json.dumps(green), encoding="utf-8")
+
+    tree_list: list[dict[str, Any]] = keep("trees.json", [])
+    if "trees" in layers:
+        try:
+            tree_list, crowns, missing = greenery.trees_in(area, counties, cache / "drzewa3d", dl)
+            np.savez_compressed(gis / "trees.npz", **crowns)
+            sources["trees"] = {**services.SOURCES["trees"], "fetched": now, "counties": counties}
+            if missing:
+                warnings.append(tr("site.no_tree_models", counties=", ".join(missing)))
+        except ArchiError as exc:
+            warnings.append(tr("site.trees_failed", error=str(exc)))
+    (gis / "trees.json").write_text(json.dumps(tree_list), encoding="utf-8")
 
     if "landcover" in layers and osm_data is not None:
         cover = {"areas": [{**{k: a[k] for k in ("layer", "class", "subclass", "brunnel")},
@@ -350,6 +381,10 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                   "width_measured": sum(r["width_source"] == "measured" for r in roads),
                   "paths": sum(r.get("level") == "path" for r in roads)},
         "parcels": {"count": len(land), "road_parcels": sum(road_shapes.is_road_parcel(q["uses"]) for q in land)},
+        "trees": {"count": len(tree_list),
+                  "height_m": [min(t["height"] for t in tree_list), max(t["height"] for t in tree_list)]
+                  if tree_list else []},
+        "greenery_m2": _green_m2(green, area),
         "zoning": zoning_summary(zoning_meta),
         "at_scales": _at_scales(w, h, float(grid.max() - grid.min()), prof["bed_mm"]),
         "scale_fit": _site_fit(w, h, prof["bed_mm"]),
@@ -364,6 +399,7 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                  parcel=tr("fetch.parcel", number=plot["number"], precinct=precinct(plot.get("region")))
                  if plot else "")
                + (tr("fetch.parcels", n=len(land)) if land else "")
+               + (tr("fetch.trees", n=len(tree_list)) if tree_list else "")
                + zoning_sentence(data["zoning"])
                + (tr("fetch.warnings", n=len(warnings)) if warnings else ""))
     return ToolOutput(data, summary, job_id=job_id)
@@ -382,22 +418,44 @@ def terrain_stale(gis: Path) -> str | None:
     return tr("site.terrain_stale") if t and "points_per_request" not in t else None
 
 
+def _green_m2(green: dict[str, Any], area: tuple[float, float, float, float]) -> dict[str, float]:
+    """The area of each level of greenery inside the site, in square metres."""
+    from shapely.geometry import box
+
+    inside = box(*area)
+    return {level: round(road_shapes.polygons_shape(polys).intersection(inside).area)
+            for level, polys in green.items()}
+
+
 def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
+    def read(name: str, default: Any) -> Any:
+        path = gis / name
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else default
+
     site = json.loads((gis / "site.json").read_text(encoding="utf-8"))
     t = np.load(gis / "terrain.npz")
     parcel = json.loads((gis / "parcel.json").read_text(encoding="utf-8"))
+    crowns = None
+    if (gis / "trees.npz").is_file():
+        with np.load(gis / "trees.npz") as z:
+            crowns = {k: z[k] for k in z.files}
     return site, SiteInput(
         bbox=tuple(site["bbox"]),
         es=t["es"].astype(np.float64), ns=t["ns"].astype(np.float64), heights=t["heights"].astype(np.float64),
         buildings=json.loads((gis / "buildings.json").read_text(encoding="utf-8")),
         roads=json.loads((gis / "roads.json").read_text(encoding="utf-8")),
         parcels=parcel["polygons"] if parcel else [],
-        land_parcels=json.loads((gis / "parcels.json").read_text(encoding="utf-8"))
-        if (gis / "parcels.json").is_file() else [],
+        land_parcels=read("parcels.json", []),
+        street_land=read("street_land.json", None),
+        greenery=read("greenery.json", None),
+        cover=read("osm.json", None),
+        trees=read("trees.json", []),
+        tree_crowns=crowns,
     )
 
 
 STL_WELD_MM = 1e-4  # a tenth of a micrometre: far below what any printer resolves
+UNKISS_MM = 1e-3  # a micrometre: well above 32-bit rounding on a model under a metre, far below a printer
 
 
 def stl_ready(man: Any) -> tuple[Any, int]:
@@ -412,11 +470,16 @@ def stl_ready(man: Any) -> tuple[Any, int]:
     Before that, edges shorter than STL_WELD_MM collapse: where a pier meets a deck's underside, or a cut runs
     by a vertex, the solid can hold distinct vertices at one spot, which the file would join into an open edge.
     A triangle that rounding still leaves with two vertices on one spot goes: that is the same collapse.
+
+    Where two surfaces of the solid touch along an edge (a tree's cone grazing the ground, say), the solid keeps
+    a vertex for each; the file would join them into an edge of four faces, and the tile would not be
+    watertight. Such vertices are drawn apart along their own faces, by UNKISS_MM.
     """
     import trimesh
 
     tm = prep.manifold_to_trimesh(man.simplify(STL_WELD_MM))
-    tm = trimesh.Trimesh(vertices=tm.vertices.astype(np.float32).astype(np.float64), faces=tm.faces, process=True)
+    vertices = _unkissed(tm.vertices, tm.faces)
+    tm = trimesh.Trimesh(vertices=vertices.astype(np.float32).astype(np.float64), faces=tm.faces, process=True)
     f = tm.faces
     collapsed = (f[:, 0] == f[:, 1]) | (f[:, 1] == f[:, 2]) | (f[:, 2] == f[:, 0])
     if collapsed.any():
@@ -425,8 +488,28 @@ def stl_ready(man: Any) -> tuple[Any, int]:
     return without_membranes(tm)
 
 
+def _unkissed(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """The vertices, with those that share a spot (in 32-bit floats) with another moved UNKISS_MM towards the
+    middle of their own faces."""
+    v32 = vertices.astype(np.float32)
+    _, inverse, counts = np.unique(v32, axis=0, return_inverse=True, return_counts=True)
+    shared = np.flatnonzero(counts[inverse.ravel()] > 1)
+    if not len(shared):
+        return vertices
+    centre = vertices[faces].mean(axis=1)
+    pull = np.zeros_like(vertices)
+    np.add.at(pull, faces.ravel(), np.repeat(centre, 3, axis=0))
+    uses = np.bincount(faces.ravel(), minlength=len(vertices))[:, None]
+    out = vertices.copy()
+    step = pull[shared] / np.maximum(uses[shared], 1) - vertices[shared]
+    length = np.linalg.norm(step, axis=1, keepdims=True)
+    out[shared] += np.where(length > 0, step / np.maximum(length, 1e-12) * UNKISS_MM, 0.0)
+    return out
+
+
 def without_membranes(mesh: Any) -> tuple[Any, int]:
-    """The mesh without bodies (pieces joined by shared edges) that hold less volume than EMPTY_BODY_MM3."""
+    """The mesh without bodies (pieces joined by shared edges) that hold less volume than EMPTY_BODY_MM3, and
+    without closed pockets smaller than SMALL_VOID_MM3."""
     import trimesh
 
     if not len(mesh.faces):
@@ -435,7 +518,7 @@ def without_membranes(mesh: Any) -> tuple[Any, int]:
     tri = mesh.triangles
     signed = np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])) / 6.0
     volume = np.bincount(labels, weights=signed)
-    empty = np.abs(volume) < EMPTY_BODY_MM3
+    empty = (np.abs(volume) < EMPTY_BODY_MM3) | ((volume < 0) & (volume > -SMALL_VOID_MM3))
     if not empty.any() or empty.all():
         return mesh, 0
     mesh.update_faces(~empty[labels])
@@ -446,7 +529,8 @@ def without_membranes(mesh: Any) -> tuple[Any, int]:
 def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, terrain: str = "contour",
                contour_interval_m: float | None = None, vertical_exaggeration: float = 1.0,
                buildings: bool = True, roads: str = "streets", mark_parcel: bool = True,
-               base_mm: float = 3.0, bridges: bool = True, datum_h: float | None = None) -> ToolOutput:
+               base_mm: float = 3.0, bridges: bool = True, trees: bool = True, greenery: bool = True,
+               datum_h: float | None = None) -> ToolOutput:
     scale = check_scale(scale, MIN_SITE_SCALE, MAX_SITE_SCALE)
     if terrain not in TERRAIN_PRESETS:
         raise ArchiError(f"terrain must be one of {', '.join(TERRAIN_PRESETS)}, not '{terrain}'.")
@@ -479,7 +563,8 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
                   "Use a smaller area or a smaller scale (a larger denominator), or raise ARCHI_MAX_SECONDS.")
     opts = SiteOptions(scale=scale, terrain=terrain, contour_interval_m=contour_interval_m,
                        vertical_exaggeration=vertical_exaggeration, buildings=buildings, roads=roads,
-                       bridges=bridges, mark_parcel=mark_parcel, base_mm=base_mm, min_wall_mm=float(prof["min_wall_mm"]),
+                       bridges=bridges, mark_parcel=mark_parcel, base_mm=base_mm, trees=trees, greenery=greenery,
+                       min_wall_mm=float(prof["min_wall_mm"]), target_wall_mm=float(prof["target_wall_mm"]),
                        min_gap_mm=float(prof["min_gap_mm"]),
                        tile_mm=(prof["bed_mm"][0] - 2 * BED_MARGIN_MM, prof["bed_mm"][1] - 2 * BED_MARGIN_MM),
                        datum_h=datum_h)
@@ -523,13 +608,17 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
         issues.append(tr("site.bridge_piers", n=counts["bridge_piers"], span=MAX_SPAN_MM))
     if counts.get("bridges_estimated"):
         issues.append(tr("site.bridges_estimated", n=counts["bridges_estimated"]))
+    if trees and counts.get("trees_skipped"):
+        issues.append(tr("site.trees_skipped", n=counts["trees_skipped"], scale=scale))
+    if trees and not site.trees and "trees" not in site_meta.get("layers", []):
+        issues.append(tr("site.trees_not_fetched"))
     issues += site_meta.get("warnings", [])
     sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
 
     options = {"scale": scale, "printer_profile": prof["id"], "terrain": terrain,
                "contour_interval_m": contour_interval_m, "vertical_exaggeration": vertical_exaggeration,
-               "buildings": buildings, "roads": roads, "bridges": bridges, "mark_parcel": mark_parcel,
-               "base_mm": base_mm, "datum_h": datum_h}
+               "buildings": buildings, "roads": roads, "bridges": bridges, "trees": trees, "greenery": greenery,
+               "mark_parcel": mark_parcel, "base_mm": base_mm, "datum_h": datum_h}
     manifest = {
         "kind": "site",
         "job_id": job_id,
@@ -555,6 +644,9 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
         "buildings": counts["buildings"],
         "roads": counts["roads"],
         "bridges": counts["bridges"],
+        "trees": counts["trees"],
+        "sidewalks_m2": counts["sidewalks_m2"],
+        "green_m2": counts["green_m2"],
         "parcel_marked": counts["parcel_marked"],
         "issues": issues,
         "report_path": _rel(report),
@@ -563,6 +655,8 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
     summary = tr("site.summary", job=job_id, scale=scale, parts=tr("n.parts", n=len(parts)), n_parts=len(parts),
                 terrain=tr(f"terrain.{terrain}"), step=step, buildings=tr("n.buildings", n=counts["buildings"]),
                 n_buildings=counts["buildings"], roads=tr("n.roads", n=counts["roads"]), n_roads=counts["roads"])
+    if counts["trees"]:
+        summary += tr("site.trees_placed", n=counts["trees"])
     return ToolOutput(data, summary, job_id=job_id)
 
 
@@ -586,6 +680,8 @@ def export_site_model(job_id: str, formats: list[str] | None = None) -> ToolOutp
     summary = tr("export_site.summary", label=site_meta["label"], out=str(out),
                 buildings=tr("n.buildings", n=result["buildings"]), n_buildings=result["buildings"],
                 res=float(result["terrain_resolution_m"]), e=float(e0), n=float(n0))
+    if result["trees"]:
+        summary += tr("export_site.trees", n=result["trees"])
     if stale:
         summary += " " + stale
     return ToolOutput(data, summary, job_id=job_id)

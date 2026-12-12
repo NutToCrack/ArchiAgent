@@ -1,8 +1,9 @@
 """make_site_map: the site as a map to scale, a PDF to print and PNG previews, from the job's 00-gis data. Offline.
 
 Pages:
-- plan: terrain shading and contours, green areas and water (OpenStreetMap), street space (road parcels),
-  carriageways, paths and railways, every parcel with its number (land register), buildings, the plot;
+- plan: terrain shading and contours, green areas (woods and lawns, hatched shrubs and hedges) and water,
+  sidewalks, carriageways with their kerbs, paths and railways, trees with their crowns as scanned, every parcel
+  with its number (land register), buildings, the plot; lines in the weights of a site plan (LINE_MM);
 - zoning: one page per kind of plan found over the area: local plans (MPZP), the general plan (adopted, or the
   draft in preparation), drawn in the plans' colours with parcels, buildings and the plot on top, and a legend
   with the plans, the zones and the plot's limits.
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import shapely
 from PIL import Image, ImageChops, ImageDraw
 from scipy import ndimage
 from shapely.geometry import Polygon
@@ -32,6 +34,7 @@ from ..i18n import current, precinct, tr
 from ..jobs import job_dir
 from ..render import _font
 from . import bridges as bridge_shapes
+from . import greenery as green_shapes
 from . import roads as road_shapes
 from . import zoning
 
@@ -58,9 +61,7 @@ SAND = (243, 234, 205)
 WATER = (183, 213, 239)
 WATER_LINE = (104, 157, 212)
 CEMETERY = (219, 229, 213)
-STREET = (231, 229, 225)
 CARRIAGEWAY = (255, 255, 255)
-CASING = (138, 138, 138)
 BRIDGE = (238, 236, 232)  # a deck's edges, beside the way it carries
 BRIDGE_LINE = (45, 45, 45)
 PATH = (168, 118, 80)
@@ -72,6 +73,19 @@ PARCEL_TEXT = (70, 70, 70)
 BUILDING = (158, 158, 158)
 BUILDING_LINE = (72, 72, 72)
 PLOT = (214, 39, 40)
+SIDEWALK = (236, 233, 227)
+SIDEWALK_LINE = (110, 110, 110)
+KERB = (60, 60, 60)
+MEDIUM = (205, 226, 184)
+MEDIUM_LINE = (86, 132, 66)
+TREE_LINE = (58, 104, 48)
+TREE_FILL = (120, 170, 100)
+TREE_FILL_ALPHA = 0.22
+# line weights on paper, mm, as on an architect's site plan (plan sytuacyjny)
+LINE_MM = {"plot": 0.50, "buildings": 0.35, "tracks": 0.35, "kerbs": 0.25, "bridges": 0.25, "sidewalks": 0.18,
+           "trees": 0.18, "contours_index": 0.18, "parcels": 0.13, "green_medium": 0.13, "contours": 0.13,
+           "trails": 0.13}
+HATCH_MM = 1.2  # spacing of the hatch over medium greenery
 GRID = (110, 110, 110)
 INK = (30, 30, 30)
 SOFT = (110, 110, 110)
@@ -219,6 +233,58 @@ class Canvas:
                 p = p + [p[0]]
             self.draw.line(p, fill=colour, width=self.width(width_mm), joint="curve")
 
+    def stroke(self, lines: list[Any], colour: tuple[int, int, int], width_mm: float,
+               dash_mm: tuple[float, float] | None = None, closed: bool = False) -> None:
+        """Lines of one weight, true to it although pixels are whole: a line 1.5 pixels wide is drawn 2 pixels
+        wide at three quarters of its colour, so 0.13 and 0.18 mm differ on paper."""
+        if not lines:
+            return
+        w = width_mm * self.mm
+        wpx = max(1, math.ceil(w - 0.15))
+        mask = Image.new("L", self.img.size, 0)
+        md = ImageDraw.Draw(mask)
+        for pts in lines:
+            p = self.px(pts)
+            if len(p) < 2 or not self._visible(p):
+                continue
+            if closed and p[0] != p[-1]:
+                p = p + [p[0]]
+            for seg in (_dashes(p, dash_mm[0] * self.mm, dash_mm[1] * self.mm) if dash_mm else [p]):
+                md.line(seg, fill=255, width=wpx, joint="curve")
+        if w < wpx:
+            mask = mask.point(lambda v, a=w / wpx: int(v * a))
+        self.img.paste(colour, (0, 0), mask)
+
+    def tint(self, shape: Any, colour: tuple[int, int, int], alpha: float) -> None:
+        """A shape filled with a colour seen through: alpha 0 leaves the map, 1 covers it."""
+        outer, holes = road_shapes.rings(shape)
+        if not outer:
+            return
+        mask = Image.new("L", self.img.size, 0)
+        md = ImageDraw.Draw(mask)
+        for fill, group in ((int(255 * alpha), outer), (0, holes)):
+            for ring in group:
+                md.polygon(self.px(ring), fill=fill)
+        self.img.paste(colour, (0, 0), mask)
+
+    def hatch(self, shape: Any, colour: tuple[int, int, int], spacing_mm: float, width_mm: float) -> None:
+        """Lines at 45 degrees across a shape."""
+        outer, holes = road_shapes.rings(shape)
+        if not outer:
+            return
+        mask = Image.new("L", self.img.size, 0)
+        md = ImageDraw.Draw(mask)
+        for fill, group in ((255, outer), (0, holes)):
+            for ring in group:
+                md.polygon(self.px(ring), fill=fill)
+        h, w = mask.size[1], mask.size[0]
+        yy, xx = np.ogrid[:h, :w]
+        period = spacing_mm * self.mm * math.sqrt(2.0)
+        line = width_mm * self.mm * math.sqrt(2.0)
+        stripes = np.clip(line - np.mod(xx + yy, period), 0.0, 1.0)
+        a = (np.asarray(mask, dtype=np.float32) / 255.0) * stripes
+        self.img.paste(colour, (0, 0), Image.fromarray((a * 255).astype(np.uint8), "L"))
+
     def line(self, pts: Any, colour: tuple[int, int, int], width_mm: float, dash_mm: tuple[float, float] | None = None
              ) -> None:
         p = self.px(pts)
@@ -255,6 +321,30 @@ class Canvas:
         return img.transform(self.img.size, Image.AFFINE, data, resample=resample)
 
 
+def _dashes(p: list[tuple[float, float]], on: float, off: float) -> list[list[tuple[float, float]]]:
+    """A polyline in pixels cut into dashes on pixels long with gaps off between them."""
+    out, cur, drawing, left = [], [p[0]], True, on
+    for (x0, y0), (x1, y1) in zip(p[:-1], p[1:]):
+        seg = math.hypot(x1 - x0, y1 - y0)
+        t = 0.0
+        while seg > 1e-9 and seg - t > 1e-9:
+            step = min(left, seg - t)
+            t += step
+            left -= step
+            q = (x0 + (x1 - x0) * t / seg, y0 + (y1 - y0) * t / seg)
+            if drawing:
+                cur.append(q)
+            if left <= 1e-9:
+                if drawing and len(cur) >= 2:
+                    out.append(cur)
+                drawing = not drawing
+                left = on if drawing else off
+                cur = [q]
+    if drawing and len(cur) >= 2:
+        out.append(cur)
+    return out
+
+
 def _hillshade(es: np.ndarray, ns: np.ndarray, heights: np.ndarray) -> np.ndarray:
     de = float(es[1] - es[0]) if len(es) > 1 else 1.0
     dn = float(ns[1] - ns[0]) if len(ns) > 1 else 1.0
@@ -279,24 +369,19 @@ def _terrain(c: Canvas, t: dict[str, np.ndarray], interval: float, shade: bool) 
     # generalise like a cartographer: about 1 mm on paper, so ditches and kerbs don't break contours into loops
     sigma_m = max(1.5, 1.0 * c.sheet.scale / 1000)
     smooth = ndimage.gaussian_filter(heights, sigma_m / res_e)[::-1].astype(np.float32)
-    hmap = np.asarray(c.image(Image.fromarray(smooth, "F"), bbox, res_e))
-    lev = np.floor(hmap / interval).astype(np.int32)
-    # a contour runs between two pixels on different levels: mark both, so lines are two pixels wide
-    edge = np.zeros(lev.shape, dtype=bool)
-    index = np.zeros(lev.shape, dtype=bool)
-    h_diff = lev[:, 1:] != lev[:, :-1]
-    v_diff = lev[1:, :] != lev[:-1, :]
-    h_idx = h_diff & (np.maximum(lev[:, 1:], lev[:, :-1]) % 5 == 0)  # every fifth contour is thicker
-    v_idx = v_diff & (np.maximum(lev[1:, :], lev[:-1, :]) % 5 == 0)
-    for mark, h, v in ((edge, h_diff, v_diff), (index, h_idx, v_idx)):
-        mark[:, 1:] |= h
-        mark[:, :-1] |= h
-        mark[1:, :] |= v
-        mark[:-1, :] |= v
-    if c.sheet.dpi >= 200:
-        index = ndimage.binary_dilation(index)
-    c.img.paste(CONTOUR, (0, 0), Image.fromarray((edge & ~index).astype(np.uint8) * 255, "L"))
-    c.img.paste(CONTOUR_INDEX, (0, 0), Image.fromarray(index.astype(np.uint8) * 255, "L"))
+    hmap = np.asarray(c.image(Image.fromarray(smooth, "F"), bbox, res_e)).astype(np.float64)
+    # each pixel's distance to the nearest contour, in pixels: the height off the level over the slope; a line
+    # covers the pixels nearer than half its width, its edge pixels in part, so lines keep their true weight
+    gy, gx = np.gradient(hmap)
+    slope = np.hypot(gx, gy)
+    flat = slope < 1e-5
+    slope[flat] = 1.0
+    for colour, step, width_mm in ((CONTOUR, interval, LINE_MM["contours"]),
+                                   (CONTOUR_INDEX, 5 * interval, LINE_MM["contours_index"])):
+        off = np.abs(hmap - np.round(hmap / step) * step) / slope
+        cover = np.clip(width_mm * c.mm / 2 + 0.5 - off, 0.0, 1.0)
+        cover[flat] = 0.0
+        c.img.paste(colour, (0, 0), Image.fromarray((cover * 255).astype(np.uint8), "L"))
 
 
 def _parcel_labels(c: Canvas, land: list[dict[str, Any]], highlight: str | None, label_mm: float) -> None:
@@ -368,6 +453,9 @@ class SiteData:
     zoning: dict[str, Any] | None
     zoning_dir: Path
     sources: dict[str, Any]
+    greenery: dict[str, Any] | None = None
+    street_land: dict[str, Any] | None = None
+    trees: list[dict[str, Any]] | None = None
 
 
 def load(gis: Path) -> SiteData:
@@ -381,7 +469,8 @@ def load(gis: Path) -> SiteData:
     return SiteData(read("site.json", {}), {k: t[k] for k in ("es", "ns", "heights")}, read("buildings.json", []),
                     read("roads.json", []), read("parcel.json", None), read("parcels.json", []),
                     read("osm.json", {"areas": [], "waterways": []}), read("zoning/zoning.json", None),
-                    gis / "zoning", read("sources.json", {}))
+                    gis / "zoning", read("sources.json", {}), read("greenery.json", None),
+                    read("street_land.json", None), read("trees.json", []))
 
 
 def _focus(d: SiteData) -> tuple[float, float]:
@@ -426,10 +515,21 @@ def _label_mm(scale: int) -> float:
 
 def plan_page(d: SiteData, sheet: Sheet) -> tuple[Image.Image, list[tuple[str, Any, str]], dict[str, Any]]:
     c = Canvas(sheet, GROUND)
+    # land cover that is no greenery (water, sand, cemeteries, pitches) from OpenStreetMap; greenery from both
+    # OpenStreetMap and BDOT10k, by level
+    green_layers = set(green_shapes.OSM_GREEN)
     for a in sorted(d.cover.get("areas", []), key=lambda a: a["layer"] == "water"):
-        colour = AREA_COLOURS.get((a["layer"], a["class"])) or AREA_COLOURS.get((a["layer"], ""))
-        if colour and a.get("brunnel") != "tunnel":
+        key = (a["layer"], a["class"])
+        colour = AREA_COLOURS.get(key) or AREA_COLOURS.get((a["layer"], ""))
+        if colour and a.get("brunnel") != "tunnel" and (key not in green_layers or a["layer"] == "park"):
             c.fill(a["rings"], colour)
+    levels = green_shapes.green_areas(d.greenery, d.cover)
+    c.fill_shape(levels["low"], GRASS)
+    c.fill_shape(levels["high"], WOOD)
+    c.fill_shape(levels["medium"], MEDIUM)
+    for a in d.cover.get("areas", []):  # water over everything
+        if a["layer"] == "water" and a.get("brunnel") != "tunnel":
+            c.fill(a["rings"], WATER)
     for w in d.cover.get("waterways", []):
         if w.get("brunnel") != "tunnel":
             c.line(w["line"], WATER_LINE, max(0.2, WATERWAY_M.get(w["class"], 1.0) * 1000 / sheet.scale))
@@ -437,39 +537,57 @@ def plan_page(d: SiteData, sheet: Sheet) -> tuple[Image.Image, list[tuple[str, A
     relief = float(heights.max() - heights.min())
     interval = contour_interval(sheet.scale, relief)
     _terrain(c, d.terrain, interval, shade=True)
-    space = road_shapes.street_space(d.land)
-    c.fill_shape(space, STREET)
-    casing = 0.12 * sheet.scale / 1000
+    c.hatch(levels["medium"], MEDIUM_LINE, HATCH_MM, LINE_MM["green_medium"])
+    c.stroke(_outlines(levels["medium"]), MEDIUM_LINE, LINE_MM["green_medium"])
+    footprints = shapely.union_all([Polygon(b["footprint"], [h for h in b.get("holes", []) if len(h) >= 4])
+                                    .buffer(0) for b in d.buildings if len(b["footprint"]) >= 4]) \
+        if d.buildings else Polygon()
+    green = shapely.union_all([g for g in levels.values() if not g.is_empty]) \
+        if any(not g.is_empty for g in levels.values()) else Polygon()
+    walks = road_shapes.sidewalks(d.roads, d.land, d.street_land, green, footprints)
+    c.fill_shape(walks, SIDEWALK)
 
-    def ways_paths_rails(roads: list[dict[str, Any]], bridges: bool, within: Any = None) -> tuple[Any, list, list]:
-        ways = road_shapes.carriageways(roads, private=True, bridges=bridges)
-        edged = ways.buffer(casing) if not ways.is_empty else ways
+    def ways_paths_rails(roads: list[dict[str, Any]], within: Any = None) -> tuple[Any, list, list]:
+        ways = road_shapes.carriageways(roads, private=True)
         if within is not None:  # a deck's ways end square with it
-            ways, edged = ways.intersection(within), edged.intersection(within)
-        c.fill_shape(edged, CASING)
+            ways = ways.intersection(within)
         c.fill_shape(ways, CARRIAGEWAY)
-        paths = road_shapes.path_lines(roads, bridges=bridges)
-        for line in paths:
-            c.line(line, PATH, 0.22, dash_mm=(1.1, 0.7))
-        rails = road_shapes.path_lines(roads, "rail", bridges=bridges)
-        for line in rails:
-            c.line(line, RAIL, 0.6)
-            c.line(line, (255, 255, 255), 0.25, dash_mm=(1.5, 1.5))
+        c.stroke(_outlines(ways), KERB, LINE_MM["kerbs"])
+        paths = road_shapes.trails(roads, bridges=False)
+        c.stroke(paths, PATH, LINE_MM["trails"], dash_mm=(1.1, 0.7))
+        rails = road_shapes.path_lines(roads, "rail", bridges=False)
+        c.stroke(rails, RAIL, LINE_MM["tracks"])
         return ways, paths, rails
 
     # what runs on the ground first, then each level of bridges over it: a deck with dark edges, square at the
     # abutments, and the ways it carries on top
-    ways, paths, rails = ways_paths_rails(d.roads, bridges=False)
+    ways, paths, rails = ways_paths_rails(d.roads)
+    if not walks.is_empty:  # a sidewalk's edges, where it meets no kerb and no wall
+        keep_off = ways.union(footprints).buffer(0.1 * sheet.scale / 1000)
+        c.stroke(_outlines(walks, keep_off), SIDEWALK_LINE, LINE_MM["sidewalks"])
     decks = bridge_shapes.outlines(d.roads)
-    edge = max(0.25 * sheet.scale / 1000, 0.25)  # about 0.25 mm on paper
     for layer, deck in decks:
         on = [r for r in d.roads if bridge_shapes.is_bridge(r) and bridge_shapes.layer_of(r) == layer]
-        c.fill_shape(deck.buffer(edge, cap_style="flat", join_style="mitre"), BRIDGE_LINE)
         c.fill_shape(deck, BRIDGE)
-        w, p, rl = ways_paths_rails([dict(r, brunnel="") for r in on], bridges=False, within=deck)
+        c.stroke(_outlines(deck), BRIDGE_LINE, LINE_MM["bridges"])
+        w, p, rl = ways_paths_rails([dict(r, brunnel="") for r in on], within=deck)
         ways, paths, rails = ways.union(w), paths + p, rails + rl
-    _draw_parcels(c, d, PARCEL, 0.13)
-    _draw_buildings(c, d, BUILDING, 0.2)
+    c.stroke([r for p in d.land for poly in p["polygons"] for r in poly], PARCEL, LINE_MM["parcels"], closed=True)
+    for b in d.buildings:
+        c.fill([b["footprint"]] + b.get("holes", []), BUILDING)
+    c.stroke([r for b in d.buildings for r in [b["footprint"]] + b.get("holes", [])], BUILDING_LINE,
+             LINE_MM["buildings"], closed=True)
+    trees = d.trees or []
+    if trees:
+        crowns = shapely.union_all([shapely.Point(t["crown_e"], t["crown_n"]).buffer(t["crown_r"], quad_segs=8)
+                                    for t in trees if t.get("crown_r", 0) > 0])
+        c.tint(crowns, TREE_FILL, TREE_FILL_ALPHA)
+        c.stroke([np.asarray(shapely.Point(t["crown_e"], t["crown_n"]).buffer(t["crown_r"], quad_segs=8)
+                             .exterior.coords) for t in trees if t.get("crown_r", 0) > 0], TREE_LINE,
+                 LINE_MM["trees"])
+        trunk = max(0.4 * sheet.scale / 1000, 0.25)  # a dot about 0.8 mm across on paper
+        c.fill_shape(shapely.union_all([shapely.Point(t["e"], t["n"]).buffer(trunk, quad_segs=4) for t in trees]),
+                     TREE_LINE)
     _draw_plot(c, d)
     _parcel_labels(c, d.land, d.plot.get("id") if d.plot else None, _label_mm(sheet.scale))
     _grid(c)
@@ -480,28 +598,48 @@ def plan_page(d: SiteData, sheet: Sheet) -> tuple[Image.Image, list[tuple[str, A
                                            precinct=precinct(d.plot.get("region")))))
     if d.land:
         legend.append(("outline", PARCEL, tr("map.parcels")))
-    if not space.is_empty:
-        legend.append(("fill", STREET, tr("map.street_space")))
+    if d.buildings:
+        legend.append(("building", BUILDING, tr("map.buildings")))
     if not ways.is_empty:
         legend.append(("road", None, tr("map.carriageways")))
+    if not walks.is_empty:
+        legend.append(("sidewalk", SIDEWALK, tr("map.sidewalks")))
     if decks:
         legend.append(("bridge", None, tr("map.bridges")))
     if paths:
-        legend.append(("dash", PATH, tr("map.paths")))
+        legend.append(("dash", PATH, tr("map.trails")))
     if rails:
         legend.append(("rail", RAIL, tr("map.rails")))
-    if d.buildings:
-        legend.append(("fill", BUILDING, tr("map.buildings")))
-    classes = {(a["layer"], a["class"]) for a in d.cover.get("areas", [])}
-    if any(AREA_COLOURS.get(k) == GRASS or k[0] == "park" for k in classes):
+    if trees:
+        legend.append(("tree", TREE_LINE, tr("map.trees")))
+    if not levels["high"].is_empty:
+        legend.append(("fill", WOOD, tr("map.green_high")))
+    if not levels["medium"].is_empty:
+        legend.append(("hatch", MEDIUM_LINE, tr("map.green_medium")))
+    if not levels["low"].is_empty:
         legend.append(("fill", GRASS, tr("map.green")))
-    if ("landcover", "wood") in classes:
-        legend.append(("fill", WOOD, tr("map.wood")))
+    classes = {(a["layer"], a["class"]) for a in d.cover.get("areas", [])}
     if any(k[0] == "water" for k in classes) or d.cover.get("waterways"):
         legend.append(("fill", WATER, tr("map.water")))
     legend.append(("line", CONTOUR_INDEX, tr("map.contours", step=float(interval), index=float(interval * 5))))
     info = {"contour_interval_m": interval}
     return c.img, legend, info
+
+
+def _outlines(shape: Any, keep_off: Any = None) -> list[np.ndarray]:
+    """A shape's outlines as lines, less the parts within keep_off."""
+    if shape is None or shape.is_empty:
+        return []
+    edge = shape.boundary
+    if keep_off is not None and not keep_off.is_empty:
+        edge = edge.difference(keep_off)
+    out = []
+    for g in getattr(edge, "geoms", [edge]):
+        if g.geom_type in ("LineString", "LinearRing") and len(g.coords) >= 2:
+            out.append(np.asarray(g.coords))
+        elif hasattr(g, "geoms"):
+            out += [np.asarray(q.coords) for q in g.geoms if len(q.coords) >= 2]
+    return out
 
 
 def zoning_page(d: SiteData, sheet: Sheet, kind: str) -> tuple[Image.Image, list[tuple[str, Any, str]], list[str]]:
@@ -590,10 +728,29 @@ def _swatch(draw: ImageDraw.ImageDraw, kind: str, colour: Any, box: tuple[float,
     w = max(1, int(round(0.3 * mm)))
     if kind == "fill":
         draw.rectangle(box, fill=colour, outline=(120, 120, 120), width=max(1, int(0.1 * mm)))
+    elif kind == "building":
+        draw.rectangle(box, fill=colour, outline=BUILDING_LINE, width=max(1, int(round(LINE_MM["buildings"] * mm))))
+    elif kind == "sidewalk":
+        draw.rectangle(box, fill=colour, outline=SIDEWALK_LINE, width=max(1, int(round(LINE_MM["sidewalks"] * mm))))
+    elif kind == "hatch":
+        draw.rectangle(box, fill=MEDIUM, outline=colour, width=max(1, int(round(LINE_MM["green_medium"] * mm))))
+        h, k = y1 - y0, -(y1 - y0)
+        while k < x1 - x0:  # lines at 45 degrees, x = x0 + k + t * h, y = y1 - t * h, kept inside the box
+            t0, t1 = max(0.0, -k / h), min(1.0, (x1 - x0 - k) / h)
+            if t1 > t0:
+                draw.line([(x0 + k + t0 * h, y1 - t0 * h), (x0 + k + t1 * h, y1 - t1 * h)], fill=colour,
+                          width=max(1, int(round(LINE_MM["green_medium"] * mm))))
+            k += HATCH_MM * mm
+    elif kind == "tree":
+        r = (y1 - y0) / 2
+        cx = x0 + r + 0.5 * mm
+        draw.ellipse((cx - r, ym - r, cx + r, ym + r), fill=(205, 225, 195), outline=colour,
+                     width=max(1, int(round(LINE_MM["trees"] * mm))))
+        draw.ellipse((cx - 0.4 * mm, ym - 0.4 * mm, cx + 0.4 * mm, ym + 0.4 * mm), fill=colour)
     elif kind == "outline":
         draw.rectangle(box, outline=colour, width=max(1, int(0.45 * mm)))
     elif kind == "road":
-        draw.rectangle(box, fill=CARRIAGEWAY, outline=CASING, width=max(1, int(0.25 * mm)))
+        draw.rectangle(box, fill=CARRIAGEWAY, outline=KERB, width=max(1, int(round(LINE_MM["kerbs"] * mm))))
     elif kind == "bridge":
         h = (y1 - y0) * 0.3
         draw.rectangle(box, fill=BRIDGE)
@@ -606,11 +763,7 @@ def _swatch(draw: ImageDraw.ImageDraw, kind: str, colour: Any, box: tuple[float,
             draw.line([(x, ym), (min(x + 1.1 * mm, x1), ym)], fill=colour, width=w)
             x += 1.8 * mm
     elif kind == "rail":
-        draw.line([(x0, ym), (x1, ym)], fill=colour, width=max(1, int(0.6 * mm)))
-        x = x0 + 0.5 * mm
-        while x < x1:
-            draw.line([(x, ym), (min(x + 1.2 * mm, x1), ym)], fill=(255, 255, 255), width=max(1, int(0.25 * mm)))
-            x += 2.4 * mm
+        draw.line([(x0, ym), (x1, ym)], fill=colour, width=max(1, int(round(LINE_MM["tracks"] * mm))))
     else:
         draw.line([(x0, ym), (x1, ym)], fill=colour, width=w)
 
@@ -713,8 +866,8 @@ def compose(sheet: Sheet, map_img: Image.Image, title: str, d: SiteData, legend:
 
 
 def _sources_text(d: SiteData) -> str:
-    names = [tr(f"map.src_{k}") for k in ("terrain", "parcels", "buildings", "roads", "landcover", "zoning")
-             if k in d.sources]
+    names = [tr(f"map.src_{k}") for k in ("terrain", "parcels", "buildings", "roads", "street_land", "landcover",
+                                          "greenery", "trees", "zoning") if k in d.sources]
     if "parcel" in d.sources and "parcels" not in d.sources:
         names.insert(1, tr("map.src_parcels"))
     osm = "roads" in d.sources and "OpenStreetMap" in d.sources["roads"].get("source", "") or "landcover" in d.sources

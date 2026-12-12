@@ -35,9 +35,9 @@ and the binding text is the plan resolution.
 
 ## Steps
 1. Call `archi-print-prep:fetch_site_data`. Before the first call in a conversation, say that it sends the
-   location to GUGiK's public services and to OpenFreeMap (OpenStreetMap map tiles). Show: area and parcel, terrain range,
-   number of buildings, roads and parcels, warnings, and the `at_scales` table (model size, tiles, terrain relief
-   per scale).
+   location to GUGiK's public services and to OpenFreeMap (OpenStreetMap map tiles). Show: area and parcel,
+   terrain range, number of buildings, roads, parcels and trees, warnings, and the `at_scales` table (model size,
+   tiles, terrain relief per scale).
    - Zoning, when `zoning` has it: the local plans over the area (name, resolution, date, link to the text) and
      the general plan, adopted or draft. For the plot, give the zone, its basic profile when `plot_zones` has
      one, and its limits: height, above-ground intensity, site coverage share, biologically active share. A
@@ -61,8 +61,13 @@ and the binding text is the plan resolution.
    - Gaps narrower than the printer can print are filled automatically; the build reports how much.
    - Bridges and viaducts: the build reports the decks and the piers it placed. Say the piers are Archi's, for
      printing, not the real supports. If it reports placeholders (bridges with both ends outside the area), say
-     their height is estimated; a bigger area gives them their real ends. A user who wants the bare ground (a terrain study) gets it with
-     `bridges=false`.
+     their height is estimated; a bigger area gives them their real ends. A user who wants the bare ground (a
+     terrain study) gets it with `bridges=false`.
+   - The print model is stylised to read well, like a model maker's city model: green areas 0.4 mm up,
+     sidewalks 0.2 mm and carriageways 0.6 mm down, trees as clusters of balls on a trunk at least the target
+     wall thick (so the slicer never drops it). Say so when the user compares it with their design model; the
+     real dimensions are in export_site_model. Trees left out (no room for a crown wider than the trunk, or in a
+     carriageway) are reported. `trees=false` or `greenery=false` turn them off.
 5. **GATE 2.** If the user only wanted to look, stop here: the previews are the result. To print, ask for approval.
 6. Call `archi-print-prep:export_job`. It writes one 3MF per plate in the job's `02-prep/` folder. Slicing and
    printing follow printing-architectural-models (Creality Print by hand until the slicer server exists).
@@ -79,8 +84,10 @@ When the user wants a map rather than a model, or both, call `archi-print-prep:m
 build needed). It writes a PDF named after the sheet, such as `site-map-A3-1-2000.pdf` (true to scale when
 printed at 100 %), and one PNG preview per page into the job's `map/` folder. Each paper and scale gets its own
 files, so earlier sheets stay; no need to copy them aside:
-- `plan`: terrain shading and contours, every parcel with its number, road parcels and carriageways, buildings,
-  green areas and water, the plot in red;
+- `plan`: terrain shading and contours, every parcel with its number, carriageways with their kerbs, sidewalks,
+  paths and railways, buildings, trees (crowns and trunks), greenery in three levels (woods, shrubs hatched,
+  lawns), water, the plot in red; lines in drawing weights (plot 0.50, buildings and railways 0.35, kerbs 0.25,
+  sidewalks, trees and index contours 0.18, parcels and contours 0.13 mm);
 - `zoning`: one page per plan kind over the area (local plans, general plan or its draft), in the plans' colours.
 
 Look at every preview before describing it. The scale is the largest standard one that fits the sheet (`paper`,
@@ -89,14 +96,22 @@ an overview from open data, not a map for design purposes (mapa do celów projek
 
 ## For Revit, Archicad and other design software
 When the user wants the site to model on, not to print, call `archi-print-prep:export_site_model` after step 1
-(no build needed). It writes the job's `cad/` folder at real size in metres, local origin at the area centre:
-- `site.ifc`: terrain, road surfaces, context buildings, plot outline; georeferenced (EPSG:2180). Revit: Link IFC.
-  Archicad: Open or Merge.
-- `site.dxf`: 3D faces on layers TERRAIN, ROADS, BRIDGES, BUILDINGS and the plot as a 3D polyline (layer PLOT). Use it for
-  setbacks: some programs skip IFC annotations.
+(no build needed). Unlike the print model, nothing is stylised: real heights, no raised green or sunken streets,
+trees at their scanned size. It writes the job's `cad/` folder at real size in metres, local origin at the area
+centre:
+- `site.ifc`: terrain with carriageways, sidewalks and greenery as separate surfaces, bridge decks, context
+  buildings as extrusions, trees (scanned crown, estimated trunk), plot outline; georeferenced (EPSG:2180).
+  Revit: Link IFC. Archicad: Open or Merge.
+- `site.dxf`: the same in 3D, a layer per element (polyface meshes, folds of the terrain shown, the triangles'
+  diagonals hidden), with the plot as a 3D polyline.
+- `site-plan.dxf`: a 2D site plan for drawing on: plot, buildings, railways, kerbs, sidewalk edges, trees
+  (crown and trunk circles), greenery outlines with shrubs hatched, contours and index contours, parcels and their
+  numbers, each on its own layer with its line weight (as on the map). Straight edges stay single straight lines.
+  Use it for setbacks: some programs skip IFC annotations.
 - `site.obj`: Blender, Rhino, SketchUp, FreeCAD (z up).
 - `terrain-points.csv`: x, y, z points for terrain tools that build from survey points (Revit Toposolid).
-Tell the user the origin offset from the result, and that `README.txt` in the folder repeats it.
+Tell the user the origin offset from the result, and that `README.txt` in the folder repeats it. Layer names
+follow the language setting (Polish: TEREN, JEZDNIE, CHODNIKI, ZIELEN_WYSOKA, ZIELEN_SREDNIA, ...).
 
 ## Rules
 - Never fetch without a location the user gave or confirmed.
@@ -106,14 +121,16 @@ Tell the user the origin offset from the result, and that `README.txt` in the fo
 - Reuse the job: `build_site` and `make_site_map` run offline from `00-gis/` and are cheap to repeat with other
   options. To refresh one layer, call `fetch_site_data` again with the same location and `layers=["roads"]` (for
   example). Jobs fetched before parcels and zoning existed need `layers=["roads", "parcels", "landcover",
-  "zoning"]` for streets and maps. If build_site, make_site_map or export_site_model warns that the terrain came
+  "zoning"]` for streets and maps; jobs fetched before trees and greenery need `layers=["roads", "greenery",
+  "trees"]` (the build says so). If build_site, make_site_map or export_site_model warns that the terrain came
   from an older Archi (blocky steps), refetch it with `layers=["terrain"]` before building again.
 - Never start a print without an explicit yes in this conversation.
 - Data, accuracy and limits: [references/site-data.md](references/site-data.md).
-- In apps that show MCP Apps (Claude desktop, claude.ai), the results of build_site, check_printability, render_preview, make_site_map and export_job also open the Archi
-  viewer for the user: the model in 3D, coloured by thickness after a check, the previews, the map pages and the plates on their beds. In the
-  Claude desktop app its file buttons only offer the path to copy. You can't see whether it showed, so still
-  report in words, but don't send the same images again as files.
+- In apps that show MCP Apps (Claude desktop, claude.ai), the results of build_site, check_printability,
+  render_preview, make_site_map and export_job also open the Archi viewer for the user: the model in 3D, coloured
+  by thickness after a check, the previews, the map pages and the plates on their beds. In the Claude desktop app
+  its file buttons only offer the path to copy. You can't see whether it showed, so still report in words, but
+  don't send the same images again as files.
 
 ## Final report
 Area and parcel, scale and terrain preset, parts and plates with paths, printability per part, what was trimmed or

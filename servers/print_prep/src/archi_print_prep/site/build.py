@@ -2,14 +2,18 @@
 
 Two techniques, each used where it is robust:
 
-- Terrain, street space, roads and the plot groove are one height per point, drawn as a fine raster (about
-  0.1-0.2 mm per pixel on the model) and meshed as a closed heightfield. Printability is enforced on the
-  raster with grey-level morphology: an opening with a disk the size of the minimum wall removes ridges
-  and slivers, a closing with a disk the size of the minimum gap fills grooves too tight to print.
+- Terrain, green areas, sidewalks, roads and the plot groove are one height per point, drawn as a fine raster
+  (about 0.1-0.2 mm per pixel on the model) and meshed as a closed heightfield. Like a model maker's city model,
+  the levels are cheated so they read: green +0.4 mm, plots 0, sidewalks -0.2 mm, carriageways -0.6 mm.
+  Printability is enforced on the raster with grey-level morphology: an opening with a disk the size of the
+  minimum wall removes ridges and slivers, a closing with a disk the size of the minimum gap fills grooves too
+  tight to print.
 - Buildings are vector prisms with true vertical walls: footprints merged in 2D into blocks, one prism
   per roof height within each group of touching buildings, unioned onto the terrain.
 - Bridges are vector decks across the gap the elevation model leaves under them, at the height of the road
   where it reaches their ends, with piers where a print needs them (see bridges.py).
+- Trees are clusters of balls on a trunk no thinner than the printer's target wall, so a slicer never drops the
+  trunk (see greenery.model_tree); unlike the CAD export, they are stylised, not measured.
 
 Model frame: x = (E - E0) * k, y = (N - N0) * k, with (E0, N0) the centre of the area and
 k = 1000 / scale millimetres per metre. Terrain height H maps to
@@ -21,6 +25,7 @@ Buildings keep their true height above the ground.
 from __future__ import annotations
 
 import math
+import zlib
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,11 +40,13 @@ from shapely.geometry import LineString
 from ..config import ArchiError, Deadline
 from ..i18n import tr
 from . import bridges as bridge_shapes
+from . import greenery as green_shapes
 from . import roads as road_shapes
 
 LAYER_MM = 0.2
 ROAD_DEPTH_MM = 0.6  # three layers: reads clearly, prints without supports
-STREET_DEPTH_MM = 0.2  # the street between plots and footpaths: one layer, so carriageways step down again
+STREET_DEPTH_MM = 0.2  # sidewalks and footpaths: one layer, so carriageways step down again
+GREEN_RAISE_MM = 0.4  # green areas: two layers above the plots, so lawns and woods read against paving
 PATH_MAX_SCALE = 1000  # footpaths are engraved at 1:1000 and larger; smaller, they read as noise
 PARCEL_GROOVE_MM = 1.0
 MAX_PIXELS = 2_500_000  # keeps memory and time modest on an 8 GB laptop
@@ -70,6 +77,11 @@ class SiteInput:
     roads: list[dict[str, Any]]  # width_m, line [[E, N], ...] or area; level road | path | rail
     parcels: list[list[list[list[float]]]]  # the plot: polygons -> rings -> points
     land_parcels: list[dict[str, Any]] = field(default_factory=list)  # every parcel around: uses, polygons
+    street_land: dict[str, Any] | None = None  # BDOT10k land under roads and squares (street_land.json)
+    greenery: dict[str, Any] | None = None  # BDOT10k greenery: high, medium, low polygons (greenery.json)
+    cover: dict[str, Any] | None = None  # OpenStreetMap land cover and water (osm.json)
+    trees: list[dict[str, Any]] = field(default_factory=list)  # GUGiK's trees (trees.json, see greenery.trees_in)
+    tree_crowns: dict[str, np.ndarray] | None = None  # their crowns as scanned (trees.npz)
 
 
 @dataclass
@@ -79,6 +91,9 @@ class SiteOptions:
     contour_interval_m: float | None = None
     vertical_exaggeration: float = 1.0
     buildings: bool = True
+    trees: bool = True
+    greenery: bool = True  # green areas raised GREEN_RAISE_MM
+    target_wall_mm: float = 1.2  # a tree's trunk is never thinner
     roads: str = "streets"
     bridges: bool = True
     mark_parcel: bool = True
@@ -451,6 +466,84 @@ def _groups(regions: list[mf.CrossSection], gap: float) -> list[list[int]]:
     return list(groups.values())
 
 
+TREE_CLEARANCE_MM = 0.3  # a crown keeps this far from a tile seam and from the model's edge
+TREE_TRIANGLES = 1_000_000  # trees get at most this many triangles; past it their balls get coarser, then the
+# smallest trees go
+MIN_TREE_MM = 1.5  # a tree lower than this on the model is left out
+TREE_SINK_MM = 0.3  # a trunk reaches this far into the ground, so it fuses with it
+TREE_STEP_MM = (0.2, 0.3, 0.5)  # crown radius, height and crown base are rounded to these, so alike trees share
+TREE_VARIANTS = 5  # one solid; this many arrangements of balls per size
+
+
+def _tree_solids(site: SiteInput, f: Frame, opts: SiteOptions, grid: Raster, z: np.ndarray, built: np.ndarray,
+                 on_road: np.ndarray, seams: tuple[np.ndarray, np.ndarray], outer: tuple[float, float, float, float],
+                 budget: int, deadline: Deadline | None = None) -> tuple[list[mf.Manifold], int, int]:
+    """A model tree (greenery.model_tree) at every scanned tree with room for one: (solids, trees, left out).
+
+    Each keeps its scanned height and crown, on a trunk no thinner than the target wall. A crown shrinks to keep
+    the minimum gap from buildings and from a neighbour it would nearly touch (a neighbour it overlaps well
+    fuses with it, like trees in a grove), and to keep off tile seams and the model's edge; a crown that ends
+    up no wider than its trunk is left out, as is a tree standing in a carriageway.
+    """
+    if not site.trees:
+        return [], 0, 0
+    t = site.trees
+    pts = f.xy(np.array([[r["e"], r["n"]] for r in t]))
+    top = np.array([r["height"] for r in t]) * f.k
+    crown_r = np.array([r["crown_r"] for r in t]) * f.k
+    base = np.array([max(r["crown_base"] - r["ground"], 0.0) for r in t]) * f.k
+    trunk_r = np.maximum(opts.target_wall_mm / 2, np.array([r.get("trunk_d", 0.0) for r in t]) * f.k / 2)
+    gap = opts.min_gap_mm
+    x0, y0, x1, y1 = outer
+    col = np.clip(np.round((pts[:, 0] - grid.x0) / grid.rx).astype(int), 0, len(grid.xs) - 1)
+    row = np.clip(np.round((pts[:, 1] - grid.y0) / grid.ry).astype(int), 0, len(grid.ys) - 1)
+    room = ndimage.distance_transform_edt(~built, sampling=(grid.ry, grid.rx))[row, col] - gap
+    for lines, axis in ((seams[0], 0), (seams[1], 1)):
+        for line in lines:
+            room = np.minimum(room, np.abs(pts[:, axis] - line) - TREE_CLEARANCE_MM)
+    room = np.minimum(room, np.minimum.reduce([pts[:, 0] - x0, x1 - pts[:, 0], pts[:, 1] - y0, y1 - pts[:, 1]])
+                      - TREE_CLEARANCE_MM)
+    radius = np.minimum(crown_r, 0.45 * top)
+    if len(pts) > 1:
+        from scipy.spatial import cKDTree
+
+        d = cKDTree(pts).query(pts, k=2)[0][:, 1]
+        apart = radius < d / 2 + gap / 2  # too close to fuse well: leave a printable gap instead
+        radius = np.where(apart, np.minimum(radius, (d - gap) / 2), radius)
+    radius = np.minimum(radius, room)
+    keep = ((radius >= np.maximum(0.9, 1.5 * trunk_r)) & (top >= MIN_TREE_MM) & ~on_road[row, col])
+    ground = RegularGridInterpolator((grid.ys, grid.xs), z, bounds_error=False, fill_value=None)
+    order = np.flatnonzero(keep)
+    order = order[np.argsort(-radius[order], kind="stable")]  # the biggest first: they stay if the budget runs out
+    rs, ts, bs = TREE_STEP_MM
+    keys = [(round(radius[i] / rs) * rs, round(top[i] / ts) * ts, round(min(base[i], top[i]) / bs) * bs,
+             round(float(trunk_r[i]), 2), zlib.crc32(t[i]["id"].encode()) % TREE_VARIANTS if "id" in t[i] else 0)
+            for i in order]
+    facet = green_shapes.BALL_FACET_MM
+    for _ in range(4):
+        shapes: dict[tuple, mf.Manifold] = {}
+        for key in dict.fromkeys(keys):
+            if deadline:
+                deadline.check()
+            r, h, b, tr_, seed = key
+            shapes[key] = green_shapes.model_tree(r, h, b, tr_, seed, TREE_SINK_MM, facet)
+        total = sum(shapes[k].num_tri() for k in keys)
+        if total <= budget or facet > 4 * green_shapes.BALL_FACET_MM:
+            break
+        facet *= math.sqrt(total / budget) * 1.1
+    solids, used = [], 0
+    for i, key in zip(order, keys):
+        n = shapes[key].num_tri()
+        if used + n > budget:
+            break
+        x, y, tr_ = float(pts[i, 0]), float(pts[i, 1]), float(trunk_r[i])
+        g = float(np.min(ground(np.column_stack([y + np.array([0, 0, 0, tr_, -tr_]),
+                                                 x + np.array([0, tr_, -tr_, 0, 0])]))))
+        solids.append(shapes[key].translate((x, y, g)))
+        used += n
+    return solids, len(solids), len(t) - len(solids)
+
+
 def _building_prisms(placed: list[tuple[mf.CrossSection, float]], area_in: mf.CrossSection, min_gap: float,
                      z0: float, deadline: Deadline | None = None) -> tuple[list[mf.Manifold], float]:
     """Prisms for the buildings, joined into blocks the way a model maker would.
@@ -733,8 +826,9 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     info = TerrainInfo(opts.terrain, round(h_min, 2), round(h_max, 2), round(relief, 2),
                        pixel_mm=round(grid.res, 3), datum_h=opts.datum_h)
     counts: dict[str, Any] = {"buildings": 0, "buildings_skipped": 0, "roads": 0, "street_parcels": 0,
-                              "parcel_marked": False, "bridges": 0, "bridge_piers": 0, "bridges_on_ground": 0,
-                              "bridges_estimated": 0}
+                              "sidewalks_m2": 0, "green_m2": 0, "parcel_marked": False, "bridges": 0,
+                              "bridge_piers": 0, "bridges_on_ground": 0, "bridges_estimated": 0, "trees": 0,
+                              "trees_skipped": 0}
 
     # 1. terrain. With a shared datum, ground above it rises even where this job alone is flat
     if opts.terrain == "flat" or (relief < LAYER_MM and opts.datum_h is None):
@@ -802,8 +896,8 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     counts["bridges_on_ground"] = len(low)
     counts["bridges_estimated"] = sum(1 for d, _ in decks if d.estimated)
 
-    # 3. street space, carriageways, paths and the plot boundary on the raster, kept clear of buildings
-    roads = streets = walks = np.zeros(z.shape, dtype=np.float32)
+    # 3. green areas, sidewalks, carriageways, paths and the plot boundary on the raster, kept clear of buildings
+    roads = streets = walks = green = np.zeros(z.shape, dtype=np.float32)
     near = (site.bbox[0] - 20, site.bbox[1] - 20, site.bbox[2] + 20, site.bbox[3] + 20)
 
     def draw(shape) -> np.ndarray:
@@ -823,8 +917,19 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
         counts["roads"] = sum(road_shapes.engraved(r) for r in ground_roads)
         if opts.roads == "streets" and opts.scale <= PATH_MAX_SCALE:
             walks = draw(road_shapes.paths(ground_roads))
-    if opts.roads == "streets" and site.land_parcels:
-        streets = draw(road_shapes.street_space(site.land_parcels))
+    inside = shapely.box(*site.bbox)
+    levels = green_shapes.green_areas(site.greenery, site.cover)
+    green_shape = shapely.union_all([g for g in levels.values() if not g.is_empty]) if any(
+        not g.is_empty for g in levels.values()) else shapely.Polygon()
+    if opts.greenery and not green_shape.is_empty:
+        green = draw(green_shape)
+        counts["green_m2"] = round(green_shape.intersection(inside).area)
+    if opts.roads == "streets":
+        walk_shape = road_shapes.sidewalks(ground_roads, site.land_parcels, site.street_land, green_shape,
+                                           paths=opts.scale <= PATH_MAX_SCALE)
+        if not walk_shape.is_empty:
+            streets = draw(walk_shape)
+            counts["sidewalks_m2"] = round(walk_shape.intersection(inside).area)
         counts["street_parcels"] = sum(road_shapes.is_road_parcel(p.get("uses", [])) for p in site.land_parcels)
     plot = np.zeros(z.shape, dtype=np.float32)
     if opts.mark_parcel and site.parcels:
@@ -837,11 +942,15 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
                 polys += polyline_band(pts, PARCEL_GROOVE_MM)
         plot = grid.coverage(polys) * clear
         counts["parcel_marked"] = bool((plot > 0.5).any())
+    # green rises where nothing is paved or engraved; where coverage is partial (an edge), in proportion
     if opts.roads == "raised":
-        z = z + ROAD_DEPTH_MM * roads * (1.0 - plot) - ROAD_DEPTH_MM * plot
+        z = (z + ROAD_DEPTH_MM * roads * (1.0 - plot) - ROAD_DEPTH_MM * plot
+             + GREEN_RAISE_MM * green * (1.0 - np.maximum(roads, plot)))
     else:
-        z = z - np.maximum.reduce([ROAD_DEPTH_MM * roads, STREET_DEPTH_MM * streets, STREET_DEPTH_MM * walks,
-                                   ROAD_DEPTH_MM * plot])
+        paved = np.maximum.reduce([roads, streets, walks, plot])
+        z = (z - np.maximum.reduce([ROAD_DEPTH_MM * roads, STREET_DEPTH_MM * streets, STREET_DEPTH_MM * walks,
+                                    ROAD_DEPTH_MM * plot])
+             + GREEN_RAISE_MM * green * (1.0 - paved))
 
     # 4. printability of the terrain
     z, removed_px, filled_px = _printable_ground(z, grid.px(opts.min_wall_mm / 2), grid.px(opts.min_gap_mm / 2),
@@ -870,10 +979,17 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     solid = _heightfield(mesh_xs, mesh_ys, z).simplify(SIMPLIFY_MM)
     prisms, gaps_closed = _building_prisms(placed, area_in, opts.min_gap_mm, f.base / 2, deadline)
     prisms += bridge_solids
+    triangles = sum(p.num_tri() for p in prisms)
+    if opts.trees and site.trees:
+        budget = min(TREE_TRIANGLES, max_triangles - triangles) if max_triangles else TREE_TRIANGLES
+        tree_solids, counts["trees"], counts["trees_skipped"] = _tree_solids(
+            site, f, opts, grid, z, built, roads > 0.5, (edges[0][1:-1], edges[1][1:-1]), (x0, y0, x1, y1),
+            max(budget, 0), deadline)
+        prisms += tree_solids
+        triangles += sum(p.num_tri() for p in tree_solids)
     if prisms:
         deadline.check()
         # the union runs in one native call that no deadline can interrupt: refuse one that is too big
-        triangles = sum(p.num_tri() for p in prisms)
         if max_triangles and triangles > max_triangles:
             raise ArchiError(
                 f"The {len(placed)} buildings and {counts['bridges']} bridges would need {triangles:,} triangles, "
@@ -898,14 +1014,16 @@ def tile_edges(x0: float, y0: float, x1: float, y1: float, tile_mm: tuple[float,
 
 
 EMPTY_BODY_MM3 = 1e-3  # a body with less volume than this (a 0.1 mm cube) has nothing to print
+SMALL_VOID_MM3 = 1.0  # a closed pocket smaller than this is filled: a slicer fills it anyway
 
 
 def without_empty_bodies(man: mf.Manifold) -> mf.Manifold:
-    """The solid without bodies that hold no volume, such as a sliver a cut leaves behind."""
+    """The solid without bodies that hold no volume, such as a sliver a cut leaves behind, and without small
+    closed pockets (bodies of negative volume), such as one a tree's crown and the ground close in."""
     pieces = man.decompose()
     if len(pieces) < 2:
         return man
-    kept = [p for p in pieces if abs(p.volume()) >= EMPTY_BODY_MM3]
+    kept = [p for p in pieces if p.volume() >= EMPTY_BODY_MM3 or p.volume() <= -SMALL_VOID_MM3]
     return mf.Manifold.compose(kept) if kept and len(kept) < len(pieces) else man
 
 

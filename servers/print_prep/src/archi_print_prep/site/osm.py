@@ -279,7 +279,8 @@ def read_tiles(tiles: list[tuple[int, int, bytes]], bbox: tuple[float, float, fl
                 line = _to_2180(x, y, part, extent)
                 if _near(line, box):
                     keep = {k: props[k] for k in ("class", "subclass", "service", "brunnel", "oneway", "ramp",
-                                                  "layer", "surface", "level", "indoor") if k in props}
+                                                  "expressway", "layer", "surface", "level", "indoor")
+                            if k in props}
                     out.roads.append({**keep, "line": line})
         for lname in AREA_LAYERS:
             extent, feats = layers.get(lname, (4096, []))

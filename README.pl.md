@@ -145,29 +145,51 @@ Poproś Claude o model terenu, otoczenia albo mapę działki, adresu lub obszaru
 - budynki z wysokościami ze skaningu laserowego (GUGiK LoD1, obrysy z BDOT10k);
 - drogi i ciągi piesze z OpenStreetMap, z szerokościami pomierzonymi w BDOT10k tam, gdzie pasuje jezdnia;
 - granicę działki (ULDK) i wszystkie działki wokół z numerami i użytkami (EGiB, GUGiK);
-- tereny zieleni i wody (OpenStreetMap);
+- zieleń w trzech poziomach: wysoką (lasy), średnią (krzewy, żywopłoty) i niską (trawniki, parki) z BDOT10k i
+  OpenStreetMap, oraz wody (OpenStreetMap);
+- drzewa z modeli 3D drzew GUGiK: położenie, wysokość i koronę każdego drzewa ze skaningu laserowego;
+- tereny pod drogami i place z BDOT10k, z których wychodzą chodniki tam, gdzie ewidencja nie podaje użytków;
 - plany: miejscowe (MPZP) i plan ogólny, uchwalony albo w opracowaniu (usługi GUGiK), ze strefą działki i jej
   wskaźnikami (wysokość, intensywność, powierzchnia zabudowy, powierzchnia biologicznie czynna), jeśli podaje je
   plan ogólny.
 
 To jedyne narzędzie Archi, które łączy się z internetem, i wysyła tylko modelowany obszar. Z tych danych Archi:
 
-- buduje makietę do druku w skali od 1:100 do 1:5000; ulice mają dwa poziomy: pas drogowy z działek drogowych
-  wgłębiony 0,2 mm i jezdnie 0,6 mm z zaokrąglonymi narożnikami skrzyżowań (pas dzielący drogi dwujezdniowej
-  zostaje). Mosty i wiadukty stoją nad drogami i torami, które przekraczają: NMT to sam grunt, więc pomost
+- buduje makietę do druku w skali od 1:100 do 1:5000, stylizowaną jak makieta urbanistyczna z pracowni, żeby
+  dobrze się czytała: zieleń podniesiona o 0,4 mm, teren działek na 0, chodniki obniżone o 0,2 mm, jezdnie o
+  0,6 mm, z zaokrąglonymi narożnikami skrzyżowań (pas dzielący drogi dwujezdniowej zostaje). Drzewa to kiście
+  kul na pniu nie cieńszym niż docelowa ścianka (1,2 mm), więc slicer ich nie gubi, w wysokości ze skaningu i
+  bez podpór. Mosty i wiadukty stoją nad drogami i torami, które przekraczają: NMT to sam grunt, więc pomost
   buduje się z OpenStreetMap, na podporach, które stawia Archi (nie na rzeczywistych). Nad tym, co przekracza,
   pomost wznosi się na wysokość skrajni; most, którego oba końce leżą poza obszarem, stoi jako płaski pomost
   zastępczy;
 - rysuje mapę w skali (jeden PDF na arkusz, nazwany od formatu i skali, np. `site-map-A3-1-1000.pdf`; A4 do A0,
   w druku 100 % zgodna ze skalą; kolejny arkusz nie nadpisuje poprzednich): plan sytuacyjny z działkami i
-  numerami, drogami, obiektami mostowymi, budynkami, warstwicami i zielenią oraz strony z planami miejscowymi i planem ogólnym w ich
-  kolorach, z legendą i wskaźnikami dla działki. To mapa poglądowa z otwartych danych, nie mapa do celów
+  numerami, jezdniami z krawężnikami, chodnikami, obiektami mostowymi, budynkami, drzewami (korona i pień),
+  zielenią w trzech poziomach (średnia kreskowana) i warstwicami, w grubościach linii jak niżej, oraz strony z
+  planami miejscowymi i planem ogólnym w ich kolorach, z legendą i wskaźnikami dla działki. To mapa poglądowa z otwartych danych, nie mapa do celów
   projektowych;
 - eksportuje teren w rzeczywistej wielkości, w metrach, do Revita, Archicada, Blendera i FreeCAD-a (`site.ifc`,
-  `site.dxf`, `site.obj`, `terrain-points.csv`), z krawędziami jezdni dokładnie po ich obrysie, nie w schodkach
-  siatki terenu. Instrukcja otwierania plików jest w `README.txt` obok nich.
+  `site.dxf`, `site-plan.dxf`, `site.obj`, `terrain-points.csv`). To model do projektowania, więc nic w nim nie
+  jest stylizowane: rzeczywiste wysokości, bez podniesionej zieleni i obniżonych ulic, drzewa w wymiarach ze
+  skaningu (korona ze skaningu, pień szacowany). Jezdnie, chodniki i zieleń są osobnymi powierzchniami
+  wyciętymi dokładnie po obrysie, nie w schodkach siatki terenu, a prosta krawędź jest jedną prostą linią;
+  budynki to wyciągnięcia obrysów. `site-plan.dxf` to plan sytuacyjny 2D z osobną warstwą dla każdego
+  elementu, w grubościach linii:
 
-Dane dróg © autorzy OpenStreetMap (ODbL); kafle OpenFreeMap, © OpenMapTiles.
+  | Element | Grubość |
+  |---|---|
+  | granica działki projektowanej | 0,50 mm |
+  | obrysy budynków, tory | 0,35 mm |
+  | krawężniki, obiekty mostowe | 0,25 mm |
+  | krawędzie chodników, korony drzew, lasy, warstwice główne | 0,18 mm |
+  | granice działek, zieleń średnia (kreskowana), zieleń niska, warstwice pośrednie, ścieżki | 0,13 mm |
+
+  Nazwy warstw idą za ustawieniem języka (`DZIALKA_PROJEKTOWANA`, `BUDYNKI`, `KRAWEZNIKI`, `ZIELEN_WYSOKA`,
+  `ZIELEN_SREDNIA`, …). Instrukcja otwierania plików jest w `README.txt` obok nich. Pliki DXF zapisuje Archi
+  (format AutoCAD 2000); sprawdzone w LibreOffice i Blenderze, jeszcze nie w Archicadzie, Revicie ani AutoCAD-zie.
+
+Dane dróg © autorzy OpenStreetMap (ODbL); kafle OpenFreeMap, © OpenMapTiles. Modele drzew © GUGiK (CC BY 4.0).
 
 ## Samouczek
 
@@ -183,10 +205,10 @@ grudnia 2026 r.; zmieniają się, gdy GUGiK i OpenStreetMap je aktualizują.
 Pobierz dane terenu dla adresu Warszawa, Mokotowska 50, obszar 200 × 200 m wokół.
 ```
 
-Claude mówi, że lokalizacja trafia do GUGiK i OpenFreeMap, a po około 20 s podaje: działkę 173, teren
-108–113 m n.p.m., 49 budynków, 68 działek, tabelę wielkości makiety w różnych skalach i planowanie: projekt
-planu ogólnego obejmuje działkę strefą 3959SW. Ostrzeżenie mówi, że Warszawa nie publikuje użytków, więc ulice
-mają tylko jezdnie.
+Claude mówi, że lokalizacja trafia do GUGiK i OpenFreeMap, a po około 40 s podaje: działkę 173, teren
+108–115 m n.p.m., 49 budynków, 68 działek, 62 drzewa, tabelę wielkości makiety w różnych skalach i planowanie:
+projekt planu ogólnego obejmuje działkę strefą 3959SW. Ostrzeżenie mówi, że Warszawa nie publikuje użytków, więc
+pas drogowy pochodzi z terenów pod drogami z BDOT10k.
 
 **2. Zapytaj, na co pozwalają plany.**
 
@@ -228,7 +250,7 @@ Zbuduj makietę do druku w skali 1:1000 z terenem warstwicowym, pokaż podgląd 
 
 Jeden segment, gotowy w kilka sekund. Claude ogląda podglądy i podaje wynik kontroli dla każdej części.
 
-**6. Zobacz ulice na dwóch poziomach.** Marki publikują użytki, więc widać działki drogowe:
+**6. Zobacz poziomy jak w makiecie z pracowni.** Marki publikują użytki, więc widać działki drogowe:
 
 ```text
 Teraz pobierz działkę 143402_1.0056.6 w Markach, zbuduj ją w 1:1000 z terenem warstwicowym i pokaż podgląd z góry.
@@ -238,7 +260,8 @@ Teraz pobierz działkę 143402_1.0056.6 w Markach, zbuduj ją w 1:1000 z terenem
 jednostka ewidencyjna 143402_1 (Marki), obręb 0056, działka 6. Sam numer nie wystarczy, bo działka 6 jest w wielu
 obrębach; zamiast identyfikatora można podać adres.
 
-Pas drogowy jest wgłębiony 0,2 mm, a jezdnie w nim 0,6 mm. Makieta ma dwa segmenty. Pobranie znajduje też plan
+Zieleń stoi 0,4 mm wyżej, chodniki są obniżone o 0,2 mm, a jezdnie o 0,6 mm; drzewa stoją jako kiście kul.
+Makieta ma dwa segmenty. Pobranie znajduje też plan
 miejscowy z 1997 r. i strefę 41SJ projektu planu ogólnego. Dla porównania z samymi jezdniami:
 
 ```text
@@ -251,8 +274,9 @@ Zbuduj ją jeszcze raz z samymi jezdniami i pokaż znowu podgląd z góry.
 Wyeksportuj ten teren do Archicada.
 ```
 
-`export_site_model` zapisuje `cad/site.ifc`, `site.dxf`, `site.obj` i `terrain-points.csv` w rzeczywistej
-wielkości, w metrach. `README.txt` obok nich podaje przesunięcie początku układu.
+`export_site_model` zapisuje `cad/site.ifc`, `site.dxf`, `site-plan.dxf`, `site.obj` i `terrain-points.csv` w
+rzeczywistej wielkości, w metrach, bez stylizacji makiety do druku. `site-plan.dxf` to plan 2D z warstwą na
+każdy element, w grubościach linii z tabeli wyżej. `README.txt` obok nich podaje przesunięcie początku układu.
 
 **8. Rozłóż do druku.**
 

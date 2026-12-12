@@ -32,7 +32,10 @@ tools do the work:
   - buildings with laser-scanned heights (GUGiK LoD1, BDOT10k footprints);
   - roads and paths from OpenStreetMap, with widths measured in BDOT10k where a carriageway matches;
   - the plot outline (ULDK), and every parcel around it with its number and land use (GUGiK land register);
-  - green areas and water (OpenStreetMap);
+  - greenery in three levels: woods, shrubs and lawns (BDOT10k and OpenStreetMap), and water (OpenStreetMap);
+  - trees from GUGiK's 3D tree models: position, height and laser-scanned crown of every tree;
+  - the street from facade to facade and squares (BDOT10k), for sidewalks where the land register gives no land
+    use;
   - zoning: local plans (MPZP) and the general plan, adopted or in preparation (GUGiK services), with the
     plot's zone and limits (height, above-ground intensity, site coverage, biologically active share) where the
     general plan gives them.
@@ -42,8 +45,11 @@ tools do the work:
 - `build_site` turns that into a printable model at any scale from 1:100 to 1:5000, in up to 36 tiles by default
   (`fetch_site_data` reports the largest scale that fits one tile), with `flat`, `minimal`, `contour` (default)
   or `exact` terrain:
-  - streets in two levels: road parcels 0.2 mm deep, carriageways 0.6 mm deep inside them, with rounded kerb
-    corners; footpaths 0.2 mm at 1:1000 and larger (`roads`: `streets`, `engraved`, `raised` or `none`);
+  - stylised like a model maker's city model, so it reads: green areas 0.4 mm up, plots at 0, sidewalks 0.2 mm
+    and carriageways 0.6 mm down, with rounded kerb corners; unpaved paths 0.2 mm at 1:1000 and larger
+    (`roads`: `streets`, `engraved`, `raised` or `none`; `greenery`);
+  - trees as clusters of balls on a trunk at least the target wall thick (1.2 mm), at their scanned height,
+    printable without supports (`trees`, on by default);
   - the plot boundary is a 1 mm groove;
   - bridges and viaducts stand over the roads and railways they cross (`bridges`, on by default);
   - the model sits on a base;
@@ -52,24 +58,41 @@ tools do the work:
   It writes normal part files, so `render_preview`, `check_printability` and `export_job` work on it unchanged.
 
 - `export_site_model` writes the site at real size in metres, for design software, into the job's `cad/`
-  folder. The local origin is at the area centre, and the EPSG:2180 offset is stored in the IFC and in
-  `README.txt`. Terrain is smoothed by 0.7 m to remove the height service's 0.1 m rounding. Road surfaces are
-  cut out of it along the carriageway outlines, so their edges are smooth lines, not steps of the 1 m grid.
-  It writes:
+  folder. Unlike the print model nothing is stylised: real heights, no raised green or sunken streets, trees at
+  their scanned size. The local origin is at the area centre, and the EPSG:2180 offset is stored in the IFC and
+  in `README.txt`. Terrain is smoothed by 0.7 m to remove the height service's 0.1 m rounding. Carriageways,
+  sidewalks and greenery are cut out of it along their outlines as surfaces of their own, so their edges are
+  smooth lines, not steps of the 1 m grid, and a straight kerb is one straight edge. Buildings are extrusions;
+  trees have their scanned crown on an estimated trunk. It writes:
 
   | File | Contents | Opens in |
   |---|---|---|
-  | `site.ifc` | Georeferenced terrain, road surfaces, bridge decks, context buildings and plot outline | Revit, Archicad, FreeCAD, Bonsai |
-  | `site.dxf` | 3D faces by layer (bridge decks on `BRIDGES`), with the plot as a 3D polyline | Revit, Archicad, AutoCAD |
+  | `site.ifc` | Georeferenced terrain, carriageways, sidewalks, greenery, bridge decks, context buildings, trees and plot outline | Revit, Archicad, FreeCAD, Bonsai |
+  | `site.dxf` | The same in 3D, a layer per element, with the plot as a 3D polyline | Revit, Archicad, AutoCAD |
+  | `site-plan.dxf` | 2D site plan with drawing line weights (below) | Archicad, Revit, AutoCAD |
   | `site.obj` | Grouped meshes | Blender, Rhino, SketchUp |
   | `terrain-points.csv` | Terrain points | Revit Toposolid from points |
+
+  Line weights on the site plan and the map:
+
+  | Element | Weight |
+  |---|---|
+  | Plot | 0.50 mm |
+  | Buildings, railways | 0.35 mm |
+  | Kerbs, bridges | 0.25 mm |
+  | Sidewalk edges, tree crowns, woods, index contours | 0.18 mm |
+  | Parcels, shrubs (hatched), lawns, contours, paths | 0.13 mm |
+
+  Layer names follow the language setting (Polish: `DZIALKA_PROJEKTOWANA`, `BUDYNKI`, `KRAWEZNIKI`,
+  `ZIELEN_WYSOKA`, `ZIELEN_SREDNIA`, …).
 
 - `make_site_map` draws the site as a map to scale, offline, into the job's `map/` folder: one PDF per sheet,
   named after its paper and scale (`site-map-A3-1-1000.pdf`; A4 to A0; printed at 100 % it is true to scale),
   and a PNG preview per page. Drawing another sheet keeps the ones before. The scale is the largest standard
   one at which the area fits the sheet, or the one you ask for.
-  - **Site plan:** terrain shading and contours, every parcel with its number, road parcels and carriageways,
-    paths and railways, bridges and viaducts, buildings, green areas and water, the plot in red, grid crosses in PL-1992.
+  - **Site plan:** terrain shading and contours, every parcel with its number, carriageways with kerbs,
+    sidewalks, paths and railways, bridges and viaducts, buildings, trees (crowns and trunks), greenery in three
+    levels (shrubs hatched) and water, the plot in red, grid crosses in PL-1992, in the line weights above.
   - **Zoning:** one page per plan kind found over the area (local plans, general plan or its draft), in the
     plans' own colours, with parcels and buildings on top. The legend lists the plans with their resolutions,
     the zones present, and the plot's limits.
@@ -90,6 +113,15 @@ How it's built:
   Junction corners get a 4 m kerb radius, and only junctions do, so a dual carriageway keeps its median and a
   slip road the strip beside its road. Road parcels from the land register give the street between plots,
   with its real corner splays. Tunnels, driveways and parking aisles aren't engraved.
+- **Sidewalks:** the street within 12 m of a carriageway (road parcels, or BDOT10k's land under roads where the
+  register gives no land use, as in Warsaw), less carriageways, railways and green; plus squares and paved
+  footpaths. Motorways and expressways get verges, not sidewalks.
+- **Greenery and trees:** three levels, each kept out of the ones above: high (woods), medium (shrubs and
+  hedges), low (lawns, parks). Trees come from GUGiK's 3D tree models, scanned in 2023. In the print each is a
+  cluster of balls (a big one on top, two rings around it) on a cone no steeper than 45°, on a trunk the target
+  wall thick, so a slicer can't drop it. A slicer drops a trunk exported from a design model at true scale,
+  0.2 mm at 1:1000. A crown shrinks to keep the minimum gap from buildings, seams and neighbours, and a tree with
+  no room for one, or in a carriageway, is left out and counted.
 - **Bridges and viaducts:** the elevation model is bare ground, so a bridge leaves a gap where its deck was.
   OpenStreetMap's bridges become decks bent between the road heights at their two ends (the abutments). Where a
   road, railway or path passes beneath, the deck rises to clear it by the usual headroom (4.7 m over a road, 6 m
@@ -122,13 +154,17 @@ Known limits:
   `datum_h`, scale, terrain, `contour_interval_m` and base, so the ground and the contour steps meet flush.
   Each job is downloaded and smoothed on its own, though, so the ground along a job's edge can differ from its
   neighbour's by a fraction of a millimetre.
-- Some counties, Warsaw among them, publish no land use, so street space can't be told from plots there:
-  streets show carriageways only, and the fetch says so.
+- Some counties, Warsaw among them, publish no land use, so the street there comes from BDOT10k's land under
+  roads, which is less exact than parcels, and the fetch says so.
+- Tree trunks are estimated from the height (the scan gives crowns). Trees planted after the 2023 scan are
+  missing.
+- The DXF files are written by Archi (AutoCAD 2000 format) and checked in LibreOffice and Blender, not yet in
+  Archicad, Revit or AutoCAD.
 - Zoning comes as images: neither service offers the zones as vectors. Zone names and limits come from the
   general plan service; for local plans, Archi gives each plan's name, resolution and links, and the zone symbols
   are the ones printed on the plan drawing.
-- Road data © OpenStreetMap contributors (ODbL); map tiles by OpenFreeMap, © OpenMapTiles. The site plan
-  credits them.
+- Road data © OpenStreetMap contributors (ODbL); map tiles by OpenFreeMap, © OpenMapTiles. Tree models ©
+  GUGiK (CC BY 4.0). The site plan credits them.
 
 Details are in [site-data.md](skills/preparing-site-models/references/site-data.md).
 
@@ -260,9 +296,10 @@ data gave in December 2026; it changes as GUGiK and OpenStreetMap update.
 Fetch site data for Warszawa, Mokotowska 50, a 200 × 200 m area around it.
 ```
 
-Claude says the location goes to GUGiK and OpenFreeMap, then reports, after about 20 s: plot 173, terrain
-108–113 m, 49 buildings, 68 parcels, a table of model sizes per scale, and the zoning. The draft general plan
-puts the plot in zone 3959SW. A warning says Warsaw publishes no land use, so its streets show carriageways only.
+Claude says the location goes to GUGiK and OpenFreeMap, then reports, after about 40 s: plot 173, terrain
+108–115 m, 49 buildings, 68 parcels, 62 trees, a table of model sizes per scale, and the zoning. The draft general
+plan puts the plot in zone 3959SW. A warning says Warsaw publishes no land use, so its street comes from BDOT10k's
+land under roads.
 
 **2. Ask what the plans allow.**
 
@@ -304,7 +341,7 @@ Build a printable site model at 1:1000 with contour terrain, show me the axonome
 
 One tile, built in a few seconds. Claude looks at the previews and reports the check per part.
 
-**6. See streets in two levels.** Marki publishes land use, so its road parcels show:
+**6. See the levels of a model maker's model.** Marki publishes land use, so its road parcels show:
 
 ```text
 Now fetch parcel 143402_1.0056.6 in Marki, build it at 1:1000 with contour terrain and show me the top preview.
@@ -314,8 +351,9 @@ Now fetch parcel 143402_1.0056.6 in Marki, build it at 1:1000 with contour terra
 registration unit 143402_1 (Marki), precinct (obręb) 0056, parcel 6. The number alone isn't enough, since many
 precincts have a parcel 6; an address works instead of the id.
 
-The street space is 0.2 mm deep and the carriageways 0.6 mm inside it. The model is two tiles. The fetch also
-finds a local plan from 1997 and draft general plan zone 41SJ. To compare with carriageways only:
+Green areas stand 0.4 mm up, sidewalks are 0.2 mm down and carriageways 0.6 mm, and the trees stand as clusters
+of balls. The model is two tiles. The fetch also finds a local plan from 1997 and draft general plan zone 41SJ. To
+compare with carriageways only:
 
 ```text
 Rebuild it with roads engraved only and show the top preview again.
@@ -327,8 +365,9 @@ Rebuild it with roads engraved only and show the top preview again.
 Export this site for Archicad.
 ```
 
-`export_site_model` writes `cad/site.ifc`, `site.dxf`, `site.obj` and `terrain-points.csv` at real size in
-metres. `README.txt` next to them gives the origin offset.
+`export_site_model` writes `cad/site.ifc`, `site.dxf`, `site-plan.dxf`, `site.obj` and `terrain-points.csv` at
+real size in metres, without the print model's cheated levels. `site-plan.dxf` is the 2D plan with a layer per
+element in the line weights above. `README.txt` next to them gives the origin offset.
 
 **8. Lay it out for printing.**
 

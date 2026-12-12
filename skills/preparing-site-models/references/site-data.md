@@ -10,12 +10,17 @@ All data is free for any use (Polish open geodata). Sources, fetch dates and lic
 | Roads | OpenStreetMap through OpenFreeMap vector tiles (zoom 14); BDOT10k carriageways (`OT_SKJZ_L`) for widths | Carriageways per direction, junctions, paths, bridges and tunnels; measured surface width where a BDOT10k carriageway runs along the same line | Positions to about 0.4 m; widths without a measurement use a default per road class |
 | Plot | ULDK parcel register | Parcel outline | Cadastral |
 | Parcels | GUGiK land register (EGiB), national WFS built from the county services | Every parcel touching the area: number, precinct, land use classes | Cadastral; a few counties publish no land use |
+| Street land | BDOT10k land under roads (`OT_PTKM_A`) and squares (`OT_PTPL_A`), per county | The street from facade to facade, where the land register gives no land use (Warsaw); squares everywhere | About 1 m; less exact than parcels |
+| Greenery | BDOT10k woods (`OT_PTLZ_A`), shrubs (`OT_PTRK_A`, hedges `OT_OIPR_L/P`), grass (`OT_PTTR_A`); OpenStreetMap woods, scrub, grass and parks | Three levels: high (woods), medium (shrubs, hedges), low (lawns, parks) | BDOT10k about 1 m; OpenStreetMap as mapped |
+| Trees | GUGiK 3D tree models (Drzewa 3D, LoD1, 2023), per county, CC BY 4.0 | Trees from laser scanning: trunk position, height, crown as a hull of triangles; trunk width estimated (2.5 % of the height, 0.15-1 m) | Crowns to about 0.5 m; a few counties have no models yet (the fetch says which) |
 | Green and water | OpenStreetMap (OpenFreeMap tiles) | Woods, grass, parks, water, streams | As mapped by volunteers |
 | Zoning | GUGiK WMS: local plans (KIMPZP), general plans adopted and in preparation (POG) | Plan images, plan names and resolutions, the plot's general plan zone and limits | The services' drawing at 0.25-0.5 m per pixel; the binding text is the resolution |
 | Address | GUGiK geocoder (UUG) | Address to EPSG:2180 point | Address point, usually at the entrance |
 
 The first fetch in a county downloads its buildings (5-50 MB) and its carriageway layer (only that layer, a few MB)
-into `<jobs folder>/_cache/`; later fetches in the same county are fast. Cached files are reused for 180 days, map
+into `<jobs folder>/_cache/`, and the greenery and street land layers (a few MB). Trees are read from the
+county's package a map sheet at a time (about 1 km², a few MB each) and cached per sheet. Later fetches in the
+same county are fast. Cached files are reused for 180 days, map
 tiles for 30. A fetch with every layer takes 20-70 s, most of it on the zoning services.
 
 OpenStreetMap comes from OpenFreeMap, not Overpass: the public Overpass servers are often at capacity and ask
@@ -34,12 +39,24 @@ and asks the service for the zone's limits.
   trimmed back from it, and walls crossing a seam at an angle end square to it. In dense areas a few tiles can
   still keep 2-4 mm² just under the minimum wall near a seam, and check_printability marks them red. Tell the
   user these are small spots at the cut, not broken geometry.
-- Streets have two levels (`roads="streets"`, the default): road parcels from the land register (parcels whose
-  only land use is road, "dr") are 0.2 mm deep, and carriageways inside them 0.6 mm (three 0.2 mm layers). Junction
-  corners get a 4 m kerb radius; elsewhere a dual carriageway keeps its median. Lanes are not marked (the road
-  data has no lane counts). Footpaths are 0.2 mm grooves at 1:1000 and larger. Tunnels, driveways and
-  parking aisles are not engraved. Everything is kept at least one minimum gap away from buildings.
-  `roads="engraved"` gives carriageways only.
+- The print model is stylised, like a model maker's city model: levels are cheated so they read, not true to
+  scale. With `roads="streets"` (the default): green areas +0.4 mm (two layers), plots 0, sidewalks -0.2 mm,
+  carriageways -0.6 mm (three layers). Sidewalks are the street (road parcels of the land register, whose only
+  land use is road, "dr"; BDOT10k's land under roads where the register gives no land use) within 12 m of a
+  carriageway, less the carriageways, railways and green, plus squares and paved footpaths (footways, cycleways,
+  steps; at 1:1000 and larger). Motorways and expressways have verges, not sidewalks. Junction corners get a 4 m
+  kerb radius; elsewhere a dual carriageway keeps its median. Lanes are not marked (the road data has no lane
+  counts). Unpaved paths and tracks are 0.2 mm grooves at 1:1000 and larger. Tunnels, driveways and parking
+  aisles are not engraved. Everything is kept at least one minimum gap away from buildings. `roads="engraved"`
+  gives carriageways only, with green raised; `greenery=false` keeps green at the plot level.
+- Trees (`trees=true`, the default) are clusters of balls on a trunk, as model makers make them: a big ball on
+  top and two rings of smaller ones, each held up by a cone no steeper than 45°, so they print without supports.
+  The cluster keeps the tree's scanned height and crown width; its trunk is never thinner than the printer's
+  target wall (1.2 mm for a 0.4 mm nozzle), so a slicer never drops it, as it drops the 0.2 mm trunk of a tree
+  exported at true scale. A crown shrinks to keep the minimum gap from buildings, from the tile seams and the
+  model's edge, and from a neighbour it would nearly touch (one it overlaps well fuses with it, as in a grove).
+  A tree with no room for a crown wider than its trunk, or standing in a carriageway, is left out and counted.
+  At 1:1000 small crowns are single balls; at 1:2000 and smaller most trees are too small to print.
 - Contour steps are whole 0.2 mm layers. At 1:500 a 0.5 m contour is a 1 mm step.
 - Bridges and viaducts (`bridges=true`, the default): OpenStreetMap bridges for roads and railways, and for
   footbridges at 1:1000 and larger, become decks over the gap the bare-ground terrain leaves. Each deck runs
@@ -53,6 +70,30 @@ and asks the service for the zone's limits.
   model keeps) stays an ordinary road. The CAD export has the decks at real size, without piers, and cuts road
   surfaces out of the terrain exactly along the carriageway outlines; the map draws
   them with dark edges over what they cross.
+
+## The CAD export: real size, not stylised
+
+export_site_model is the model to design on, so nothing in it is cheated: real heights, no raised green or
+sunken streets, no piers, no minimum walls.
+
+- Terrain is smoothed by 0.7 m (the height service rounds to 0.1 m), then cut exactly along the outlines of
+  carriageways, sidewalks and greenery (woods, shrubs, lawns), each a surface of its own: in IFC an element per
+  kind, in DXF a layer per kind. Outlines that are straight in reality are single straight edges.
+- Buildings are extrusions of their footprints from the ground to the scanned height (IfcExtrudedAreaSolid).
+- Trees: the crown as GUGiK scanned it (the hull of its points), on a trunk of the estimated width reaching into
+  the crown; in IFC an IfcGeographicElement "Tree" with its height, crown and trunk widths. Every scanned tree is
+  there, also those a print leaves out.
+- `site-plan.dxf` is a 2D site plan for drawing on, with a layer per element and drawing line weights:
+
+  | Layer (English / Polish) | Weight |
+  |---|---|
+  | PLOT / DZIALKA_PROJEKTOWANA | 0.50 mm |
+  | BUILDINGS / BUDYNKI, RAILWAYS / TORY | 0.35 mm |
+  | KERBS / KRAWEZNIKI, BRIDGES / MOSTY | 0.25 mm |
+  | SIDEWALK_EDGES / KRAWEDZIE_CHODNIKOW, TREES / ZIELEN_WYSOKA, WOODS / LASY, CONTOURS_INDEX / WARSTWICE_GLOWNE | 0.18 mm |
+  | PARCELS / DZIALKI, GREEN_MEDIUM / ZIELEN_SREDNIA (hatched), GREEN_LOW / ZIELEN_NISKA, CONTOURS / WARSTWICE, PATHS / SCIEZKI, PARCEL_NUMBERS / NUMERY_DZIALEK | 0.13 mm |
+
+  The map uses the same weights. Layer names follow the language setting.
 
 ## Presets
 
@@ -72,6 +113,12 @@ and asks the service for the zone's limits.
 - LoD1 has no roof shapes. A tower on a podium comes out as one block at the tower's height.
 - Tiles have no alignment pins yet.
 - Tunnels are left out of the road grooves.
+- Trunks are estimated from the height (GUGiK scans crowns, not trunks). Trees planted after the 2023 scan are
+  missing, and felled ones still there.
+- Shrubs and lawns are only as complete as BDOT10k and OpenStreetMap map them; small lawns in courtyards are
+  often missing.
+- The DXF files are written by Archi (AutoCAD 2000 format) and checked in LibreOffice and Blender, not yet in
+  Archicad, Revit or AutoCAD.
 - Bridge piers are placed by Archi, not surveyed. A tile seam across a bridge over a road puts the piers holding
   the cut ends on that road. Deck heights are not measured: a deck rises to the standard headroom over what it
   crosses, so a bridge with less in reality comes out higher, and a placeholder is flat.
@@ -79,8 +126,8 @@ and asks the service for the zone's limits.
   copied from neighbours, so the ground came out in blocky steps. The tools warn about such a job; refetch with
   `layers=["terrain"]`.
 - Where the land register has no road parcel (a road inside a larger plot), the model shows the carriageway only.
-  Some counties, Warsaw among them, publish no land use at all; there streets show carriageways only, and
-  fetch_site_data warns.
+  Some counties, Warsaw among them, publish no land use at all; there the street comes from BDOT10k's land under
+  roads, which is less exact than parcels, and fetch_site_data warns.
 - Local plans: zone symbols are the ones printed on the plan drawing; the services give plan names, resolutions
   and links, but zone details only where the commune's own service answers.
 
