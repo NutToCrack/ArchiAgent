@@ -369,7 +369,7 @@ class SiteGeometry:
             area = sum(p.area for p in polys)
             on_plot = not self.plot.is_empty and sum(p.intersection(self.plot).area for p in polys) >= PLOT_SHARE * area
             out.append({"id": b["id"], "height_m": round(b["top_h"] - b["base_h"], 2), "source": b.get("source", ""),
-                        "on_plot": bool(on_plot), "outline": polys, "base": base, "top": float(b["top_h"]),
+                        "estimated": bool(b.get("estimated")), "on_plot": bool(on_plot), "outline": polys, "base": base, "top": float(b["top_h"]),
                         "vertices": np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3],
                         "faces": np.asarray(mesh.tri_verts, dtype=np.int64)})
         return out
@@ -752,8 +752,8 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
             kind, name, object_type = "buildings", "Context building", "ContextBuilding"
         el = extrusion(kind, f"{name} {b['id'][-12:]}", b["outline"], b["base"], b["top"], object_type)
         ps = pset.add_pset(f, product=el, name="Archi_ContextBuilding")
-        pset.edit_pset(f, pset=ps, properties={"Height": b["height_m"], "OnPlot": b["on_plot"],
-                                               "Source": b["source"]})
+        pset.edit_pset(f, pset=ps, properties={"Height": b["height_m"], "HeightEstimated": b["estimated"],
+                                               "OnPlot": b["on_plot"], "Source": b["source"]})
     for t in geo.trees:
         el = element("trees", "IfcGeographicElement", f"Tree {t['id']}", *_tree_mesh(t), object_type="Tree")
         ps = pset.add_pset(f, product=el, name="Archi_Tree")
@@ -959,6 +959,7 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
         "bridge_decks": len(geo.bridges),
         "buildings": len(geo.buildings),
         "buildings_on_plot": sum(b["on_plot"] for b in geo.buildings),
+        "buildings_estimated": sum(b["estimated"] for b in geo.buildings),  # added from EGiB or OpenStreetMap
         "trees": len(geo.trees),
         "plot_outlines": len(geo.parcel_lines),
         "spot_heights": len(geo.spot_heights),

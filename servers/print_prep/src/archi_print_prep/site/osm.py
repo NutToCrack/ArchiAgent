@@ -250,6 +250,7 @@ class OsmData:
     roads: list[dict[str, Any]] = field(default_factory=list)  # class, subclass, service, brunnel, ..., line
     areas: list[dict[str, Any]] = field(default_factory=list)  # layer, class, subclass, rings (outer first)
     waterways: list[dict[str, Any]] = field(default_factory=list)  # class, brunnel, line
+    buildings: list[dict[str, Any]] = field(default_factory=list)  # rings (outer first), height (m or None)
     tiles: int = 0
     version: str = ""
 
@@ -302,6 +303,37 @@ def read_tiles(tiles: list[tuple[int, int, bytes]], bbox: tuple[float, float, fl
                 if len(part) >= 2 and _near(line, box):
                     out.waterways.append({"class": props.get("class", ""), "brunnel": props.get("brunnel", ""),
                                           "line": line})
+        out.buildings += _buildings(x, y, layers.get("building", (4096, [])), box)
+    return out
+
+
+DEFAULT_RENDER_HEIGHT = 5  # what OpenMapTiles gives a building without height or levels: no height at all
+
+
+def _buildings(x: int, y: int, layer: tuple[int, list], box: tuple[float, float, float, float]
+               ) -> list[dict[str, Any]]:
+    """A tile's buildings, each cut to the tile's own square: tiles repeat what lies near their edges, so a
+    building across two tiles comes as two pieces that meet instead of two that overlap."""
+    import shapely
+    from shapely.geometry import Polygon
+
+    extent, feats = layer
+    own = Polygon(_to_2180(x, y, [(0, 0), (extent, 0), (extent, extent), (0, extent)], extent))
+    out = []
+    for gtype, props, parts in feats:
+        if gtype != 3:
+            continue
+        h = props.get("render_height")
+        height = float(h) if isinstance(h, (int, float)) and h != DEFAULT_RENDER_HEIGHT and h > 0 else None
+        for poly in _polygons(parts):
+            rings = [_to_2180(x, y, ring, extent) for ring in poly]
+            if len(rings[0]) < 4 or not _near(rings[0], box):
+                continue
+            shape = shapely.make_valid(Polygon(rings[0], [r for r in rings[1:] if len(r) >= 4])).intersection(own)
+            for g in getattr(shape, "geoms", [shape]):
+                if g.geom_type == "Polygon" and g.area > 0:
+                    out.append({"rings": [np.asarray(g.exterior.coords)] + [np.asarray(r.coords) for r in g.interiors],
+                                "height": height})
     return out
 
 

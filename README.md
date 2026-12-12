@@ -29,7 +29,8 @@ tools do the work:
 
 - `fetch_site_data` downloads into the job's `00-gis/` folder:
   - terrain heights from GUGiK's 1 m elevation model;
-  - buildings with laser-scanned heights (GUGiK LoD1, BDOT10k footprints);
+  - buildings with laser-scanned heights (GUGiK LoD1, BDOT10k footprints), and the newer buildings LoD1 lacks
+    from the land register (EGiB) or OpenStreetMap, with heights estimated from their floors;
   - roads and paths from OpenStreetMap, with widths measured in BDOT10k where a carriageway matches;
   - the plot outline (ULDK), and every parcel around it with its number and land use (GUGiK land register);
   - greenery in three levels: woods, shrubs and lawns (BDOT10k and OpenStreetMap), and water (OpenStreetMap);
@@ -149,6 +150,8 @@ How it's built:
 Known limits:
 
 - LoD1 has one flat roof per building.
+- Buildings LoD1 lacks get estimated heights: 3 m a floor plus 1.5 m for the roof, or the buildings around them
+  where the register withholds the floors (Kraków does).
 - Tiles have no alignment pins.
 - A tile seam across a bridge over a road puts the piers that hold the cut ends on that road.
 - Bridge heights aren't measured: a deck rises to the standard headroom over what it crosses, so a bridge

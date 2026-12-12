@@ -237,7 +237,8 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                               "points_per_request": services.POINTS_PER_REQUEST}
     else:
         t = np.load(gis / "terrain.npz")
-        grid, resolution = t["heights"], float(t["es"][1] - t["es"][0])
+        es, ns, grid = t["es"], t["ns"], t["heights"]
+        resolution = float(es[1] - es[0])
     if "terrain" in layers and counties:
         try:
             slope_list = services.slopes_in(area, counties, cache / "bdot10k", dl)
@@ -256,7 +257,6 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                                 "packages": [p["county"] for p in pkgs]}
         if not pkgs:
             warnings.append(tr("site.no_lod1"))
-    (gis / "buildings.json").write_text(json.dumps(buildings), encoding="utf-8")
 
     osm_data = None
     if {"roads", "landcover"} & set(layers):
@@ -264,6 +264,17 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
             osm_data = osm.osm_in(area, cache / "osm", dl)
         except ArchiError as exc:
             warnings.append(tr("site.no_osm", error=str(exc)))
+
+    if "buildings" in layers:
+        # the 3D models lag years behind the land register: add what they lack, with an estimated height
+        sources.pop("buildings_egib", None)
+        sources.pop("buildings_osm", None)
+        added, origin, osm_data = _fill_buildings(area, buildings, (es, ns, grid), osm_data, cache, dl, warnings)
+        if added:
+            sources[f"buildings_{origin}"] = {**services.SOURCES[f"buildings_{origin}"], "fetched": now,
+                                              "added": len(added)}
+        buildings += added
+    (gis / "buildings.json").write_text(json.dumps(buildings), encoding="utf-8")
 
     roads: list[dict[str, Any]] = keep("roads.json", [])
     if "roads" in layers:
@@ -366,6 +377,8 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
     (gis / "site.json").write_text(json.dumps(site, indent=2, ensure_ascii=False), encoding="utf-8")
 
     heights = [b["top_h"] - b["base_h"] for b in buildings]
+    estimated = [b for b in buildings if b.get("estimated")]
+    origin = "osm" if any(b["source"].startswith("OpenStreetMap") for b in estimated) else "egib"
     # the plot this fetch found, or the one an earlier fetch of the same area saved (layers=["zoning"] and the like)
     plot = parcel_data
     parcel_area = None
@@ -383,7 +396,9 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
         "terrain": {"min_h": round(float(grid.min()), 2), "max_h": round(float(grid.max()), 2),
                     "resolution_m": resolution},
         "buildings": {"count": len(buildings),
-                      "height_m": [round(min(heights), 1), round(max(heights), 1)] if heights else []},
+                      "height_m": [round(min(heights), 1), round(max(heights), 1)] if heights else [],
+                      **({"added": {"count": len(estimated), "from": origin, "heights": "estimated"}}
+                         if estimated else {})},
         "roads": {"count": sum(road_shapes.engraved(r) for r in roads),
                   "width_measured": sum(r["width_source"] == "measured" for r in roads),
                   "paths": sum(r.get("level") == "path" for r in roads)},
@@ -405,11 +420,46 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                  n_buildings=len(buildings), roads=tr("n.roads", n=n_roads), n_roads=n_roads,
                  parcel=tr("fetch.parcel", number=plot["number"], precinct=precinct(plot.get("region")))
                  if plot else "")
+               + (tr(f"fetch.buildings_added_{origin}", n=len(estimated)) if estimated else "")
                + (tr("fetch.parcels", n=len(land)) if land else "")
                + (tr("fetch.trees", n=len(tree_list)) if tree_list else "")
                + zoning_sentence(data["zoning"])
                + (tr("fetch.warnings", n=len(warnings)) if warnings else ""))
     return ToolOutput(data, summary, job_id=job_id)
+
+
+def _fill_buildings(area: tuple[float, float, float, float], known: list[dict[str, Any]],
+                    terrain: tuple[np.ndarray, np.ndarray, np.ndarray], osm_data: osm.OsmData | None, cache: Path,
+                    dl: Deadline, warnings: list[str]) -> tuple[list[dict[str, Any]], str | None, osm.OsmData | None]:
+    """Buildings of the land register (EGiB) the 3D models lack, or of OpenStreetMap where the register gives
+    none. Returns (buildings.json entries, "egib", "osm" or None, the OpenStreetMap data read on the way)."""
+    from scipy.interpolate import RegularGridInterpolator
+
+    es, ns, grid = terrain
+    at = RegularGridInterpolator((np.asarray(ns, dtype=float), np.asarray(es, dtype=float)),
+                                 np.asarray(grid, dtype=float), bounds_error=False, fill_value=None)
+
+    def ground(pts: np.ndarray) -> np.ndarray:
+        return at(np.column_stack([pts[:, 1], pts[:, 0]]))
+
+    try:
+        registered = services.registered_buildings_in(area, dl)
+    except ArchiError as exc:
+        warnings.append(tr("site.egib_buildings_failed", error=str(exc)))
+        registered = []
+    if registered:
+        found = [{"id": f"egib-{b.id}", "polygons": b.polygons, "floors": b.floors, "height": None}
+                 for b in registered]
+        return services.fill_missing(known, found, ground, "EGiB"), "egib", osm_data
+    if osm_data is None:
+        try:
+            osm_data = osm.osm_in(area, cache / "osm", dl)
+        except ArchiError as exc:
+            warnings.append(tr("site.no_osm", error=str(exc)))
+            return [], None, None
+    found = [{"id": f"osm-{i + 1}", "polygons": [b["rings"]], "floors": None, "height": b["height"]}
+             for i, b in enumerate(osm_data.buildings)]
+    return services.fill_missing(known, found, ground, "OpenStreetMap"), "osm", osm_data
 
 
 # ----------------------------------------------------------------------------- build

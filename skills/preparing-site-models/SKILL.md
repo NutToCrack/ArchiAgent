@@ -40,6 +40,9 @@ and the binding text is the plan resolution.
    location to GUGiK's public services and to OpenFreeMap (OpenStreetMap map tiles). Show: area and parcel,
    terrain range, number of buildings, roads, parcels and trees, warnings, and the `at_scales` table (model size,
    tiles, terrain relief per scale).
+   - `buildings.added`: buildings GUGiK's 3D models lack (they lag years behind), added from the land register
+     (`from: egib`) or OpenStreetMap (`osm`). Their heights are estimated from the number of floors or the
+     buildings around them; say so. A job fetched before this needs `layers=["buildings"]` to get them.
    - Zoning, when `zoning` has it: the local plans over the area (name, resolution, date, link to the text) and
      the general plan, adopted or draft. For the plot, give the zone, its basic profile when `plot_zones` has
      one, and its limits: height, above-ground intensity, site coverage share, biologically active share. A

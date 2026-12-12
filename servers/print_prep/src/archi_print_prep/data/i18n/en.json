@@ -290,5 +290,10 @@
   "dxf.spot_heights": "SPOT_HEIGHTS",
   "dxf.slopes": "SLOPES",
   "dxf.study_area": "STUDY_AREA",
-  "layer.slopes": "slopes and earthworks"
+  "layer.slopes": "slopes and earthworks",
+  "layer.buildings_egib": "buildings missing from the 3D models (land register)",
+  "layer.buildings_osm": "buildings missing from the 3D models (OpenStreetMap)",
+  "site.egib_buildings_failed": "Buildings of the land register could not be fetched ({error}); buildings missing from the 3D models come from OpenStreetMap.",
+  "fetch.buildings_added_egib": {"one": " {n} building is missing from GUGiK's 3D models: it was added from the land register (EGiB), with its height estimated from the number of floors.", "other": " {n} buildings are missing from GUGiK's 3D models: they were added from the land register (EGiB), with heights estimated from the number of floors."},
+  "fetch.buildings_added_osm": {"one": " {n} building is missing from GUGiK's 3D models: it was added from OpenStreetMap, with an estimated height.", "other": " {n} buildings are missing from GUGiK's 3D models: they were added from OpenStreetMap, with estimated heights."}
 }

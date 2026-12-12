@@ -142,7 +142,8 @@ Trzy pojęcia, których Archi używa w ściśle określonym sensie:
 Poproś Claude o model terenu, otoczenia albo mapę działki, adresu lub obszaru w Polsce. Archi pobiera:
 
 - wysokości terenu z numerycznego modelu terenu GUGiK (siatka 1 m);
-- budynki z wysokościami ze skaningu laserowego (GUGiK LoD1, obrysy z BDOT10k);
+- budynki z wysokościami ze skaningu laserowego (GUGiK LoD1, obrysy z BDOT10k), a nowsze budynki, których brakuje
+  w LoD1, z ewidencji gruntów i budynków (EGiB) lub OpenStreetMap, z wysokością szacowaną z liczby kondygnacji;
 - drogi i ciągi piesze z OpenStreetMap, z szerokościami pomierzonymi w BDOT10k tam, gdzie pasuje jezdnia;
 - granicę działki (ULDK) i wszystkie działki wokół z numerami i użytkami (EGiB, GUGiK);
 - zieleń w trzech poziomach: wysoką (lasy), średnią (krzewy, żywopłoty) i niską (trawniki, parki) z BDOT10k i

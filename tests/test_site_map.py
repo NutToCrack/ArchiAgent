@@ -13,7 +13,7 @@ from PIL import Image
 from shapely.geometry import box
 
 from archi_print_prep.config import Deadline
-from archi_print_prep.site import build, osm, roads, services, sitemap, zoning
+from archi_print_prep.site import build, greenery, osm, roads, services, sitemap, zoning
 from archi_print_prep.site.geo import from_2180
 from archi_print_prep.site.tools import build_site, fetch_site_data
 from fixtures.make_site import E0, N0, write_site
@@ -376,6 +376,12 @@ def test_fetch_saves_every_layer(jobs, monkeypatch):
     monkeypatch.setattr(services, "parcel_at", lambda e, n: services.Parcel("1.0001.7", [[ring]], "c", "Test", "r", "7"))
     monkeypatch.setattr(services, "building_packages", lambda bbox: [{"teryt": "1465", "county": "test"}])
     monkeypatch.setattr(services, "buildings_in", lambda *a, **k: ([], []))
+    monkeypatch.setattr(services, "registered_buildings_in", lambda *a, **k: [])
+    # the county layers of BDOT10k and the tree models: none of them online
+    monkeypatch.setattr(services, "slopes_in", lambda *a, **k: [])
+    monkeypatch.setattr(services, "street_land_in", lambda *a, **k: {"roads": [], "squares": [], "parking": []})
+    monkeypatch.setattr(greenery, "areas_in", lambda *a, **k: {"high": [], "medium": [], "low": []})
+    monkeypatch.setattr(greenery, "trees_in", lambda *a, **k: ([], {}, []))
 
     def terrain(bbox, res, dl):
         es, ns = np.arange(bbox[0], bbox[2] + res / 2, res), np.arange(bbox[1], bbox[3] + res / 2, res)

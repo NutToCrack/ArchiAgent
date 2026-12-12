@@ -277,10 +277,25 @@ Sprawdź:
 - [ ] CAD: wymiary ze skaningu, np. korona 6 m i pień 0,3 m (szacowany).
 - [ ] Druk 1:500: korona do 12 mm (może być zmniejszona przez sąsiadów i budynki), pień 1,2 mm, a nie 0,6 mm.
 
+### C4. Budynki, których brakuje w modelach 3D GUGiK
+
+```text
+pobierz budynki dla marek, działka 143402_1.0056.6, i wyeksportuj model do archicada
+```
+
+Sprawdź:
+- [ ] Podsumowanie mówi, że 8 budynków brakuje w modelach 3D GUGiK i dodano je z ewidencji (EGiB), z wysokością
+  szacowaną z liczby kondygnacji (razem 17 budynków).
+- [ ] W Archicadzie te budynki mają w zestawie właściwości `Archi_ContextBuilding` pole `HeightEstimated` = prawda,
+  a `Source` mówi, z ilu kondygnacji policzono wysokość (3 m na kondygnację + 1,5 m na dach).
+- [ ] Zapytany o brakujące budynki w starym zadaniu, Claude proponuje ponowne pobranie z `layers=["buildings"]`.
+
 ## Znane ograniczenia (to nie są błędy)
 
 - Pnie są szacowane z wysokości drzewa, bo skaning daje korony.
 - Brakuje drzew posadzonych po skaningu z 2023 r.
+- Budynki dodane z ewidencji mają wysokość szacowaną. Gdzie powiat nie podaje kondygnacji (Kraków), wysokość
+  to mediana budynków LoD1 w promieniu 100 m, a bez nich 2 kondygnacje.
 - Zieleń jest tak kompletna, jak BDOT10k i OpenStreetMap. Małych trawników w podwórkach często nie ma.
 - Pliki DXF zapisuje Archi (format AutoCAD 2000). Sprawdzone w LibreOffice i Blenderze, ale nie w Archicadzie,
   Revicie ani AutoCAD-zie. Testy A3, A5 i B3 są pierwszym takim sprawdzeniem.
@@ -306,3 +321,4 @@ Sprawdź:
 | C1 | | |
 | C2 | | |
 | C3 | | |
+| C4 | | |

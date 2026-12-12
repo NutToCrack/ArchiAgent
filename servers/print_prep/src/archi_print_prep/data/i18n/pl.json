@@ -301,5 +301,10 @@
   "dxf.spot_heights": "RZEDNE",
   "dxf.slopes": "SKARPY",
   "dxf.study_area": "OBSZAR_OPRACOWANIA",
-  "layer.slopes": "skarpy i budowle ziemne"
+  "layer.slopes": "skarpy i budowle ziemne",
+  "layer.buildings_egib": "budynki brakujące w modelach 3D (ewidencja gruntów i budynków)",
+  "layer.buildings_osm": "budynki brakujące w modelach 3D (OpenStreetMap)",
+  "site.egib_buildings_failed": "Nie udało się pobrać budynków z ewidencji ({error}); budynki brakujące w modelach 3D pochodzą z OpenStreetMap.",
+  "fetch.buildings_added_egib": {"one": " W modelach 3D GUGiK brakuje {n} budynku: dodano go z ewidencji (EGiB), z wysokością szacowaną z liczby kondygnacji.", "few": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z ewidencji (EGiB), z wysokościami szacowanymi z liczby kondygnacji.", "many": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z ewidencji (EGiB), z wysokościami szacowanymi z liczby kondygnacji."},
+  "fetch.buildings_added_osm": {"one": " W modelach 3D GUGiK brakuje {n} budynku: dodano go z OpenStreetMap, z szacowaną wysokością.", "few": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z OpenStreetMap, z szacowanymi wysokościami.", "many": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z OpenStreetMap, z szacowanymi wysokościami."}
 }

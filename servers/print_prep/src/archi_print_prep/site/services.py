@@ -30,7 +30,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import shapely
@@ -72,6 +72,13 @@ SOURCES = {
     "landcover": {"source": "OpenStreetMap land cover, parks and water (OpenFreeMap vector tiles)",
                   "url": "https://openfreemap.org",
                   "licence": "(c) OpenStreetMap contributors, ODbL; tiles (c) OpenMapTiles"},
+    "buildings_egib": {"source": "GUGiK land register (EGiB) buildings, national WFS: footprints of buildings the 3D "
+                                 "models lack, heights estimated from the number of floors",
+                       "url": EGIB_WFS, "licence": "Free for any use (Polish open geodata)"},
+    "buildings_osm": {"source": "OpenStreetMap buildings (OpenFreeMap vector tiles): footprints of buildings the 3D "
+                                "models lack, where the land register gives none; heights estimated",
+                      "url": "https://openfreemap.org",
+                      "licence": "(c) OpenStreetMap contributors, ODbL; tiles (c) OpenMapTiles"},
     "street_land": {"source": "GUGiK BDOT10k land under roads (OT_PTKM_A) and squares (OT_PTPL_A), for sidewalks; "
                               "car parks (OT_KUKO_A)",
                     "url": "https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
@@ -193,21 +200,138 @@ def _parse_parcels(xml: bytes) -> list[LandParcel]:
     return out
 
 
-def parcels_in(bbox: tuple[float, float, float, float], deadline: Deadline) -> list[LandParcel]:
-    """Every parcel touching the area, from GUGiK's national EGiB WFS (built from the county services)."""
+def _egib_pages(typename: str, bbox: tuple[float, float, float, float], parse: Callable[[bytes], list[Any]],
+                deadline: Deadline) -> list[Any]:
+    """Every feature of an EGiB WFS layer touching the area, page by page."""
     e0, n0, e1, n1 = bbox
-    found: dict[str, LandParcel] = {}
+    out: list[Any] = []
     for page in range(WFS_MAX_PAGES):
         deadline.check()
-        q = {"SERVICE": "WFS", "VERSION": "2.0.0", "REQUEST": "GetFeature", "TYPENAMES": "ms:dzialki",
+        q = {"SERVICE": "WFS", "VERSION": "2.0.0", "REQUEST": "GetFeature", "TYPENAMES": typename,
              "SRSNAME": "urn:ogc:def:crs:EPSG::2180", "COUNT": str(WFS_PAGE), "STARTINDEX": str(page * WFS_PAGE),
              "BBOX": f"{n0},{e0},{n1},{e1},urn:ogc:def:crs:EPSG::2180"}  # northing first in this CRS
-        batch = _parse_parcels(_request(EGIB_WFS + "?" + urllib.parse.urlencode(q), timeout=180))
-        for p in batch:
-            found.setdefault(p.id or f"{p.precinct}/{p.number}/{len(found)}", p)
+        batch = parse(_request(EGIB_WFS + "?" + urllib.parse.urlencode(q), timeout=180))
+        out += batch
         if len(batch) < WFS_PAGE:
             break
+    return out
+
+
+def parcels_in(bbox: tuple[float, float, float, float], deadline: Deadline) -> list[LandParcel]:
+    """Every parcel touching the area, from GUGiK's national EGiB WFS (built from the county services)."""
+    found: dict[str, LandParcel] = {}
+    for p in _egib_pages("ms:dzialki", bbox, _parse_parcels, deadline):
+        found.setdefault(p.id or f"{p.precinct}/{p.number}/{len(found)}", p)
     return list(found.values())
+
+
+# ----------------------------------------------------------------------------- buildings the 3D models lack
+
+FLOOR_M = 3.0  # a storey, for heights estimated from the number of floors
+ROOF_M = 1.5  # above the top storey: a pitched roof's ridge or a parapet (2 floors: 7.5 m, as LoD1 has houses)
+DEFAULT_FLOORS = 2  # when neither the register nor the buildings around say more
+MIN_FILL_M2 = 4.0  # a building, or the part of one the 3D models lack, smaller than this is left out
+FILL_SHARE = 0.5  # a building the 3D models already cover this share of is theirs
+NEIGHBOUR_M = 100.0  # without its floors, a building takes the median height of the 3D models' buildings this near
+MIN_NEIGHBOURS = 3
+
+
+@dataclass
+class RegisteredBuilding:
+    id: str
+    kind: str  # the register's class: m residential, i other, b offices, h trade and services, ...
+    floors: int | None  # above ground; None where the register doesn't say (some counties withhold it)
+    polygons: list[list[np.ndarray]]  # rings of (e, n), the outline first
+
+
+def _parse_registered_buildings(xml: bytes) -> list[RegisteredBuilding]:
+    """Buildings from a WFS 2.0 answer of the EGiB service (northing first, as for parcels)."""
+    root = ET.fromstring(xml)
+    if root.tag.endswith("ExceptionReport"):
+        text = " ".join(t.strip() for t in root.itertext() if t.strip())
+        raise ArchiError(f"The land register service refused the request ({text[:200]}).")
+    out = []
+    for el in root.iter():
+        if not el.tag.endswith("}budynki"):
+            continue
+        props = {c.tag.rsplit("}", 1)[-1]: (c.text or "").strip() for c in el}
+        polygons = []
+        for poly in el.iter():
+            if not poly.tag.endswith("}Polygon"):
+                continue
+            rings = [np.array(pl.text.split(), dtype=np.float64).reshape(-1, 2)[:, ::-1].copy()
+                     for part in poly for pl in part.iter() if pl.tag.endswith("}posList") and pl.text]
+            if rings:
+                polygons.append(rings)
+        if not polygons:
+            continue
+        raw = props.get("KONDYGNACJE_NADZIEMNE", "")
+        floors = int(raw) if raw.isdigit() else None  # "brak_uprawnień": the county withholds it
+        out.append(RegisteredBuilding(props.get("ID_BUDYNKU", ""), props.get("RODZAJ", ""), floors, polygons))
+    return out
+
+
+def registered_buildings_in(bbox: tuple[float, float, float, float], deadline: Deadline) -> list[RegisteredBuilding]:
+    """Every building of the land register touching the area, from GUGiK's national EGiB WFS."""
+    found: dict[str, RegisteredBuilding] = {}
+    for b in _egib_pages("ms:budynki", bbox, _parse_registered_buildings, deadline):
+        found.setdefault(b.id or f"b{len(found)}", b)
+    return list(found.values())
+
+
+def fill_missing(known: list[dict[str, Any]], candidates: list[dict[str, Any]],
+                 ground: Callable[[np.ndarray], np.ndarray], source: str) -> list[dict[str, Any]]:
+    """Buildings the 3D models lack, from another source, as buildings.json entries with an estimated height.
+
+    known: buildings.json entries from the 3D models. candidates: {"id", "polygons" (rings of (e, n), the outline
+    first), "floors" (above ground, or None), "height" (metres, or None)}. A candidate the 3D models cover
+    FILL_SHARE of is theirs; of the others only the part they don't cover is kept, so no two buildings overlap.
+    The height comes from the candidate, its floors, or the median of the 3D models' buildings around it.
+    ground: heights of the ground at (n, 2) points (e, n).
+    """
+    shapes = [shapely.make_valid(Polygon(b["footprint"], [h for h in b.get("holes", []) if len(h) >= 3]))
+              for b in known if len(b["footprint"]) >= 3]
+    covered = shapely.union_all(shapes) if shapes else Polygon()
+    centres = np.array([s.centroid.coords[0] for s in shapes]) if shapes else np.zeros((0, 2))
+    tall = np.array([b["top_h"] - b["base_h"] for b in known if len(b["footprint"]) >= 3])
+    out: list[dict[str, Any]] = []
+    for c in candidates:
+        if c.get("floors") == 0:
+            continue  # underground only: a garage under a courtyard
+        for k, rings in enumerate(c["polygons"]):
+            if len(rings[0]) < 4:
+                continue
+            shape = shapely.make_valid(Polygon(rings[0], [r for r in rings[1:] if len(r) >= 4]))
+            if shape.area < MIN_FILL_M2:
+                continue
+            if not covered.is_empty:
+                if shape.intersection(covered).area >= FILL_SHARE * shape.area:
+                    continue
+                shape = shape.difference(covered)
+            parts = sorted((g for g in getattr(shape, "geoms", [shape]) if g.geom_type == "Polygon"),
+                           key=lambda g: -g.area)
+            for j, part in enumerate(g for g in parts if g.area >= MIN_FILL_M2):
+                if c.get("height"):
+                    height, how = float(c["height"]), "from the source"
+                elif c.get("floors"):
+                    height, how = c["floors"] * FLOOR_M + ROOF_M, \
+                        f"estimated from {c['floors']} floor{'' if c['floors'] == 1 else 's'}"
+                else:
+                    near = tall[np.hypot(*(centres - part.centroid.coords[0]).T) <= NEIGHBOUR_M] \
+                        if len(centres) else tall
+                    if len(near) >= MIN_NEIGHBOURS:
+                        height, how = float(np.median(near)), "estimated from the buildings around it"
+                    else:
+                        height, how = DEFAULT_FLOORS * FLOOR_M + ROOF_M, f"estimated ({DEFAULT_FLOORS} floors assumed)"
+                ring = np.asarray(part.exterior.coords)[:-1]
+                base = float(np.nanmin(ground(ring)))
+                suffix = (f"-{k + 1}" if len(c["polygons"]) > 1 else "") + (f"-{j + 1}" if j else "")
+                out.append({"id": f"{c['id']}{suffix}", "footprint": np.round(ring, 3).tolist(),
+                            "holes": [np.round(np.asarray(r.coords)[:-1], 3).tolist() for r in part.interiors],
+                            "base_h": round(base, 2), "top_h": round(base + height, 2),
+                            "source": f"{source}, height {how}", "estimated": True,
+                            **({"floors": c["floors"]} if c.get("floors") else {})})
+    return out
 
 
 def geocode(address: str) -> tuple[float, float, str]:

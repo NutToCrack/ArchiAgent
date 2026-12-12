@@ -7,6 +7,7 @@ All data is free for any use (Polish open geodata). Sources, fetch dates and lic
 |---|---|---|---|
 | Terrain | GUGiK elevation model (NMT), sampled through the point height service, 1000 points per request (it answers no more) | 1 m grid from laser scanning, PL-KRON86-NH heights; bare ground, so bridges and viaducts are missing from it | Decimetres: under 1 mm at 1:500 |
 | Buildings | GUGiK 3D buildings, LoD1, per county | BDOT10k footprints with courtyards; one height per building from laser scanning | Footprints good; complex buildings get one flat roof at their highest point |
+| Buildings the 3D models lack | GUGiK land register (EGiB) buildings, national WFS; OpenStreetMap buildings where the register gives none | LoD1 lags years behind, so new houses are missing from it. A register building LoD1 doesn't cover half of is added; of one it partly covers, only the rest. Height: floors × 3 m + 1.5 m; without floors (some counties withhold them), the median of the LoD1 buildings within 100 m, else 2 floors | Footprints cadastral; heights estimated, marked in `source` and `estimated` |
 | Roads | OpenStreetMap through OpenFreeMap vector tiles (zoom 14); BDOT10k carriageways (`OT_SKJZ_L`) for widths | Carriageways per direction, junctions, paths, bridges and tunnels; measured surface width where a BDOT10k carriageway runs along the same line | Positions to about 0.4 m; widths without a measurement use a default per road class |
 | Plot | ULDK parcel register | Parcel outline | Cadastral |
 | Parcels | GUGiK land register (EGiB), national WFS built from the county services | Every parcel touching the area: number, precinct, land use classes | Cadastral; a few counties publish no land use |
@@ -80,6 +81,8 @@ sunken streets, no piers, no minimum walls.
   carriageways, sidewalks and greenery (woods, shrubs, lawns), each a surface of its own: in IFC an element per
   kind, in DXF a layer per kind. Outlines that are straight in reality are single straight edges.
 - Buildings are extrusions of their footprints from the ground to the scanned height (IfcExtrudedAreaSolid).
+  Those added from the land register or OpenStreetMap have `HeightEstimated` true in their `Archi_ContextBuilding`
+  property set, and their `Source` says how the height was estimated.
 - Trees: the crown as GUGiK scanned it (the hull of its points), on a trunk of the estimated width reaching into
   the crown; in IFC an IfcGeographicElement "Tree" with its height, crown and trunk widths. Every scanned tree is
   there, also those a print leaves out.
