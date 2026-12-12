@@ -36,16 +36,22 @@ and asks the service for the zone's limits.
   user these are small spots at the cut, not broken geometry.
 - Streets have two levels (`roads="streets"`, the default): road parcels from the land register (parcels whose
   only land use is road, "dr") are 0.2 mm deep, and carriageways inside them 0.6 mm (three 0.2 mm layers). Junction
-  corners get a 4 m kerb radius. Footpaths are 0.2 mm grooves at 1:1000 and larger. Tunnels, driveways and
+  corners get a 4 m kerb radius; elsewhere a dual carriageway keeps its median. Lanes are not marked (the road
+  data has no lane counts). Footpaths are 0.2 mm grooves at 1:1000 and larger. Tunnels, driveways and
   parking aisles are not engraved. Everything is kept at least one minimum gap away from buildings.
   `roads="engraved"` gives carriageways only.
 - Contour steps are whole 0.2 mm layers. At 1:500 a 0.5 m contour is a 1 mm step.
 - Bridges and viaducts (`bridges=true`, the default): OpenStreetMap bridges for roads and railways, and for
   footbridges at 1:1000 and larger, become decks over the gap the bare-ground terrain leaves. Each deck runs
-  between the road heights at its abutments, 1.5 m deep at real size (at least 1 mm and the minimum wall). Piers
+  between the road heights at its abutments, 1.5 m deep at real size (at least 1 mm and the minimum wall), and
+  rises over the ways beneath to the usual headroom (4.7 m over roads, 6 m over railways, 2.5 m over paths),
+  falling from there at 5 % and climbing from an abutment at most 10 % (steps 45°). A bridge with both ends
+  outside the area is a flat placeholder, reported as such. Where the opening under a deck is too low to print,
+  a solid fills it. Piers
   split spans longer than 40 mm, standing off the roads and railways beneath where there is room, and hold each
   end a tile seam or the model's edge cuts in the air. A deck lying on the ground (an embankment the elevation
-  model keeps) stays an ordinary road. The CAD export has the decks at real size, without piers; the map draws
+  model keeps) stays an ordinary road. The CAD export has the decks at real size, without piers, and cuts road
+  surfaces out of the terrain exactly along the carriageway outlines; the map draws
   them with dark edges over what they cross.
 
 ## Presets
@@ -67,7 +73,8 @@ and asks the service for the zone's limits.
 - Tiles have no alignment pins yet.
 - Tunnels are left out of the road grooves.
 - Bridge piers are placed by Archi, not surveyed. A tile seam across a bridge over a road puts the piers holding
-  the cut ends on that road. Decks run straight between their abutments, with no crest.
+  the cut ends on that road. Deck heights are not measured: a deck rises to the standard headroom over what it
+  crosses, so a bridge with less in reality comes out higher, and a placeholder is flat.
 - Terrain fetched by an older Archi got a height for only the first 1000 points of each request; the rest were
   copied from neighbours, so the ground came out in blocky steps. The tools warn about such a job; refetch with
   `layers=["terrain"]`.

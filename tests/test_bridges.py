@@ -8,7 +8,7 @@ import pytest
 import trimesh
 from PIL import Image
 
-from archi_print_prep import core
+from archi_print_prep import config, core
 from archi_print_prep.site import bridges, sitemap
 from archi_print_prep.site.tools import build_site, export_site_model
 from fixtures.make_site import BRIDGE_E, CUT_HALF_M, CUT_SLOPE_M, E0, GROUND_M, N0, write_bridge_site
@@ -99,6 +99,22 @@ def test_the_model_bridges_the_cutting(jobs, bridge_job):
     assert check["watertight"] and check["bodies"] == 1 and check["floating_bodies"] == 0
 
 
+def test_the_opening_under_a_deck_is_never_too_low_to_print(jobs, bridge_job):
+    # on exact terrain the cutting's side rises smoothly to the deck: where the opening under it gets lower than
+    # two gaps, a fill closes it
+    build_site(bridge_job, 1000, PRINTER, terrain="exact")
+    mesh = _model(jobs, bridge_job)
+    x = (BRIDGE_E - E0) * core.read_manifest(bridge_job)["mm_per_m"]
+    low = 2 * config.printer_profile(PRINTER)["min_gap_mm"]
+    openings = []
+    for y in np.r_[np.arange(-37.0, -29.0, 0.25), np.arange(29.0, 37.0, 0.25)]:
+        hits, _, _ = mesh.ray.intersects_location([[x, y, 500.0]], [[0.0, 0.0, -1.0]])
+        z = np.sort(hits[:, 2])[::-1]
+        if len(z) == 4:  # deck top, deck underside, ground, bottom
+            openings.append(z[1] - z[2])
+    assert openings and min(openings) >= low - 0.05
+
+
 def test_without_bridges_the_gap_stays(jobs, bridge_job):
     data = build_site(bridge_job, 1000, PRINTER, bridges=False).data
     assert data["bridges"] == 0 and core.read_manifest(bridge_job)["options"]["bridges"] is False
@@ -143,3 +159,87 @@ def test_cad_export_has_the_deck_at_real_size(jobs, bridge_job):
     z = np.asarray(verts)[:, 2]
     assert z.max() == pytest.approx(GROUND_M, abs=0.05) and z.min() == pytest.approx(GROUND_M - bridges.DECK_M, abs=0.05)
     assert "Bridge decks: 1" in (out / "README.txt").read_text(encoding="utf-8")
+
+
+def _way(i, line, level="road", brunnel="", width=7.0, **tags):
+    return dict(id=i, source="osm", kind="minor", level=level, brunnel=brunnel, width_m=width, line=line, **tags)
+
+
+def _flat(p):
+    return np.full(len(p), 100.0)
+
+
+def _same(p):
+    return np.asarray(p, dtype=float)
+
+
+def _top(d, *xy):
+    return d.top(np.array(xy, dtype=float))
+
+
+def test_a_deck_rises_over_a_way_beneath_and_ramps_down_to_its_ends():
+    # a bridge whose OpenStreetMap line comes down to the ground at both ends, over a road on flat ground
+    roads = [_way("b", [[0, 0], [200, 0]], brunnel="bridge"), _way("u", [[100, -50], [100, 50]])]
+    d, = bridges.find_decks(roads, ("road",), _same, 1.0, _flat)
+    need = 100 + bridges.CLEAR_M["road"] + bridges.DECK_M
+    assert _top(d, [100, 0])[0] == pytest.approx(need)
+    assert _top(d, [60, 0])[0] == pytest.approx(need - bridges.GRADE * 40)  # falling from the crest
+    assert _top(d, [10, 0])[0] == pytest.approx(100 + bridges.MAX_GRADE * 10)  # no ramp steeper than 10 %
+    assert _top(d, [0, 0])[0] == pytest.approx(100)
+    # the deck reaches END_REACH_M past its line onto the ground, square
+    assert d.outline.bounds[0] == pytest.approx(-bridges.END_REACH_M) and d.outline.bounds[2] == pytest.approx(201)
+
+
+def test_ways_sharing_a_node_meet_at_grade():
+    roads = [_way("b", [[0, 0], [100, 0], [200, 0]], brunnel="bridge"), _way("u", [[100, -50], [100, 0], [100, 50]])]
+    d, = bridges.find_decks(roads, ("road",), _same, 1.0, _flat)
+    assert len(d.cross) == 0 and _top(d, [100, 0])[0] == pytest.approx(100)
+
+
+def test_a_bridge_with_both_ends_outside_the_area_is_a_flat_placeholder():
+    def inside(p):
+        return np.where((p[:, 0] > 50) & (p[:, 0] < 150), 100.0, np.nan)
+
+    roads = [_way("b", [[0, 0], [200, 0]], brunnel="bridge"), _way("u", [[100, -50], [100, 50]])]
+    d, = bridges.find_decks(roads, ("road",), _same, 1.0, inside)
+    need = 100 + bridges.CLEAR_M["road"] + bridges.DECK_M
+    assert d.estimated and d.flat_h == pytest.approx(need)
+    assert np.allclose(_top(d, [60, 0], [100, 0], [140, 0]), need)
+    d, = bridges.find_decks(roads[:1], ("road",), _same, 1.0, inside)  # nothing beneath: a road's headroom
+    assert d.estimated and d.flat_h == pytest.approx(need)
+
+
+def test_a_footway_beside_the_road_on_one_bridge_rises_with_it():
+    # the way beneath passes under the road's half only: the footway beside it is still one surface with it
+    roads = [_way("b", [[0, 0], [200, 0]], brunnel="bridge"),
+             _way("f", [[0, 6], [200, 6]], level="path", brunnel="bridge", width=2.0),
+             _way("u", [[100, -50], [100, 2]])]
+    d, = bridges.find_decks(roads, ("road", "path"), _same, 1.0, _flat)
+    road, between, footway = _top(d, [100, 0], [100, 3], [100, 6])
+    assert road - footway < 0.5 and road >= between >= footway
+
+
+def test_steps_on_a_footbridge_climb_steeper_than_its_ramps():
+    roads = [_way("s1", [[0, 0], [5, 0]], level="path", brunnel="bridge", width=3.0, subclass="steps"),
+             _way("p", [[5, 0], [60, 0]], level="path", brunnel="bridge", width=3.0),
+             _way("s2", [[60, 0], [65, 0]], level="path", brunnel="bridge", width=3.0, subclass="steps"),
+             _way("u", [[32.5, -50], [32.5, 50]])]
+    d, = bridges.find_decks(roads, ("path",), _same, 1.0, _flat)
+    assert _top(d, [32.5, 0])[0] == pytest.approx(100 + bridges.CLEAR_M["road"] + bridges.DECK_M, abs=0.05)
+    assert _top(d, [2.5, 0])[0] == pytest.approx(102.5)  # up the steps at 45 degrees
+    assert _top(d, [10, 0])[0] < 100 + 5 + bridges.MAX_GRADE * 5 + 1e-6  # then no steeper than a ramp
+
+
+def test_headroom_is_worked_out_on_the_real_ground_not_the_contour_steps():
+    # a cutting 6.5 m deep: a deck level with its sides clears the motorway; contour steps make it 5.5 m
+    def real(p):
+        return np.where(np.abs(p[:, 1]) < 30, 103.5, 110.0)
+
+    def stepped(p):
+        return np.where(np.abs(p[:, 1]) < 30, 104.5, 110.0)
+
+    roads = [_way("b", [[0, -40], [0, 40]], brunnel="bridge"), _way("u", [[-50, 0], [50, 0]], width=22.0)]
+    d, = bridges.find_decks(roads, ("road",), _same, 1.0, stepped, 1.0, real)
+    assert _top(d, [0, 0])[0] == pytest.approx(110.0)
+    d, = bridges.find_decks(roads, ("road",), _same, 1.0, stepped)
+    assert _top(d, [0, 0])[0] > 110.5  # on the steps alone it would need a crest

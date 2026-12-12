@@ -28,9 +28,11 @@ from typing import Any
 
 import manifold3d as mf
 import numpy as np
-from PIL import Image, ImageDraw
+import shapely
+import shapely.affinity
 from scipy import ndimage
 from scipy.interpolate import RegularGridInterpolator
+from shapely.geometry import Polygon, box
 
 from ..config import ArchiError
 from ..i18n import tr
@@ -43,6 +45,8 @@ MAX_TERRAIN_POINTS = 250_000
 BUILDING_SINK_M = 0.3  # buildings start a little below the lowest ground under them, so none float
 SMOOTHING_M = 0.7
 DECK_CLEARANCE_M = 1.0  # a bridge whose deck nowhere clears the ground by this much is left to the terrain
+CUT_BLOCK = 16  # grid cells per side of the blocks the road outline is split into before triangles are clipped
+SNAP_M = 1e-4  # clipped road edges are snapped to this grid
 
 
 class SiteGeometry:
@@ -63,39 +67,26 @@ class SiteGeometry:
         self.resolution = float(site.es[1] - site.es[0]) * stride
         xs, ys = es - self.E0, ns - self.N0
         X, Y = np.meshgrid(xs, ys)
-        self.terrain_vertices = np.column_stack([X.ravel(), Y.ravel(), h.ravel()])
+        self.grid_points = np.column_stack([X.ravel(), Y.ravel(), h.ravel()])
         self.ground = RegularGridInterpolator((ys, xs), h, bounds_error=False, fill_value=None)
         ny, nx = h.shape
         idx = np.arange(nx * ny).reshape(ny, nx)
         a, b, c, d = idx[:-1, :-1], idx[:-1, 1:], idx[1:, 1:], idx[1:, :-1]
         tris = np.vstack([np.stack([a, b, c], -1).reshape(-1, 3), np.stack([a, c, d], -1).reshape(-1, 3)])
-        # triangles whose centre lies on a carriageway become the road surface
-        on_road = self._road_mask(site, xs, ys)
-        centre = self.terrain_vertices[tris].mean(axis=1)
-        ci = np.clip(np.round((centre[:, 0] - xs[0]) / (xs[1] - xs[0])).astype(int), 0, nx - 1)
-        ri = np.clip(np.round((centre[:, 1] - ys[0]) / (ys[1] - ys[0])).astype(int), 0, ny - 1)
-        road_tri = on_road[ri, ci]
-        self.terrain_faces, self.road_faces = tris[~road_tri], tris[road_tri]
+        self.bridges, on_ground = self._bridges(site, RegularGridInterpolator((ys, xs), h, bounds_error=False,
+                                                                              fill_value=np.nan), xs, ys)
+        road = road_shapes.carriageways(site.roads + on_ground) if site.roads else Polygon()
+        # clipped a metre past the grid, so no outline runs along the grid's own border
+        road = shapely.affinity.translate(road, -self.E0, -self.N0).intersection(
+            box(xs[0] - 1.0, ys[0] - 1.0, xs[-1] + 1.0, ys[-1] + 1.0))
+        self.terrain_vertices, self.terrain_faces, self.road_faces = cut_along(
+            self.grid_points, tris, (nx - 1) * (ny - 1), (xs, ys), road)
         self.buildings = self._buildings(site)
-        self.bridges = self._bridges(site, RegularGridInterpolator((ys, xs), h, bounds_error=False,
-                                                                   fill_value=np.nan), xs, ys)
         self.parcel_lines = self._parcel(site)
 
     def local(self, pts: np.ndarray) -> np.ndarray:
         pts = np.asarray(pts, dtype=np.float64)
         return np.column_stack([pts[:, 0] - self.E0, pts[:, 1] - self.N0])
-
-    def _road_mask(self, site: SiteInput, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
-        """Carriageways (the same outlines as the printed model), bridges and tunnels left out."""
-        outer, holes = road_shapes.rings(road_shapes.carriageways(site.roads)) if site.roads else ([], [])
-        img = Image.new("L", (len(xs), len(ys)), 0)
-        draw = ImageDraw.Draw(img)
-        dx, dy = xs[1] - xs[0], ys[1] - ys[0]
-        for fill, group in ((1, outer), (0, holes)):
-            for ring in group:
-                pts = self.local(ring)
-                draw.polygon([((x - xs[0]) / dx, (y - ys[0]) / dy) for x, y in pts], fill=fill)
-        return np.asarray(img, dtype=bool)
 
     def _buildings(self, site: SiteInput) -> list[dict[str, Any]]:
         out = []
@@ -114,28 +105,31 @@ class SiteGeometry:
         return out
 
     def _bridges(self, site: SiteInput, ground: RegularGridInterpolator, xs: np.ndarray, ys: np.ndarray
-                 ) -> list[dict[str, Any]]:
-        """Bridge decks: the outline from OpenStreetMap, the top at the ground's height at the ends."""
+                 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Bridge decks, the outline from OpenStreetMap, the top at the ground's height at the ends; and the
+        bridge ways whose deck lies on the ground, to be drawn as roads."""
         def ground_at(p: np.ndarray) -> np.ndarray:
             return ground(np.column_stack([p[:, 1], p[:, 0]]))
 
         area = mf.CrossSection([np.array([[xs[0], ys[0]], [xs[-1], ys[0]], [xs[-1], ys[-1]], [xs[0], ys[-1]]])])
-        out = []
+        out, on_ground = [], []
         for d in bridge_shapes.find_decks(site.roads, bridge_shapes.LEVEL_ORDER, self.local, 1.0, ground_at):
-            if not d.known:
+            if not d.usable:
                 continue
             pts = np.vstack([bridge_shapes.sample_chain(c, 1.0)[1] for c in d.chains])
             g = ground_at(pts)
             ok = np.isfinite(g)
             if not ok.any() or float(np.max(d.top(pts[ok]) - bridge_shapes.DECK_M - g[ok])) < DECK_CLEARANCE_M:
+                on_ground += [dict(site.roads[i], brunnel="") for i in d.roads]
                 continue
             cs = bridge_shapes.to_cross_section(d.outline) ^ area
             if cs.is_empty():
                 continue
             mesh = bridge_shapes.deck_solid(cs, d.top, bridge_shapes.DECK_M, step=2.0).to_mesh()
-            out.append({"kind": d.kind, "vertices": np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3],
+            out.append({"kind": d.kind, "estimated": d.estimated, "crossings": len(d.cross),
+                        "vertices": np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3],
                         "faces": np.asarray(mesh.tri_verts, dtype=np.int64)})
-        return out
+        return out, on_ground
 
     def _parcel(self, site: SiteInput) -> list[np.ndarray]:
         lines = []
@@ -153,6 +147,92 @@ class SiteGeometry:
                 z = self.ground(np.column_stack([dense[:, 1], dense[:, 0]])) + 0.05
                 lines.append(np.column_stack([dense, z]))
         return lines
+
+
+def _plane_z(tri: np.ndarray, xy: np.ndarray) -> np.ndarray:
+    """Heights of points on the planes of triangles: tri (n, 3, 3), xy (n, k, 2) -> (n, k)."""
+    p0 = tri[:, None, 0]
+    v1, v2 = tri[:, None, 1] - p0, tri[:, None, 2] - p0
+    d = xy - p0[..., :2]
+    den = v1[..., 0] * v2[..., 1] - v2[..., 0] * v1[..., 1]
+    l1 = (d[..., 0] * v2[..., 1] - v2[..., 0] * d[..., 1]) / den
+    l2 = (v1[..., 0] * d[..., 1] - d[..., 0] * v1[..., 1]) / den
+    return p0[..., 2] + l1 * v1[..., 2] + l2 * v2[..., 2]
+
+
+def cut_along(points: np.ndarray, tris: np.ndarray, ncell: int, axes: tuple[np.ndarray, np.ndarray], shape: Any
+              ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A grid's triangles split along an outline: (vertices, triangles outside it, triangles inside it).
+
+    The grid has two triangles per cell, the first `ncell` of `tris` one per cell row by row, then the second.
+    Triangles wholly on one side keep their vertices; those the outline crosses are clipped against it and
+    triangulated again, each new vertex on its triangle's plane, so the surface keeps its shape and the outline
+    becomes a run of edges instead of a staircase of whole triangles.
+    """
+    if shape.is_empty:
+        return points, tris, np.zeros((0, 3), dtype=np.int64)
+    xs, ys = axes
+    nxc, nyc = len(xs) - 1, len(ys) - 1
+    dx, dy = float(xs[1] - xs[0]), float(ys[1] - ys[0])
+    edge = shapely.get_coordinates(shapely.segmentize(shape.boundary, min(dx, dy) / 4))
+    crossed = np.zeros((nyc, nxc), dtype=bool)
+    crossed[np.clip(((edge[:, 1] - ys[0]) / dy).astype(int), 0, nyc - 1),
+            np.clip(((edge[:, 0] - xs[0]) / dx).astype(int), 0, nxc - 1)] = True
+    crossed = ndimage.binary_dilation(crossed)  # a triangle can meet the outline at a corner of its cell
+    cell = np.arange(len(tris)) % ncell
+    cut = crossed.ravel()[cell]
+    shapely.prepare(shape)
+    centre = points[tris].mean(axis=1)
+    inside = shapely.contains_xy(shape, centre[:, 0], centre[:, 1])
+    out_faces, in_faces = [tris[~cut & ~inside]], [tris[~cut & inside]]
+
+    t_cut = np.flatnonzero(cut)
+    rows, cols = cell[t_cut] // nxc, cell[t_cut] % nxc
+    nbx = nxc // CUT_BLOCK + 1
+    block = (rows // CUT_BLOCK) * nbx + cols // CUT_BLOCK
+    pieces = {}
+    for b in np.unique(block):  # the outline cut into blocks first, so each triangle meets a small piece of it
+        r0, c0 = (b // nbx) * CUT_BLOCK, (b % nbx) * CUT_BLOCK
+        r1, c1 = min(r0 + CUT_BLOCK, nyc), min(c0 + CUT_BLOCK, nxc)
+        pieces[b] = shape.intersection(box(xs[c0] - dx, ys[r0] - dy, xs[c1] + dx, ys[r1] + dy))
+    tri = points[tris[t_cut]]
+    polys = shapely.polygons(np.concatenate([tri[:, :, :2], tri[:, :1, :2]], axis=1))
+    piece = np.array([pieces[b] for b in block], dtype=object)
+    new_points, base = [], len(points)
+    for side, faces in ((shapely.difference(polys, piece), out_faces), (shapely.intersection(polys, piece), in_faces)):
+        # on a 0.1 mm grid, so a point where the outline crosses a shared edge is the same point in both triangles
+        side = shapely.set_precision(side, SNAP_M)
+        parts, src = shapely.get_parts(side, return_index=True)
+        poly = shapely.get_type_id(parts) == 3  # polygons; a clip can also leave a stray point or line
+        parts, src = parts[poly], src[poly]
+        if not len(parts):
+            continue
+        tri_parts, tsrc = shapely.get_parts(shapely.constrained_delaunay_triangles(parts), return_index=True)
+        tsrc = src[tsrc]
+        xy = shapely.get_coordinates(shapely.get_exterior_ring(tri_parts)).reshape(-1, 4, 2)[:, :3]
+        area = ((xy[:, 1, 0] - xy[:, 0, 0]) * (xy[:, 2, 1] - xy[:, 0, 1])
+                - (xy[:, 2, 0] - xy[:, 0, 0]) * (xy[:, 1, 1] - xy[:, 0, 1]))
+        keep = np.abs(area) > 1e-8
+        xy, tsrc, area = xy[keep], tsrc[keep], area[keep]
+        xy[area < 0] = xy[area < 0][:, ::-1]  # counter-clockwise, so normals point up like the grid's
+        z = _plane_z(tri[tsrc], xy)
+        verts = np.concatenate([xy, z[..., None]], axis=2).reshape(-1, 3)
+        new_points.append(verts)
+        faces.append(base + np.arange(len(verts)).reshape(-1, 3))
+        base += len(verts)
+    allv = np.vstack([points, *new_points])
+    # vertices shared by neighbouring pieces were written once per piece: merge them
+    uniq, inverse = np.unique(np.round(allv / SNAP_M) * SNAP_M, axis=0, return_inverse=True)
+    inverse = inverse.ravel()
+
+    def whole(faces: np.ndarray) -> np.ndarray:  # a sliver whose corners merged is no triangle
+        f = inverse[faces]
+        q = uniq[f][:, :, :2]
+        area = ((q[:, 1, 0] - q[:, 0, 0]) * (q[:, 2, 1] - q[:, 0, 1])
+                - (q[:, 2, 0] - q[:, 0, 0]) * (q[:, 1, 1] - q[:, 0, 1]))
+        return f[area > 0]
+
+    return uniq, whole(np.vstack(out_faces)), whole(np.vstack(in_faces))
 
 
 # ----------------------------------------------------------------------------- writers
@@ -203,10 +283,15 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
         element("IfcCivilElement", "Roads", *compact(geo.road_faces))
         roads = 1
     for i, b in enumerate(geo.bridges):
-        el = element("IfcCivilElement", f"Bridge deck {i + 1}", b["vertices"], b["faces"])
+        name = f"Bridge deck {i + 1}" + (" (placeholder)" if b["estimated"] else "")
+        el = element("IfcCivilElement", name, b["vertices"], b["faces"])
         ps = pset.add_pset(f, product=el, name="Archi_BridgeDeck")
+        height = ("estimated: its ends lie outside the area, so it stands flat at the headroom of what it crosses"
+                  if b["estimated"] else "from the terrain at its ends"
+                  + (", raised to clear the ways beneath" if b["crossings"] else ""))
         pset.edit_pset(f, pset=ps, properties={"Carries": b["kind"], "Depth": bridge_shapes.DECK_M,
-                                               "Source": "OpenStreetMap bridge; height from the terrain at its ends"})
+                                               "Placeholder": bool(b["estimated"]),
+                                               "Source": f"OpenStreetMap bridge; height {height}"})
     for b in geo.buildings:
         el = element("IfcBuildingElementProxy", f"Context building {b['id'][-12:]}", b["vertices"], b["faces"])
         ps = pset.add_pset(f, product=el, name="Archi_ContextBuilding")
@@ -290,7 +375,7 @@ def write_obj(geo: SiteGeometry, path: Path) -> None:
 def write_csv(geo: SiteGeometry, path: Path) -> None:
     with path.open("w", encoding="ascii") as fh:
         fh.write("x,y,z\n")
-        for x, y, z in geo.terrain_vertices:
+        for x, y, z in geo.grid_points:
             fh.write(f"{x:.3f},{y:.3f},{z:.3f}\n")
 
 

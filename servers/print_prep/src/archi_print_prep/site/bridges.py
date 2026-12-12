@@ -4,12 +4,21 @@ The national elevation model (NMT) is bare ground: laser points on bridge decks 
 comes out as two embankments with the road below running through between them. OpenStreetMap marks the ways on
 bridges (brunnel=bridge, see osm.py); this module turns them into decks:
 
-- Outline: each bridge line widened to its width plus the deck's edges (kerbs, barriers, footways), with square
-  ends, so a deck reaches a little onto the embankment it rests on.
+- Outline: each bridge line widened to its width plus the deck's edges (kerbs, barriers, footways). Where it
+  meets the ground the deck reaches END_REACH_M onto the embankment it rests on; where it joins another bridge
+  line it ends square, so the two overlap round a bend.
 - Height: where a deck meets the ground at an end (an abutment), its top is the highest ground just beyond that
   end, along the road: the top of the embankment. Between ends it is interpolated by inverse distance, which
   along one straight bridge is linear. Bridges joined end to end (OpenStreetMap splits a bridge where its tags
   change, and tiles cut it) form one deck, and an end that meets another bridge is no abutment.
+- Clearance: where a road, railway or path passes beneath, the deck rises to clear it by the usual headroom
+  (CLEAR_M) and falls from there at 5 %, but never climbs from an abutment more steeply than a ramp can (10 %,
+  steps steeper). An overpass whose approach ramps OpenStreetMap counts as bridge gets its crest instead of a
+  straight line between two low ends, and a footway mapped beside the road on the same bridge stays level with it.
+  Headroom is worked out on the real ground, not on a model's contour steps (which can make a cutting shallower
+  than it is), and the deck rises above its line between the abutments by as much as the real one has to.
+- A deck whose ends both lie outside the area has no measured height. It still stands, as a placeholder: flat,
+  as high as the ways beneath it need, or a road's headroom above the highest ground under it.
 - Piers (pier_plan): the elevation model has no piers either. A print needs one wherever a deck ends in the air,
   as where a tile seam cuts it, and every so often along a span too long to bridge without supports; spans are
   split evenly, with each pier moved to where it stands clear of the roads below if there is such a place.
@@ -35,8 +44,16 @@ from .roads import PRIVATE_SERVICE
 DECK_EDGE_M = {"road": 1.0, "rail": 0.5, "path": 0.5}  # added on each side of the way for the deck's edges
 DECK_M = 1.5  # a deck's depth with its beams
 ABUTMENT_M = 6.0  # an embankment's top is looked for this far beyond the end of a deck
+END_REACH_M = 1.0  # a deck reaches this far past the end of its line onto the embankment
 TOUCH_M = 0.5  # a bridge line's end this close to another bridge line continues it: no abutment there
 LEVEL_ORDER = ("road", "rail", "path")
+CLEAR_M = {"road": 4.7, "rail": 6.0, "path": 2.5}  # headroom a deck leaves over a way beneath it
+GRADE = 0.05  # a deck falls from its crest at up to this grade, unless its abutments need it steeper
+NODE_M = 0.05  # ways with a point this close where they cross share a node: they meet, neither passes beneath
+MAX_GRADE = 0.10  # no ramp is steeper: a way beneath closer to an abutment than this allows gets less headroom
+STEPS_GRADE = 1.0  # steps climb up to 45 degrees
+SIDE_M = 1.0  # centrelines whose decks come this close run side by side: one surface across them
+PROFILE_STEP_M = 1.0  # the profile is worked out this often along the centrelines
 
 
 @dataclass
@@ -48,21 +65,34 @@ class Deck:
     half_width: list[float]  # per chain: half the deck's width
     ends: np.ndarray  # (n, 2) abutments: chain ends that meet no other bridge
     end_h: np.ndarray  # (n,) height of the deck's top at each end; NaN where the ground there is unknown
+    end_true: np.ndarray = field(default_factory=lambda: np.zeros(0))  # the same on the real ground (find_decks)
     roads: list[int] = field(default_factory=list)  # indices into the road list
     kind: str = "road"  # road, rail or path: the first of these the deck carries
+    cross: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))  # where ways pass beneath
+    cross_h: np.ndarray = field(default_factory=lambda: np.zeros(0))  # the top the deck needs over each, real
+    flat_h: float = math.nan  # a placeholder's height, for a deck with no abutment in the area
+    profile: Any = None  # (linear interpolator or None, KD-tree of its points, the top at each): see _profile
 
     @property
-    def known(self) -> bool:
-        return bool(np.isfinite(self.end_h).any())
+    def estimated(self) -> bool:
+        """No abutment lies in the area: the deck is a placeholder at flat_h."""
+        return not bool(np.isfinite(self.end_h).any())
+
+    @property
+    def usable(self) -> bool:
+        """Some height is known: an abutment, or ground under the deck."""
+        return not self.estimated or math.isfinite(self.flat_h)
 
     def top(self, pts: np.ndarray, offset: float = 0.0) -> np.ndarray:
-        """The deck's top at points (n, 2): inverse-distance interpolation of the abutments, plus offset."""
+        """The deck's top at points (n, 2), plus offset: linear between the profile's points, so it has no step
+        a pier or the ground beneath could poke through; the nearest point's height beyond them."""
         pts = np.atleast_2d(np.asarray(pts, dtype=np.float64))
-        ok = np.isfinite(self.end_h)
-        ends, h = self.ends[ok], self.end_h[ok]
-        d = np.hypot(pts[:, None, 0] - ends[None, :, 0], pts[:, None, 1] - ends[None, :, 1])
-        w = 1.0 / np.maximum(d, 1e-9)
-        return (w @ h) / w.sum(axis=1) + offset
+        linear, tree, h = self.profile
+        v = linear(pts) if linear is not None else np.full(len(pts), np.nan)
+        miss = ~np.isfinite(v)
+        if miss.any():
+            v[miss] = h[tree.query(pts[miss])[1]]
+        return v + offset
 
 
 def is_bridge(road: dict[str, Any], levels: tuple[str, ...] = LEVEL_ORDER) -> bool:
@@ -97,28 +127,40 @@ def _deck_level(roads: list[dict[str, Any]], idx: list[int]) -> str:
 
 
 def find_decks(roads: list[dict[str, Any]], levels: tuple[str, ...], to_frame: Callable[[np.ndarray], np.ndarray],
-               units_per_m: float, ground_at: Callable[[np.ndarray], np.ndarray]) -> list[Deck]:
+               units_per_m: float, ground_at: Callable[[np.ndarray], np.ndarray], height_per_m: float = 1.0,
+               true_at: Callable[[np.ndarray], np.ndarray] | None = None) -> list[Deck]:
     """Decks of the bridges among the roads (roads.json entries) whose level is in levels.
 
     to_frame maps (n, 2) EPSG:2180 metres to the frame; units_per_m is the frame's scale; ground_at gives the
-    ground's height at (n, 2) frame points, NaN outside the area. End heights come straight from the ground:
-    the caller adds whatever its road surfaces sit below or above it.
+    ground's height at (n, 2) frame points, NaN outside the area, in units of which height_per_m make a metre.
+    true_at gives the real ground's height the same way, where ground_at gives a model's (in contour steps, say;
+    by default the two are one): headroom over the ways beneath is worked out on it. End heights come straight
+    from the ground: the caller adds whatever its road surfaces sit below or above it. Headroom counts a real
+    deck's depth (DECK_M), so a top stands where the real one does even where a print makes the deck thicker.
     """
+    depth = DECK_M * height_per_m
+    true_at = ground_at if true_at is None else true_at
     picked = [i for i, r in enumerate(roads) if is_bridge(r, levels)]
     if not picked:
         return []
     lines = {i: to_frame(np.asarray(roads[i]["line"], dtype=np.float64)) for i in picked}
     half = {i: (float(roads[i].get("width_m", 4.0)) / 2 + DECK_EDGE_M[roads[i].get("level", "road")]) * units_per_m
             for i in picked}
-    shapes = {i: LineString(lines[i]).buffer(half[i], cap_style="square", join_style="round", quad_segs=4)
-              for i in picked}
+    touch = TOUCH_M * units_per_m
+    index = shapely.STRtree([LineString(lines[i]) for i in picked])
+
+    def reach(i: int, p: np.ndarray) -> float:
+        near = index.query(Point(p).buffer(touch), predicate="intersects")
+        return half[i] if any(picked[j] != i for j in near) else min(half[i], END_REACH_M * units_per_m)
+
+    shapes = {i: LineString(_extended(lines[i], reach(i, lines[i][0]), reach(i, lines[i][-1]))).buffer(
+        half[i], cap_style="flat", join_style="round", quad_segs=4) for i in picked}
     outline = shapely.union_all(list(shapes.values()))
     parts = list(getattr(outline, "geoms", [outline]))
 
     # centrelines: joined where they meet end to end, split where they cross or branch
     merged = shapely.line_merge(shapely.union_all([LineString(lines[i]) for i in picked]))
     chains = [g for g in getattr(merged, "geoms", [merged]) if isinstance(g, LineString) and g.length > 0]
-    touch = TOUCH_M * units_per_m
     ends, dirs = [], []
     for k, c in enumerate(chains):
         if c.is_ring:
@@ -137,15 +179,23 @@ def find_decks(roads: list[dict[str, Any]], levels: tuple[str, ...], to_frame: C
             dirs.append(d / n if n > 1e-12 else np.zeros(2))
     ends_a = np.asarray(ends, dtype=np.float64).reshape(-1, 2)
     dirs_a = np.asarray(dirs, dtype=np.float64).reshape(-1, 2)
-    end_h = np.full(len(ends_a), np.nan)
-    if len(ends_a):
-        t = np.linspace(0.0, ABUTMENT_M * units_per_m, 13)
-        samples = ends_a[:, None, :] + dirs_a[:, None, :] * t[None, :, None]
-        h = np.asarray(ground_at(samples.reshape(-1, 2)), dtype=np.float64).reshape(len(ends_a), len(t))
-        with np.errstate(all="ignore"):
-            end_h = np.where(np.isfinite(h).any(axis=1), np.nanmax(np.where(np.isfinite(h), h, -np.inf), axis=1),
-                             np.nan)
+    t = np.linspace(0.0, ABUTMENT_M * units_per_m, 13)
+    samples = (ends_a[:, None, :] + dirs_a[:, None, :] * t[None, :, None]).reshape(-1, 2)
 
+    def beyond(at: Callable[[np.ndarray], np.ndarray]) -> np.ndarray:
+        """The highest ground just beyond each end, NaN where none is known."""
+        if not len(ends_a):
+            return np.zeros(0)
+        h = np.asarray(at(samples), dtype=np.float64).reshape(len(ends_a), len(t))
+        with np.errstate(all="ignore"):
+            return np.where(np.isfinite(h).any(axis=1), np.nanmax(np.where(np.isfinite(h), h, -np.inf), axis=1),
+                            np.nan)
+
+    end_h = beyond(ground_at)
+    end_true = beyond(true_at) if true_at is not ground_at else end_h
+    end_true = np.where(np.isfinite(end_true), end_true, end_h)
+
+    below = _ways_below(roads, to_frame)
     decks = []
     for part in parts:
         grown = part.buffer(1e-6 * units_per_m)
@@ -158,9 +208,206 @@ def find_decks(roads: list[dict[str, Any]], levels: tuple[str, ...], to_frame: C
             mid = chains[k].interpolate(0.5, normalized=True)
             near = [half[i] for i in idx if LineString(lines[i]).distance(mid) < touch] or [half[i] for i in idx]
             hw.append(max(near) if near else 0.0)
-        decks.append(Deck(outline=part, chains=[np.asarray(chains[k].coords) for k in mine], half_width=hw,
-                          ends=ends_a[in_part], end_h=end_h[in_part], roads=idx, kind=_deck_level(roads, idx)))
+        deck = Deck(outline=part, chains=[np.asarray(chains[k].coords) for k in mine], half_width=hw,
+                    ends=ends_a[in_part], end_h=end_h[in_part], end_true=end_true[in_part], roads=idx,
+                    kind=_deck_level(roads, idx))
+        ways = [(LineString(lines[i]), STEPS_GRADE if roads[i].get("subclass") == "steps" else MAX_GRADE)
+                for i in idx]
+        _clearance(deck, [chains[k] for k in mine], ways, below, ground_at, true_at, units_per_m, height_per_m,
+                   depth)
+        decks.append(deck)
     return decks
+
+
+def _extended(line: np.ndarray, at_start: float, at_end: float) -> np.ndarray:
+    """The line carried on straight past its ends by these lengths."""
+    line = np.asarray(line, dtype=np.float64)
+    out = [line]
+    for i, j, d, first in ((0, 1, at_start, True), (-1, -2, at_end, False)):
+        v = line[i] - line[j]
+        n = float(np.hypot(*v))
+        if d > 0 and n > 1e-12:
+            p = (line[i] + v / n * d)[None, :]
+            out = [p] + out if first else out + [p]
+    return np.vstack(out)
+
+
+def _ways_below(roads: list[dict[str, Any]], to_frame: Callable[[np.ndarray], np.ndarray]
+                ) -> tuple[Any, list[LineString], list[str]]:
+    """Ways on the ground (no bridge, no tunnel) a deck may pass over: an index, their lines, their levels."""
+    lines, kinds = [], []
+    for r in roads:
+        lv = r.get("level", "road")
+        if lv in CLEAR_M and r.get("brunnel", "") not in ("bridge", "tunnel") and len(r.get("line") or []) >= 2:
+            lines.append(LineString(to_frame(np.asarray(r["line"], dtype=np.float64))))
+            kinds.append(lv)
+    return (shapely.STRtree(lines) if lines else None), lines, kinds
+
+
+def _clearance(deck: Deck, chains: list[LineString], ways: list[tuple[LineString, float]],
+               below: tuple[Any, list[LineString], list[str]],
+               ground_at: Callable[[np.ndarray], np.ndarray], true_at: Callable[[np.ndarray], np.ndarray],
+               units_per_m: float, height_per_m: float, depth: float) -> None:
+    """Where ways pass beneath the deck, the top it needs over them on the real ground; a placeholder's height,
+    on the model's, when no abutment of the deck lies in the area."""
+    tree, lines, kinds = below
+    pts, need = [], []
+    if tree is not None and chains:
+        centre = shapely.union_all(chains)
+        mine = np.vstack([np.asarray(c.coords) for c in chains])
+        near_end = ABUTMENT_M * units_per_m
+        same = NODE_M * units_per_m
+        for j in tree.query(deck.outline):
+            way = lines[int(j)]
+            coords = np.asarray(way.coords)
+            ends = coords[[0, -1]]
+            hit = centre.intersection(way)
+            for g in getattr(hit, "geoms", [hit]):
+                if g.is_empty:
+                    continue
+                q = np.asarray(g.coords[0] if g.geom_type == "Point" else g.centroid.coords[0])
+                if len(deck.ends) and np.min(np.hypot(*(deck.ends - q).T)) < near_end:
+                    continue  # a way meeting the deck at its abutment, not passing beneath
+                if np.min(np.hypot(*(ends - q).T)) < TOUCH_M * units_per_m:
+                    continue  # a way that ends at the deck joins it
+                if np.min(np.hypot(*(coords - q).T)) < same and np.min(np.hypot(*(mine - q).T)) < same:
+                    continue  # a shared node: the ways meet at grade, as at a pedestrian crossing
+                pts.append(q)
+                need.append(CLEAR_M[kinds[int(j)]])
+    if pts:
+        q = np.asarray(pts)
+        g = np.asarray(ground_at(q), dtype=np.float64)
+        real = np.asarray(true_at(q), dtype=np.float64) if true_at is not ground_at else g
+        ok = np.isfinite(g) & np.isfinite(real)
+        need_h = np.asarray(need)[ok] * height_per_m + depth
+        deck.cross = q[ok]
+        deck.cross_h = real[ok] + need_h
+        if deck.estimated and ok.any():
+            deck.flat_h = float(np.max(g[ok] + need_h))
+    if deck.estimated and not np.isfinite(deck.flat_h):
+        if chains:
+            under = np.vstack([sample_chain(np.asarray(c.coords), 2.0 * units_per_m)[1] for c in chains])
+            g = np.asarray(ground_at(under), dtype=np.float64)
+            if np.isfinite(g).any():
+                deck.flat_h = float(np.nanmax(g)) + CLEAR_M["road"] * height_per_m + depth
+    _profile(deck, chains, ways, units_per_m, height_per_m)
+
+
+def _profile(deck: Deck, chains: list[LineString], ways: list[tuple[LineString, float]], units_per_m: float,
+             height_per_m: float) -> None:
+    """The deck's top at points along its centrelines, with distances taken along the deck, not straight across.
+
+    Points every PROFILE_STEP_M along the centrelines make a graph, linked along each centreline and across to
+    the points of other centrelines whose decks run side by side with it or meet it (a footway mapped beside the
+    road on the same bridge is one surface with it). Every point gets the inverse-distance mean of the
+    abutments' heights, distances along the graph (so along one bridge it is linear), or the placeholder's
+    height; it rises to clear each way beneath, falling from there at GRADE; and it stays as low as a ramp
+    climbing from any abutment can reach (ways: each bridge line with the steepest grade it climbs, MAX_GRADE or
+    steps' STEPS_GRADE). So the deck meets the ground at its abutments, and a way beneath right by one gets less
+    headroom, as in an underpass. The rise and the ramps are worked out on the real ground (end_true, cross_h)
+    and added to the line between the model's abutments (end_h); a placeholder stays flat.
+
+    Each point's height also stands at its way's deck edges, across it, and at the square ends past its last
+    points; Deck.top interpolates linearly between them all, so a deck is level across its width and blends
+    between ways that run side by side.
+    """
+    from scipy.interpolate import LinearNDInterpolator
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+    from scipy.spatial import QhullError, cKDTree
+
+    if not chains:
+        deck.profile = (None, cKDTree(np.zeros((1, 2))), np.array([deck.flat_h]))
+        return
+    step = PROFILE_STEP_M * units_per_m
+    way_tree = shapely.STRtree([w for w, _ in ways])
+    way_grade = np.array([g for _, g in ways] or [MAX_GRADE])
+    xy, chain_of, rows, cols, run, slope = [], [], [], [], [], []
+    n = 0
+    for k, c in enumerate(chains):
+        s = np.linspace(0.0, c.length, max(2, int(math.ceil(c.length / step)) + 1))
+        xy.append(shapely.get_coordinates(shapely.line_interpolate_point(c, s)))
+        i = np.arange(n, n + len(s))
+        rows.append(i[:-1]), cols.append(i[1:]), run.append(np.diff(s))
+        mid = shapely.line_interpolate_point(c, (s[:-1] + s[1:]) / 2)
+        if ways:
+            at, on = way_tree.query_nearest(mid)
+            grade = np.full(len(mid), MAX_GRADE)
+            grade[at[::-1]] = way_grade[on[::-1]]  # of ways equally near, the first
+        else:
+            grade = np.full(len(mid), MAX_GRADE)
+        slope.append(grade)
+        chain_of.append(np.full(len(s), k))
+        n += len(s)
+    pts, chain_of = np.vstack(xy), np.concatenate(chain_of)
+    hw = np.asarray(deck.half_width, dtype=np.float64)[chain_of]
+    tree = cKDTree(pts)
+    side = SIDE_M * units_per_m
+    pairs = tree.query_pairs(2.0 * float(hw.max()) + side, output_type="ndarray")
+    if len(pairs):
+        a, b = pairs[:, 0], pairs[:, 1]
+        d = np.hypot(*(pts[a] - pts[b]).T)
+        across = (chain_of[a] != chain_of[b]) & (d <= hw[a] + hw[b] + side)
+        rows.append(a[across]), cols.append(b[across]), run.append(d[across])
+        slope.append(np.full(int(across.sum()), MAX_GRADE))
+    r, c, length, g = (np.concatenate(v) for v in (rows, cols, run, slope))
+    length = np.maximum(length, 1e-9)  # an explicit zero would be no edge
+
+    def graph(w: np.ndarray) -> Any:
+        return coo_matrix((w, (r, c)), shape=(n, n)).tocsr()
+
+    along = graph(length)
+    known = np.isfinite(deck.end_h)
+    if known.any():
+        h, real = deck.end_h[known], deck.end_true[known]
+        _, at = tree.query(deck.ends[known])
+        dist = np.atleast_2d(dijkstra(along, directed=False, indices=at))
+        unlinked = ~np.isfinite(dist).any(axis=0)  # a part no centreline links to an abutment: straight across
+        if unlinked.any():
+            e = deck.ends[known]
+            dist[:, unlinked] = np.hypot(pts[None, unlinked, 0] - e[:, None, 0], pts[None, unlinked, 1] - e[:, None, 1])
+        w = 1.0 / np.maximum(dist, 1e-9)
+        w /= w.sum(axis=0)
+        line, line_true = h @ w, real @ w
+        climb = np.atleast_2d(dijkstra(graph(length * g * height_per_m / units_per_m), directed=False, indices=at))
+        need = line_true
+        if len(deck.cross):
+            _, at = tree.query(deck.cross)
+            dist = np.atleast_2d(dijkstra(along, directed=False, indices=at))
+            need = np.maximum(need, (deck.cross_h[:, None] - GRADE * height_per_m / units_per_m * dist).max(axis=0))
+        need = np.minimum(need, (real[:, None] + climb).min(axis=0))
+        top = line + (need - line_true)
+    else:
+        top = np.full(n, deck.flat_h)
+
+    # the same heights at the deck's edges and past its ends, for a surface level across each way
+    first = np.r_[True, chain_of[1:] != chain_of[:-1]]
+    last = np.r_[chain_of[1:] != chain_of[:-1], True]
+    ahead = np.where(last[:, None], pts, np.roll(pts, -1, axis=0))
+    behind = np.where(first[:, None], pts, np.roll(pts, 1, axis=0))
+    tan = ahead - behind
+    tan /= np.maximum(np.hypot(*tan.T), 1e-12)[:, None]
+    nrm = np.column_stack([-tan[:, 1], tan[:, 0]])
+    copies, source = [pts + nrm * hw[:, None], pts - nrm * hw[:, None]], [np.arange(n), np.arange(n)]
+    reach = np.minimum(hw, END_REACH_M * units_per_m)
+    for at, sign in ((first, -1.0), (last, 1.0)):
+        i = np.flatnonzero(at)
+        e = pts[i] + sign * tan[i] * reach[i, None]
+        copies += [e, e + nrm[i] * hw[i, None], e - nrm[i] * hw[i, None]]
+        source += [i, i, i]
+    copies, source = np.vstack(copies), np.concatenate(source)
+    # a copy stays only where its own point is the nearest: where it lands among another way's points (at a
+    # junction, or where ways overlap), those set the height, and a copy at a slightly different one would
+    # wrinkle the deck
+    _, nearest = tree.query(copies)
+    own = chain_of[nearest] == chain_of[source]
+    xy_all = np.vstack([pts, copies[own]])
+    h_all = np.concatenate([top, top[source[own]]])
+    try:
+        linear = LinearNDInterpolator(xy_all, h_all)
+    except (QhullError, ValueError):  # all on one line: nearest point only
+        linear = None
+    deck.profile = (linear, cKDTree(xy_all), h_all)
 
 
 def sample_chain(chain: np.ndarray, step: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -234,6 +481,19 @@ def deck_solid(outline: mf.CrossSection, top: Callable[[np.ndarray], np.ndarray]
         return v
 
     return outline.extrude(thickness).refine_to_length(step).warp_batch(bend)
+
+
+def pier_solid(foot: mf.CrossSection, top: Callable[[np.ndarray], np.ndarray], bottom: float, into: float,
+               step: float) -> mf.Manifold:
+    """A pier: the foot extruded from bottom up to into below the deck's top, its top following top(x, y), so it
+    reaches into a sloping deck all across."""
+
+    def bend(v: np.ndarray) -> np.ndarray:
+        v = np.array(v, dtype=np.float64)
+        v[:, 2] = bottom + v[:, 2] * (top(v[:, :2]) - into - bottom)
+        return v
+
+    return foot.extrude(1.0).refine_to_length(step).warp_batch(bend)
 
 
 def to_cross_section(shape: Any) -> mf.CrossSection:

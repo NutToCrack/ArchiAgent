@@ -397,6 +397,9 @@ def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
     )
 
 
+STL_WELD_MM = 1e-4  # a tenth of a micrometre: far below what any printer resolves
+
+
 def stl_ready(man: Any) -> tuple[Any, int]:
     """A tile as its STL file will hold it, and how many bodies without volume were left out.
 
@@ -405,12 +408,21 @@ def stl_ready(man: Any) -> tuple[Any, int]:
     and no volume. Slicers skip it, but check_printability counted each as a floating body (20 of 81 tiles of one
     grid had 1-11). So the mesh is rounded and merged here the way reading the file does, and bodies with less
     volume than EMPTY_BODY_MM3 are left out.
+
+    Before that, edges shorter than STL_WELD_MM collapse: where a pier meets a deck's underside, or a cut runs
+    by a vertex, the solid can hold distinct vertices at one spot, which the file would join into an open edge.
+    A triangle that rounding still leaves with two vertices on one spot goes: that is the same collapse.
     """
     import trimesh
 
-    tm = prep.manifold_to_trimesh(man)
-    return without_membranes(trimesh.Trimesh(vertices=tm.vertices.astype(np.float32).astype(np.float64),
-                                              faces=tm.faces, process=True))
+    tm = prep.manifold_to_trimesh(man.simplify(STL_WELD_MM))
+    tm = trimesh.Trimesh(vertices=tm.vertices.astype(np.float32).astype(np.float64), faces=tm.faces, process=True)
+    f = tm.faces
+    collapsed = (f[:, 0] == f[:, 1]) | (f[:, 1] == f[:, 2]) | (f[:, 2] == f[:, 0])
+    if collapsed.any():
+        tm.update_faces(~collapsed)
+        tm.remove_unreferenced_vertices()
+    return without_membranes(tm)
 
 
 def without_membranes(mesh: Any) -> tuple[Any, int]:
@@ -509,8 +521,8 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
         issues.append(tr("site.bridges", n=counts["bridges"]))
     if counts["bridge_piers"]:
         issues.append(tr("site.bridge_piers", n=counts["bridge_piers"], span=MAX_SPAN_MM))
-    if counts["bridges_left_out"]:
-        issues.append(tr("site.bridges_left_out", n=counts["bridges_left_out"]))
+    if counts.get("bridges_estimated"):
+        issues.append(tr("site.bridges_estimated", n=counts["bridges_estimated"]))
     issues += site_meta.get("warnings", [])
     sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
 

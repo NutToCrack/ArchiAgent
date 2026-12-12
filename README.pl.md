@@ -153,16 +153,19 @@ Poproś Claude o model terenu, otoczenia albo mapę działki, adresu lub obszaru
 To jedyne narzędzie Archi, które łączy się z internetem, i wysyła tylko modelowany obszar. Z tych danych Archi:
 
 - buduje makietę do druku w skali od 1:100 do 1:5000; ulice mają dwa poziomy: pas drogowy z działek drogowych
-  wgłębiony 0,2 mm i jezdnie 0,6 mm z zaokrąglonymi narożnikami. Mosty i wiadukty stoją nad drogami i torami,
-  które przekraczają: NMT to sam grunt, więc pomost buduje się z OpenStreetMap, na podporach, które stawia Archi
-  (nie na rzeczywistych);
+  wgłębiony 0,2 mm i jezdnie 0,6 mm z zaokrąglonymi narożnikami skrzyżowań (pas dzielący drogi dwujezdniowej
+  zostaje). Mosty i wiadukty stoją nad drogami i torami, które przekraczają: NMT to sam grunt, więc pomost
+  buduje się z OpenStreetMap, na podporach, które stawia Archi (nie na rzeczywistych). Nad tym, co przekracza,
+  pomost wznosi się na wysokość skrajni; most, którego oba końce leżą poza obszarem, stoi jako płaski pomost
+  zastępczy;
 - rysuje mapę w skali (jeden PDF na arkusz, nazwany od formatu i skali, np. `site-map-A3-1-1000.pdf`; A4 do A0,
   w druku 100 % zgodna ze skalą; kolejny arkusz nie nadpisuje poprzednich): plan sytuacyjny z działkami i
   numerami, drogami, obiektami mostowymi, budynkami, warstwicami i zielenią oraz strony z planami miejscowymi i planem ogólnym w ich
   kolorach, z legendą i wskaźnikami dla działki. To mapa poglądowa z otwartych danych, nie mapa do celów
   projektowych;
 - eksportuje teren w rzeczywistej wielkości, w metrach, do Revita, Archicada, Blendera i FreeCAD-a (`site.ifc`,
-  `site.dxf`, `site.obj`, `terrain-points.csv`). Instrukcja otwierania plików jest w `README.txt` obok nich.
+  `site.dxf`, `site.obj`, `terrain-points.csv`), z krawędziami jezdni dokładnie po ich obrysie, nie w schodkach
+  siatki terenu. Instrukcja otwierania plików jest w `README.txt` obok nich.
 
 Dane dróg © autorzy OpenStreetMap (ODbL); kafle OpenFreeMap, © OpenMapTiles.
 

@@ -53,7 +53,9 @@ tools do the work:
 
 - `export_site_model` writes the site at real size in metres, for design software, into the job's `cad/`
   folder. The local origin is at the area centre, and the EPSG:2180 offset is stored in the IFC and in
-  `README.txt`. Terrain is smoothed by 0.7 m to remove the height service's 0.1 m rounding. It writes:
+  `README.txt`. Terrain is smoothed by 0.7 m to remove the height service's 0.1 m rounding. Road surfaces are
+  cut out of it along the carriageway outlines, so their edges are smooth lines, not steps of the 1 m grid.
+  It writes:
 
   | File | Contents | Opens in |
   |---|---|---|
@@ -85,12 +87,19 @@ How it's built:
 - **Roads:** OpenStreetMap lines (read from OpenFreeMap's vector tiles) give carriageways per direction,
   junctions and roundabouts as drawn over aerial photos, and paths, bridges and tunnels. Each carriageway takes
   its measured width from a BDOT10k carriageway running along it within 8 m, or a width for its road class.
-  Junction corners get a 4 m kerb radius. Road parcels from the land register give the street between plots,
+  Junction corners get a 4 m kerb radius, and only junctions do, so a dual carriageway keeps its median and a
+  slip road the strip beside its road. Road parcels from the land register give the street between plots,
   with its real corner splays. Tunnels, driveways and parking aisles aren't engraved.
 - **Bridges and viaducts:** the elevation model is bare ground, so a bridge leaves a gap where its deck was.
-  OpenStreetMap's bridges become decks bent between the road heights at their two ends (the abutments). A deck
-  is about 1.5 m deep at real size, and never thinner than 1 mm or the minimum wall. A deck that lies on the
-  ground, such as an embankment the elevation model keeps, stays an ordinary road. Piers stand where a span
+  OpenStreetMap's bridges become decks bent between the road heights at their two ends (the abutments). Where a
+  road, railway or path passes beneath, the deck rises to clear it by the usual headroom (4.7 m over a road, 6 m
+  over a railway, 2.5 m over a path, worked out on the real ground, not the contour steps) and falls from there
+  at 5 %. It never climbs from an abutment more steeply than a 10 % ramp (45° on steps), and a footway mapped
+  beside the road on the same bridge stays level with it. A bridge whose ends both lie outside the area is a
+  flat placeholder as high as the ways beneath it need, and the build says so. A deck is about 1.5 m deep at
+  real size, and never thinner than 1 mm or the minimum wall. Where the opening under a deck gets too low to
+  print, near an abutment, a solid fills it. A deck that lies on the ground, such as an embankment the
+  elevation model keeps, stays an ordinary road. Piers stand where a span
   would be longer than 40 mm, moved off the roads and railways beneath, and wherever a tile seam or the model's
   edge cuts a deck in the air, so every tile prints as one piece. The piers are Archi's, not the real
   supports.
@@ -104,7 +113,9 @@ Known limits:
 - LoD1 has one flat roof per building.
 - Tiles have no alignment pins.
 - A tile seam across a bridge over a road puts the piers that hold the cut ends on that road.
-- Bridge decks run straight from one abutment to the other, with no crest.
+- Bridge heights aren't measured: a deck rises to the standard headroom over what it crosses, so a bridge
+  with less headroom in reality comes out higher, and a placeholder is flat.
+- Lanes aren't marked: OpenFreeMap's tiles carry no lane counts, so a carriageway is one surface of its width.
 - In dense areas a few tiles can keep 2–4 mm² of surface just under the minimum wall near a seam, enough
   for `check_printability` to mark them red. The other tiles stay under its 2 mm² limit.
 - Poland only, 20–1500 m per side by default. A bigger area goes in a grid of jobs, each built with the same

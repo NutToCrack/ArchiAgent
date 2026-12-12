@@ -60,7 +60,8 @@ and the binding text is the plan resolution.
      they are and let the user decide.
    - Gaps narrower than the printer can print are filled automatically; the build reports how much.
    - Bridges and viaducts: the build reports the decks and the piers it placed. Say the piers are Archi's, for
-     printing, not the real supports. A user who wants the bare ground (a terrain study) gets it with
+     printing, not the real supports. If it reports placeholders (bridges with both ends outside the area), say
+     their height is estimated; a bigger area gives them their real ends. A user who wants the bare ground (a terrain study) gets it with
      `bridges=false`.
 5. **GATE 2.** If the user only wanted to look, stop here: the previews are the result. To print, ask for approval.
 6. Call `archi-print-prep:export_job`. It writes one 3MF per plate in the job's `02-prep/` folder. Slicing and

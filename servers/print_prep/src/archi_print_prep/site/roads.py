@@ -33,6 +33,7 @@ RAMP_M = 5.0
 # small service ways that cut across plots: drawn on the map, not engraved in the model
 PRIVATE_SERVICE = ("driveway", "parking_aisle", "drive-through")
 FILLET_M = 4.0  # kerb radius rounded into junction corners
+JOIN_M = 0.5  # ways whose ends lie this close meet
 MATCH_M = 8.0  # a BDOT10k carriageway this close and running the same way gives its measured width
 MATCH_COS = 0.87  # within 30 degrees
 
@@ -153,18 +154,61 @@ def _union(polys: list) -> Any:
     return shapely.union_all([p for p in polys if not p.is_empty])
 
 
+def junctions(geoms: list[LineString], widths: list[float]) -> list[tuple[Any, float]]:
+    """Where ways meet other than end to end, with the widest carriageway there: (point, width in metres).
+
+    Two ways that only continue one another (a way split for a bridge, a change of name or a tile edge) make no
+    junction, and parallel ways, such as the two carriageways of a dual carriageway, never meet at all.
+    """
+    if len(geoms) < 2:
+        return []
+    arr = np.array(geoms, dtype=object)
+    tree = shapely.STRtree(arr)
+    a, b = tree.query(arr, predicate="intersects")
+    keep = a < b
+    a, b = a[keep], b[keep]
+    if not len(a):
+        return []
+    ends = [(np.asarray(g.coords[0]), np.asarray(g.coords[-1])) for g in geoms]
+
+    def is_end(i: int, p: np.ndarray) -> bool:
+        return min(np.hypot(*(ends[i][0] - p)), np.hypot(*(ends[i][1] - p))) < JOIN_M
+
+    seen: dict[tuple[int, int], tuple[Any, float]] = {}
+    for i, j, where in zip(a, b, shapely.intersection(arr[a], arr[b])):
+        for g in getattr(where, "geoms", [where]):
+            if g.is_empty:
+                continue
+            p = np.asarray(g.coords[0] if g.geom_type == "Point" else g.centroid.coords[0])
+            key = (int(round(p[0] / JOIN_M)), int(round(p[1] / JOIN_M)))
+            if key in seen:
+                continue
+            near = tree.query(shapely.points(p).buffer(JOIN_M), predicate="intersects")
+            if len(near) == 2 and is_end(int(i), p) and is_end(int(j), p):
+                continue  # one way continuing as the next
+            seen[key] = (shapely.points(p), max(widths[int(k)] for k in near))
+    return list(seen.values())
+
+
 def carriageways(roads: list[dict[str, Any]], fillet_m: float = FILLET_M, private: bool = False,
                  bridges: bool = False) -> Any:
-    """Carriageway outlines in metres: each line widened, joined, with kerb radii rounded into the corners.
+    """Carriageway outlines in metres: each line widened, joined, with kerb radii rounded into junction corners.
 
-    Models leave out bridges (they would cut a groove across the river) and small private ways; maps keep both.
+    The rounding stays at the junctions, so the strip between two carriageways (a dual carriageway's median, a
+    ramp beside the road it leaves) is kept. Models leave out bridges (they would cut a groove across the river)
+    and small private ways; maps keep both.
     """
-    lines = _lines(roads, "road", private, bridges)
-    polys = [LineString(line).buffer(w / 2, quad_segs=6, cap_style="round", join_style="round")
-             for line, w in lines if len(line) >= 2]
+    lines = [(LineString(line), w) for line, w in _lines(roads, "road", private, bridges) if len(line) >= 2]
+    polys = [g.buffer(w / 2, quad_segs=6, cap_style="round", join_style="round") for g, w in lines]
     shape = _union(polys)
     if fillet_m > 0 and not shape.is_empty:
-        shape = shape.buffer(fillet_m, quad_segs=6).buffer(-fillet_m, quad_segs=6)
+        meet = junctions([g for g, _ in lines], [w for _, w in lines])
+        if meet:
+            # a corner lies about 1.5 half-widths from where the ways meet, and its rounding spans the radius
+            # along each kerb
+            zone = _union([p.buffer(0.75 * w + 2 * fillet_m, quad_segs=8) for p, w in meet])
+            closed = shape.buffer(fillet_m, quad_segs=6).buffer(-fillet_m, quad_segs=6)
+            shape = _union([shape, closed.intersection(zone)])
     return shape
 
 

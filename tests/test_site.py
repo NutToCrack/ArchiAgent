@@ -445,6 +445,57 @@ def test_tiles_when_bigger_than_bed(site_job):
     assert any("tiles" in i for i in data["issues"])
 
 
+def test_dual_carriageways_keep_their_median_and_round_only_junction_corners():
+    from shapely.geometry import LineString, Point
+
+    from archi_print_prep.site import roads as road_shapes
+
+    def way(line):
+        return {"level": "road", "width_m": 7.0, "line": line}
+
+    # two carriageways with a 3 m median, crossed by a road; the first goes on past a split of its line
+    ways = [way([[0, 0], [150, 0]]), way([[150, 0], [300, 0]]), way([[0, 10], [300, 10]]), way([[100, -50], [100, 60]])]
+    lines = [LineString(w["line"]) for w in ways]
+    meet = road_shapes.junctions(lines, [7.0] * len(lines))
+    assert sorted(tuple(np.round(np.asarray(p.coords[0]))) for p, _ in meet) == [(100.0, 0.0), (100.0, 10.0)]
+    shape = road_shapes.carriageways(ways)
+    assert not shape.contains(Point(30, 5)) and not shape.contains(Point(200, 5))  # the median stays
+    assert shape.contains(Point(96, 4))  # the junction's corners are rounded
+    assert shape.contains(Point(150, 0)) and not shape.contains(Point(150, 5))  # no junction where a line is split
+
+
+def test_cad_terrain_is_cut_exactly_along_the_road_edges():
+    from shapely.geometry import LineString, box
+
+    from archi_print_prep.site.cad import cut_along
+
+    xs, ys = np.arange(0.0, 21.0), np.arange(0.0, 16.0)
+    X, Y = np.meshgrid(xs, ys)
+    points = np.column_stack([X.ravel(), Y.ravel(), (100 + 0.1 * X + 0.05 * Y).ravel()])  # a sloping plane
+    ny, nx = X.shape
+    idx = np.arange(nx * ny).reshape(ny, nx)
+    a, b, c, d = idx[:-1, :-1], idx[:-1, 1:], idx[1:, 1:], idx[1:, :-1]
+    tris = np.vstack([np.stack([a, b, c], -1).reshape(-1, 3), np.stack([a, c, d], -1).reshape(-1, 3)])
+    road = LineString([[-1, 2.3], [21, 12.7]]).buffer(2.6)  # at an angle to the grid
+    verts, out, inside = cut_along(points, tris, (nx - 1) * (ny - 1), (xs, ys), road)
+
+    def area(faces):
+        u, v = verts[faces[:, 1], :2] - verts[faces[:, 0], :2], verts[faces[:, 2], :2] - verts[faces[:, 0], :2]
+        return float(np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]).sum() / 2)
+
+    assert area(inside) == pytest.approx(road.intersection(box(0, 0, 20, 15)).area, rel=1e-4)
+    assert area(out) + area(inside) == pytest.approx(20 * 15, rel=1e-6)
+    assert np.allclose(verts[:, 2], 100 + 0.1 * verts[:, 0] + 0.05 * verts[:, 1])  # on the surface
+    # one surface: the only open edges are the grid's border, none along the road's edge
+    faces = np.vstack([out, inside])
+    e = np.sort(np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+    edges, count = np.unique(e, axis=0, return_counts=True)
+    open_ends = verts[edges[count == 1]].reshape(-1, 3)
+    on_border = np.isclose(open_ends[:, 0], 0) | np.isclose(open_ends[:, 0], 20) | np.isclose(open_ends[:, 1], 0) \
+        | np.isclose(open_ends[:, 1], 15)
+    assert on_border.all() and set(count) <= {1, 2}
+
+
 def test_export_for_design_software(site_job, jobs):
     """Real size, metres, georeferenced; every file reads back."""
     import ifcopenshell
