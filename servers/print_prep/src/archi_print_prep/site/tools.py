@@ -481,6 +481,26 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
         return
     ways = lanes.match_ways(elements, roads)
     lines, crossings = lanes.build(roads, ways, lanes.crossings_of(elements))
+    seen = None
+    if (gis / ORTHOPHOTO_FILE).is_file() and (gis / ORTHOPHOTO_INFO).is_file():
+        from . import lane_detect
+
+        info = json.loads((gis / ORTHOPHOTO_INFO).read_text(encoding="utf-8"))
+        try:
+            report = lane_detect.detect(gis / ORTHOPHOTO_FILE, info, roads, buildings)
+            lines, crossings, seen = lane_detect.combine(report, roads, lines, crossings)
+        except (OSError, ValueError) as exc:  # a photo that cannot be read leaves the calculated lines
+            warnings.append(tr("site.lane_detect_failed", error=str(exc)))
+        if seen is not None:
+            sources["lanes_orthophoto"] = {**services.SOURCES["lanes_orthophoto"], "fetched": now,
+                                           "year": seen["year"], "pixel_m": seen["pixel_m"]}
+            if seen["mode"] == "none":
+                warnings.append(tr("site.lane_photo_coarse", px=round(seen["pixel_m"] * 100)))
+            else:
+                few = sum(1 for r in seen["roads"].values() if not r["photo"])
+                if few:
+                    warnings.append(tr("site.lane_photo_hidden", n=few))
+                warnings.append(tr("site.lane_photo_year", year=seen["year"] or "?"))
     path = gis / LANES_FILE
     old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     lines, crossings = lanes.merge(old, lines, crossings)
@@ -488,7 +508,8 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
         "note": "Lane lines and zebra crossings. Generated from OpenStreetMap lane tags (source osm, guessed true) "
                 "and, after detect_lanes, from the orthophoto. Edit freely: an entry with \"edited\": true is kept "
                 "by a new fetch and used by every rebuild.",
-        "ways": ways, "lines": lines, "crossings": crossings}, indent=1, ensure_ascii=False), encoding="utf-8")
+        "ways": ways, "lines": lines, "crossings": crossings,
+        **({"orthophoto": seen} if seen else {})}, indent=1, ensure_ascii=False), encoding="utf-8")
     sources["lanes"] = {**services.SOURCES["lanes"], "fetched": now, "lines": len(lines), "crossings": len(crossings)}
     if not ways:
         warnings.append(tr("site.no_lane_tags"))
