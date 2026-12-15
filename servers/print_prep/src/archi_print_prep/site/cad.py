@@ -14,7 +14,11 @@ an ObjectType (Carriageway, Sidewalk, Lawns, Tree, ExistingOnPlot...).
 Coordinates are local: x = E - E0, y = N - N0 with (E0, N0) the area centre rounded to whole metres
 in EPSG:2180, and z the true height (PL-KRON86-NH). CAD programs misbehave hundreds of kilometres from
 their origin (Revit warns beyond about 30 km), so the offset is stored instead: in the IFC as an
-IfcMapConversion, and in a README next to the files.
+IfcMapConversion, and in a README next to the files. An OutputFrame changes that to fit a model the user has:
+another grid (PUWG 2000, EPSG:2176 to 2179), another origin, a height that becomes z = 0, and an outline
+everything is cut to. The geometry is still built in local EPSG:2180 metres; the outline cuts it there, and
+every vertex is then moved into the frame (the grids are turned and scaled against each other, so an offset
+would not do).
 
 Formats:
 - IFC4: terrain, water and green areas as IfcGeographicElement; carriageways, track beds, paved areas and bridge
@@ -58,6 +62,7 @@ from ..i18n import tr
 from . import bridges as bridge_shapes
 from . import greenery as green_shapes
 from . import roads as road_shapes
+from . import geo as grids
 from .build import SiteInput
 from .dxf import Dxf, feature_edges
 
@@ -115,6 +120,59 @@ LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.
              "contours": (32, 0.13), "slopes": (33, 0.13), "waterways": (5, 0.13), "trails": (8, 0.13),
              "spot_heights": (7, 0.13), "parcel_numbers": (8, 0.13), "study_area": (8, 0.13)}
 DASHED = ("trails", "study_area")
+
+
+class OutputFrame:
+    """Where the files put things: the grid (crs), the point that becomes 0,0 there (origin, easting first; None:
+    the area centre, rounded to whole metres), the true height that becomes z = 0, and an outline in the grid's
+    coordinates that everything is cut to (clip; None: the whole area)."""
+
+    def __init__(self, crs: str = "EPSG:2180", origin: list[float] | None = None, zero_height: float = 0.0,
+                 clip: list[list[float]] | None = None):
+        if crs not in grids.CRS:
+            raise ArchiError(f"crs must be one of {', '.join(grids.CRS)}, not '{crs}'.")
+        if origin is not None:
+            if len(origin) != 2 or not all(math.isfinite(float(v)) for v in origin):
+                raise ArchiError("origin must be [easting, northing] in the chosen crs.")
+            _check_in_grid(crs, [origin], "origin")
+        if not math.isfinite(float(zero_height)):
+            raise ArchiError("zero_height must be a height in metres.")
+        self.crs = crs
+        self.origin = None if origin is None else (float(origin[0]), float(origin[1]))
+        self.zero_height = float(zero_height)
+        self.clip = None
+        if clip is not None:
+            pts = np.asarray(clip, dtype=np.float64)
+            if pts.ndim != 2 or pts.shape[1] != 2 or len(pts) < 3:
+                raise ArchiError("clip must be a polygon: at least three [easting, northing] points in the crs.")
+            _check_in_grid(crs, pts, "clip")
+            poly = shapely.make_valid(Polygon(pts))
+            if poly.is_empty or poly.area < 1.0:
+                raise ArchiError("clip encloses no area.")
+            self.clip = poly
+
+    @property
+    def is_default(self) -> bool:
+        return self.crs == "EPSG:2180" and self.origin is None and self.zero_height == 0.0 and self.clip is None
+
+
+def _check_in_grid(crs: str, pts: Any, what: str) -> None:
+    """Catch coordinates in another grid or with the axes swapped: PUWG 2000 eastings start with the zone."""
+    pts = np.asarray(pts, dtype=np.float64)
+    if crs == "EPSG:2180":
+        ok = all(grids.in_poland(float(e), float(n)) for e, n in pts)
+    else:
+        zone = grids.CRS_2000[crs]
+        ok = bool(np.all((pts[:, 0] > zone * 1e6 + 1e5) & (pts[:, 0] < zone * 1e6 + 9e5)
+                         & (pts[:, 1] > 5.3e6) & (pts[:, 1] < 6.2e6)))
+    if not ok:
+        raise ArchiError(f"{what} is not in {crs} as [easting, northing]: check the grid and the order of the "
+                         "coordinates (PUWG 2000 eastings start with the zone number, e.g. 7 500 000 in zone 7).")
+
+
+def _number(v: float) -> str:
+    """A coordinate for the README and the summary: whole metres without decimals, else to the millimetre."""
+    return f"{v:.0f}" if float(v).is_integer() else f"{v:.3f}".rstrip("0").rstrip(".")
 
 
 def layer_name(kind: str) -> str:
@@ -207,11 +265,15 @@ def contour_interval(relief_m: float) -> float:
 
 
 class SiteGeometry:
-    """Everything in local metres, ready to write in any format."""
+    """Everything in local metres, ready to write in any format; with a frame, moved into it (see reframe)."""
 
-    def __init__(self, site: SiteInput):
+    def __init__(self, site: SiteInput, frame: OutputFrame | None = None):
         e0, n0, e1, n1 = site.bbox
         self.E0, self.N0 = float(round((e0 + e1) / 2)), float(round((n0 + n1) / 2))
+        self.frame = frame or OutputFrame()
+        self.crs, self.origin, self.zero_height = "EPSG:2180", (self.E0, self.N0), 0.0
+        self.clip_past_area = False  # the clip reaches past the fetched area, so the files stop short of it
+        self.clip = self._local_clip(site) if self.frame.clip is not None else None
         stride = 1
         while (len(site.es) // stride) * (len(site.ns) // stride) > MAX_TERRAIN_POINTS:
             stride += 1
@@ -238,6 +300,8 @@ class SiteGeometry:
         roads = site.roads + on_ground
         # outlines in local metres, a metre past the grid, so none runs along the grid's own border
         frame = box(xs[0] - 1.0, ys[0] - 1.0, xs[-1] + 1.0, ys[-1] + 1.0)
+        if self.clip is not None:
+            frame = frame.intersection(self.clip)
 
         def local(shape: Any) -> Any:
             if shape is None or shape.is_empty:
@@ -272,12 +336,18 @@ class SiteGeometry:
             shapes[kind] = s
             taken = taken.union(s) if not s.is_empty else taken
         self.shapes = shapes
-        self.terrain_vertices, faces = partition(self.grid_points, tris, (nx - 1) * (ny - 1), (xs, ys),
-                                                 [shapes[k] for k in SURFACES])
+        outlines = [shapes[k] for k in SURFACES]
+        if self.clip is not None:  # what lies outside the clip is one more outline, left out
+            outlines.append(box(xs[0] - 2.0, ys[0] - 2.0, xs[-1] + 2.0, ys[-1] + 2.0).difference(self.clip))
+        self.terrain_vertices, faces = partition(self.grid_points, tris, (nx - 1) * (ny - 1), (xs, ys), outlines)
         self.terrain_faces = faces[0]
-        self.surfaces = dict(zip(SURFACES, faces[1:]))
+        self.surfaces = dict(zip(SURFACES, faces[1:1 + len(SURFACES)]))
         self.road_faces = self.surfaces["roads"]
         self.inside = box(self.xs[0], self.ys[0], self.xs[-1], self.ys[-1])
+        if self.clip is not None:
+            self.inside = self.inside.intersection(self.clip)
+            inside = shapely.contains_xy(self.clip.buffer(1e-6), self.grid_points[:, 0], self.grid_points[:, 1])
+            self.grid_points = self.grid_points[inside]
         self.plot = self._plot_shape(site)
         self.buildings = self._buildings(site)
         self.trees = self._trees(site)
@@ -286,6 +356,89 @@ class SiteGeometry:
         self.study_area = self._drape(np.asarray(self.inside.exterior.coords))
         self.spot_heights = self._spot_heights()
         self.plan = self._plan(site, roads, local)
+        # parcel numbers stand on the ground in the IFC
+        self.parcel_number_z = [float(self.ground([[at[1], at[0]]])[0]) + 0.05 for at, _ in self.plan["parcel_numbers"]]
+        if not self.frame.is_default:
+            self.reframe()
+
+    def reframe(self) -> None:
+        """Move every vertex from local EPSG:2180 metres into the frame: its grid, less its origin, with heights
+        less its zero height. Spot heights keep their true height as their label."""
+        fr = self.frame
+        ex, nx = grids.from_2180_to(fr.crs, self.E0, self.N0)
+        ox, oy = fr.origin if fr.origin is not None else (float(round(float(ex))), float(round(float(nx))))
+        dz = fr.zero_height
+
+        def xy(a: np.ndarray) -> np.ndarray:
+            a = np.asarray(a, dtype=np.float64)
+            if not len(a):
+                return a
+            e, n = grids.from_2180_to(fr.crs, a[..., 0] + self.E0, a[..., 1] + self.N0)
+            out = a.copy()
+            out[..., 0], out[..., 1] = e - ox, n - oy
+            if out.shape[-1] >= 3:
+                out[..., 2] = a[..., 2] - dz
+            return out
+
+        def shape(g: Any) -> Any:
+            return shapely.transform(g, lambda c: xy(c)) if g is not None and not g.is_empty else g
+
+        self.terrain_vertices = xy(self.terrain_vertices)
+        self.grid_points = xy(self.grid_points)
+        for b in self.bridges:
+            b["vertices"] = xy(b["vertices"])
+            b["outline"] = [xy(q) for q in b["outline"]]
+        for b in self.buildings:
+            b["vertices"] = xy(b["vertices"])
+            b["outline"] = [shape(q) for q in b["outline"]]
+            b["base"], b["top"] = b["base"] - dz, b["top"] - dz
+        for t in self.trees:
+            t["xy"], t["crown_xy"] = xy(t["xy"]), xy(t["crown_xy"])
+            t["ground"] -= dz
+            t["crown"] = (xy(t["crown"][0]), t["crown"][1])
+            t["trunk"] = (xy(t["trunk"][0]), t["trunk"][1])
+        self.parcel_lines = [xy(line) for line in self.parcel_lines]
+        self.land_lines = [xy(line) for line in self.land_lines]
+        self.study_area = xy(self.study_area)
+        self.spot_heights = [(xy(p), z) for p, z in self.spot_heights]
+        self.parcel_number_z = [z - dz for z in self.parcel_number_z]
+        plan = self.plan
+        for kind in LAYERS_2D:
+            if kind == "spot_heights":
+                plan[kind] = self.spot_heights
+            elif kind in ("contours", "contours_major"):
+                plan[kind] = [(xy(line), level) for line, level in plan[kind]]
+            elif kind == "trees":
+                plan[kind] = [(c, xy(centre), r) for c, centre, r in plan[kind]]
+            elif kind == "parcel_numbers":
+                plan[kind] = [(tuple(xy(np.asarray(at))), text) for at, text in plan[kind]]
+            else:
+                plan[kind] = [xy(line) for line in plan[kind]]
+        plan["hatch"] = [[xy(ring) for ring in poly] for poly in plan["hatch"]]
+        self.crs, self.origin, self.zero_height = fr.crs, (ox, oy), dz
+
+    def origin_2180(self) -> tuple[float, float]:
+        """Easting, northing in EPSG:2180 of the point at 0,0 in the files."""
+        if self.crs == "EPSG:2180":
+            return self.origin
+        e, n = grids.to_2180_from(self.crs, self.origin[0], self.origin[1])
+        return round(float(e), 3), round(float(n), 3)
+
+    def _local_clip(self, site: SiteInput) -> Any:
+        """The frame's clip as a polygon in local EPSG:2180 metres, inside the area."""
+        ring = shapely.segmentize(self.frame.clip.exterior, 5.0)  # the grids are turned: keep the edges true
+        pts = np.asarray(ring.coords)
+        e, n = grids.to_2180_from(self.frame.crs, pts[:, 0], pts[:, 1])
+        clip = shapely.make_valid(Polygon(np.column_stack([e - self.E0, n - self.N0])))
+        e0, n0, e1, n1 = site.bbox
+        area = box(e0 - self.E0, n0 - self.N0, e1 - self.E0, n1 - self.N0)
+        cut = clip.intersection(area)
+        if cut.is_empty or cut.area < 1.0:
+            raise ArchiError("clip does not overlap the job's area.")
+        if len(_polys(cut)) != 1:
+            raise ArchiError("clip cuts the job's area into several pieces: give an outline that leaves one.")
+        self.clip_past_area = clip.difference(area).area > 1.0
+        return _polys(cut)[0]
 
     def local(self, pts: np.ndarray) -> np.ndarray:
         pts = np.asarray(pts, dtype=np.float64)
@@ -357,6 +510,8 @@ class SiteGeometry:
             outline = shapely.make_valid(Polygon(self.local(np.array(b["footprint"])),
                                                  [self.local(np.array(h)) for h in b.get("holes", [])
                                                   if len(h) >= 4]))
+            if self.clip is not None:
+                outline = outline.intersection(self.clip)
             outline = _straight(outline)
             polys = [p for p in _polys(outline) if p.area >= 1.0]
             if not polys:
@@ -395,6 +550,8 @@ class SiteGeometry:
             xy = self.local(np.array([[t["e"], t["n"]]]))[0]
             if not ((xy >= lo) & (xy <= hi)).all():
                 continue
+            if self.clip is not None and not shapely.contains_xy(self.clip, xy[0], xy[1]):
+                continue
             try:
                 hull = trimesh.convex.convex_hull(np.column_stack([self.local(v[:, :2]), v[:, 2]]))
             except Exception:  # flat or degenerate scan: no crown to draw
@@ -421,6 +578,8 @@ class SiteGeometry:
             return ground(np.column_stack([p[:, 1], p[:, 0]]))
 
         area = mf.CrossSection([np.array([[xs[0], ys[0]], [xs[-1], ys[0]], [xs[-1], ys[-1]], [xs[0], ys[-1]]])])
+        if self.clip is not None:
+            area = area ^ bridge_shapes.to_cross_section(self.clip)
         out, on_ground = [], []
         for d in bridge_shapes.find_decks(site.roads, bridge_shapes.LEVEL_ORDER, self.local, 1.0, ground_at):
             if not d.usable:
@@ -449,7 +608,11 @@ class SiteGeometry:
                 pts = self.local(np.array(ring))
                 if not np.allclose(pts[0], pts[-1]):
                     pts = np.vstack([pts, pts[:1]])
-                lines.append(self._drape(pts))
+                if self.clip is None:
+                    lines.append(self._drape(pts))
+                    continue
+                for part in _lines(shapely.line_merge(LineString(pts).intersection(self.clip))):
+                    lines.append(self._drape(part))
         return lines
 
     def _plan(self, site: SiteInput, roads: list[dict[str, Any]], local: Any) -> dict[str, Any]:
@@ -457,11 +620,16 @@ class SiteGeometry:
         plan: dict[str, Any] = {k: [] for k in LAYERS_2D}
         plan["hatch"] = []
         inside = self.inside
+        def cut(line: np.ndarray) -> list[np.ndarray]:  # a line cut to the clip
+            if self.clip is None:
+                return [line]
+            return _lines(shapely.line_merge(LineString(line).intersection(self.clip))) if len(line) >= 2 else []
+
         for poly in site.parcels:
-            plan["plot"] += [self.local(np.array(r)) for r in poly]
+            plan["plot"] += [q for r in poly for q in cut(self.local(np.array(r)))]
         for p in site.land_parcels:
             for poly in p["polygons"]:
-                plan["parcels"] += [self.local(np.array(r)) for r in poly]
+                plan["parcels"] += [q for r in poly for q in cut(self.local(np.array(r)))]
             if p.get("number") and p["polygons"]:
                 rings = max(p["polygons"], key=lambda q: len(q[0]))
                 try:
@@ -519,7 +687,8 @@ class SiteGeometry:
             major = k % 5 == 0
             for line in contour_lines(xs, ys, h, level):
                 g = LineString(line).simplify(0.1)
-                plan["contours_major" if major else "contours"].append((np.asarray(g.coords), level))
+                for part in cut(np.asarray(g.coords)):
+                    plan["contours_major" if major else "contours"].append((part, level))
         return plan
 
 
@@ -663,11 +832,11 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
     site_el = root.create_entity(f, ifc_class="IfcSite", name=label)
     aggregate.assign_object(f, products=[site_el], relating_object=proj)
     geometry.edit_object_placement(f, product=site_el)
-    georeference.add_georeferencing(f, name="EPSG:2180")
+    georeference.add_georeferencing(f, name=geo.crs)
     georeference.edit_georeferencing(
-        f, coordinate_operation={"Eastings": geo.E0, "Northings": geo.N0, "OrthogonalHeight": 0.0},
-        projected_crs={"Name": "EPSG:2180", "Description": "ETRS89 / Poland CS92 (PUWG 1992)",
-                       "VerticalDatum": "PL-KRON86-NH"})
+        f, coordinate_operation={"Eastings": geo.origin[0], "Northings": geo.origin[1],
+                                 "OrthogonalHeight": geo.zero_height},
+        projected_crs={"Name": geo.crs, "Description": grids.CRS_NAMES[geo.crs], "VerticalDatum": "PL-KRON86-NH"})
     reps: dict[str, list[Any]] = {}  # layer kind -> the representations on it
     counts: dict[str, int] = {}
 
@@ -728,9 +897,6 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
         counts[kind] = counts.get(kind, 0) + 1
         return ann
 
-    def ground_at(xy: np.ndarray) -> float:
-        return float(geo.ground([[xy[1], xy[0]]])[0])
-
     element("terrain", "IfcGeographicElement", "Terrain", *_compact(geo.terrain_vertices, geo.terrain_faces),
             predefined="TERRAIN")
     for kind in SURFACES:
@@ -769,12 +935,12 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
         annotation("plot", f"Plot boundary {i + 1}", [polyline(line)], "Curve3D")
     if geo.land_lines:
         annotation("parcels", "Parcel boundaries", [polyline(line) for line in geo.land_lines], "Curve3D")
-    numbers = [text([*at, ground_at(np.asarray(at)) + 0.05], number) for at, number in geo.plan["parcel_numbers"]]
+    numbers = [text([*at, z], number) for (at, number), z in zip(geo.plan["parcel_numbers"], geo.parcel_number_z)]
     if numbers:
         annotation("parcel_numbers", "Parcel numbers", numbers, "Text")
     if geo.spot_heights:
         annotation("spot_heights", "Spot heights",
-                   [text([*xy, z], f"{z:.2f}") for xy, z in geo.spot_heights], "Text")
+                   [text([*xy, z - geo.zero_height], f"{z:.2f}") for xy, z in geo.spot_heights], "Text")
     annotation("study_area", "Study area", [polyline(geo.study_area)], "Curve3D")
     for kind, items in reps.items():
         layer_api.assign_layer(f, items=items, layer=layer_api.add_layer(f, name=layer_name(kind)))
@@ -812,7 +978,7 @@ def write_dxf(geo: SiteGeometry, path: Path) -> None:
         for v, fc in (t["trunk"], t["crown"]):
             d.mesh(name("trees"), v, fc, feature_edges(v, fc, 30.0))
     for line in geo.parcel_lines:
-        d.polyline(name("plot"), line, closed=True)
+        d.polyline(name("plot"), line, closed=len(line) > 2 and np.allclose(line[0], line[-1]))
     for line in geo.land_lines:
         d.polyline(name("parcels"), line, closed=len(line) > 2 and np.allclose(line[0], line[-1]))
     d.polyline(name("study_area"), geo.study_area, closed=True)
@@ -860,7 +1026,8 @@ def write_obj(geo: SiteGeometry, path: Path) -> None:
     mtl = path.with_suffix(".mtl")
     mtl.write_text("\n".join(x for k, c in OBJ_COLOURS.items() for x in (f"newmtl {k}", f"Kd {c}")) + "\n",
                    encoding="ascii")
-    lines = [f"# Archi site export, metres, z up; local origin E {geo.E0:.0f} N {geo.N0:.0f} (EPSG:2180)",
+    lines = [f"# Archi site export, metres, z up; local origin E {_number(geo.origin[0])} N {_number(geo.origin[1])} "
+             f"({geo.crs})" + (f"; z = 0 at {_number(geo.zero_height)} m (PL-KRON86-NH)" if geo.zero_height else ""),
              f"mtllib {mtl.name}"]
     offset = 1
 
@@ -910,8 +1077,19 @@ def write_readme(geo: SiteGeometry, path: Path, label: str, files: list[str], so
     src = "\n".join(tr("cad.source", layer=tr(f"layer.{k}"), source=v.get("source", ""), licence=v.get("licence", ""),
                       fetched=v.get("fetched", "")) for k, v in sources.items())
     layers = ", ".join(f"{layer_name(k)} {w:.2f}" for k, (_, w) in LAYERS_2D.items() if geo.plan.get(k))
+    e, n, h = _number(geo.origin[0]), _number(geo.origin[1]), float(geo.zero_height)
+    if geo.crs == "EPSG:2180":
+        crs_name = tr("cad.crs_1992")
+    else:
+        zone = grids.CRS_2000[geo.crs]
+        crs_name = tr("cad.crs_2000", zone=zone, meridian=3 * zone)
+    frame = tr("cad.frame", e=e, n=n, crs=geo.crs, crs_name=crs_name,
+               heights=tr("cad.heights_zero", h=h) if h else tr("cad.heights_true"),
+               real=tr("cad.real_z", e=e, n=n, h=h) if h else tr("cad.real", e=e, n=n))
+    if geo.clip is not None:
+        frame += "\n" + tr("cad.clipped")
     path.write_text(tr("cad.readme", label=label, written=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                      e=float(geo.E0), n=float(geo.N0), res=float(geo.resolution), smooth=float(SMOOTHING_M),
+                      frame=frame, res=float(geo.resolution), smooth=float(SMOOTHING_M),
                       buildings=len(geo.buildings), bridges=len(geo.bridges), deck=bridge_shapes.DECK_M,
                       model_layers=", ".join(layer_name(k) for k in model_layers(geo)),
                       trees=len(geo.trees), contours=float(getattr(geo, "contour_interval", 0.0)),
@@ -927,13 +1105,13 @@ def model_layers(geo: SiteGeometry) -> list[str]:
     return [k for k in LAYERS_3D if k in used]
 
 
-def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sources: dict[str, Any]
-           ) -> dict[str, Any]:
+def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sources: dict[str, Any],
+           frame: OutputFrame | None = None) -> dict[str, Any]:
     bad = [x for x in formats if x not in FORMATS]
     if bad:
         raise ArchiError(f"Unknown format(s) {', '.join(bad)}. Use any of: {', '.join(FORMATS)}.")
     out_dir.mkdir(parents=True, exist_ok=True)
-    geo = SiteGeometry(site)
+    geo = SiteGeometry(site, frame)
     files, counts = [], {}
     if "ifc" in formats:
         counts = write_ifc(geo, out_dir / "site.ifc", label)
@@ -949,11 +1127,18 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
         write_csv(geo, out_dir / "terrain-points.csv")
         files.append("terrain-points.csv")
     write_readme(geo, out_dir / "README.txt", label, files, sources)
+    origin_2180 = list(geo.origin_2180())
     (out_dir / "export.json").write_text(json.dumps({
-        "origin_2180": [geo.E0, geo.N0], "units": "m", "up": "z", "height_datum": "PL-KRON86-NH",
-        "terrain_resolution_m": geo.resolution, "files": files}, indent=2), encoding="utf-8")
+        "origin_2180": origin_2180, "units": "m", "up": "z", "height_datum": "PL-KRON86-NH",
+        "terrain_resolution_m": geo.resolution, "files": files, "crs": geo.crs, "origin": list(geo.origin),
+        "zero_height": geo.zero_height, "clipped": geo.clip is not None}, indent=2), encoding="utf-8")
     return {
-        "origin_2180": [geo.E0, geo.N0],
+        "origin_2180": origin_2180,
+        "crs": geo.crs,
+        "origin": list(geo.origin),
+        "zero_height": geo.zero_height,
+        "clipped": geo.clip is not None,
+        "clip_past_area": geo.clip_past_area,
         "terrain_resolution_m": geo.resolution,
         "terrain_triangles": int(len(geo.terrain_faces)),
         "road_triangles": int(len(geo.road_faces)),

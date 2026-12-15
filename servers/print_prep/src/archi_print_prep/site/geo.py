@@ -1,9 +1,11 @@
-"""Coordinates: the Polish grid EPSG:2180 (PUWG 1992) and plain geometry helpers.
+"""Coordinates: the Polish grids EPSG:2180 (PUWG 1992) and EPSG:2176-2179 (PUWG 2000), and plain geometry helpers.
 
 EPSG:2180 is a transverse Mercator projection of the GRS80 ellipsoid (central meridian 19°E,
-scale 0.9993, false easting 500 000 m, false northing -5 300 000 m). The series below
-(Krüger, to n³) round-trip to about a millimetre inside Poland, far below what a model shows.
-Everything in Archi's site code uses (easting, northing) in metres.
+scale 0.9993, false easting 500 000 m, false northing -5 300 000 m). PUWG 2000 is the same projection in four
+zones 3° wide: zone 5 to 8 (EPSG:2176 to 2179) on the central meridians 15°, 18°, 21° and 24°E, scale 0.999923,
+false easting zone × 1 000 000 + 500 000 m, false northing 0. The series below (Krüger, to n³) round-trip to
+about a millimetre inside Poland, far below what a model shows. Everything in Archi's site code uses
+(easting, northing) in metres, also for PUWG 2000, whose official axis order is northing first.
 """
 
 from __future__ import annotations
@@ -28,10 +30,19 @@ _beta = (_n / 2 - 2 * _n**2 / 3 + 37 * _n**3 / 96, _n**2 / 48 + _n**3 / 15, 17 *
 _delta = (2 * _n - 2 * _n**2 / 3 - 2 * _n**3, 7 * _n**2 / 3 - 8 * _n**3 / 5, 56 * _n**3 / 15)
 
 
-def to_2180(lat: np.ndarray | float, lon: np.ndarray | float) -> tuple[np.ndarray, np.ndarray]:
-    """Latitude/longitude in degrees (ETRS89, which OpenStreetMap in Poland matches) to easting, northing."""
+# PUWG 2000: EPSG code -> zone, and each zone's central meridian
+CRS_2000 = {"EPSG:2176": 5, "EPSG:2177": 6, "EPSG:2178": 7, "EPSG:2179": 8}
+K0_2000 = 0.999923
+CRS = ("EPSG:2180", *CRS_2000)
+CRS_NAMES = {"EPSG:2180": "ETRS89 / Poland CS92 (PUWG 1992)", "EPSG:2176": "ETRS89 / Poland CS2000 zone 5 (15°E)",
+             "EPSG:2177": "ETRS89 / Poland CS2000 zone 6 (18°E)", "EPSG:2178": "ETRS89 / Poland CS2000 zone 7 (21°E)",
+             "EPSG:2179": "ETRS89 / Poland CS2000 zone 8 (24°E)"}
+
+
+def _tm_forward(lat: np.ndarray | float, lon: np.ndarray | float, lon0: float, k0: float, fe: float, fn: float
+                ) -> tuple[np.ndarray, np.ndarray]:
     phi = np.radians(np.asarray(lat, dtype=np.float64))
-    lam = np.radians(np.asarray(lon, dtype=np.float64)) - LON0
+    lam = np.radians(np.asarray(lon, dtype=np.float64)) - lon0
     t = np.sinh(np.arctanh(np.sin(phi)) - _e * np.arctanh(_e * np.sin(phi)))
     xi = np.arctan2(t, np.cos(lam))
     eta = np.arctanh(np.sin(lam) / np.sqrt(1 + t * t))
@@ -39,13 +50,13 @@ def to_2180(lat: np.ndarray | float, lon: np.ndarray | float) -> tuple[np.ndarra
     for j, a in enumerate(_alpha, start=1):
         x += a * np.sin(2 * j * xi) * np.cosh(2 * j * eta)
         y += a * np.cos(2 * j * xi) * np.sinh(2 * j * eta)
-    return E0 + K0 * _A * y, N0 + K0 * _A * x
+    return fe + k0 * _A * y, fn + k0 * _A * x
 
 
-def from_2180(east: np.ndarray | float, north: np.ndarray | float) -> tuple[np.ndarray, np.ndarray]:
-    """Easting, northing in EPSG:2180 to latitude, longitude in degrees."""
-    xi = (np.asarray(north, dtype=np.float64) - N0) / (K0 * _A)
-    eta = (np.asarray(east, dtype=np.float64) - E0) / (K0 * _A)
+def _tm_inverse(east: np.ndarray | float, north: np.ndarray | float, lon0: float, k0: float, fe: float, fn: float
+                ) -> tuple[np.ndarray, np.ndarray]:
+    xi = (np.asarray(north, dtype=np.float64) - fn) / (k0 * _A)
+    eta = (np.asarray(east, dtype=np.float64) - fe) / (k0 * _A)
     xp, yp = xi.copy(), eta.copy()
     for j, b in enumerate(_beta, start=1):
         xp -= b * np.sin(2 * j * xi) * np.cosh(2 * j * eta)
@@ -54,8 +65,48 @@ def from_2180(east: np.ndarray | float, north: np.ndarray | float) -> tuple[np.n
     phi = chi.copy()
     for j, d in enumerate(_delta, start=1):
         phi += d * np.sin(2 * j * chi)
-    lam = LON0 + np.arctan2(np.sinh(yp), np.cos(xp))
+    lam = lon0 + np.arctan2(np.sinh(yp), np.cos(xp))
     return np.degrees(phi), np.degrees(lam)
+
+
+def to_2180(lat: np.ndarray | float, lon: np.ndarray | float) -> tuple[np.ndarray, np.ndarray]:
+    """Latitude/longitude in degrees (ETRS89, which OpenStreetMap in Poland matches) to easting, northing."""
+    return _tm_forward(lat, lon, LON0, K0, E0, N0)
+
+
+def from_2180(east: np.ndarray | float, north: np.ndarray | float) -> tuple[np.ndarray, np.ndarray]:
+    """Easting, northing in EPSG:2180 to latitude, longitude in degrees."""
+    return _tm_inverse(east, north, LON0, K0, E0, N0)
+
+
+def _zone_params(zone: int) -> tuple[float, float, float, float]:
+    if zone not in (5, 6, 7, 8):
+        raise ValueError(f"PUWG 2000 has zones 5 to 8, not {zone}")
+    return math.radians(3.0 * zone), K0_2000, zone * 1_000_000.0 + 500_000.0, 0.0
+
+
+def to_2000(lat: np.ndarray | float, lon: np.ndarray | float, zone: int) -> tuple[np.ndarray, np.ndarray]:
+    """Latitude/longitude in degrees to easting, northing in PUWG 2000 zone 5 to 8."""
+    return _tm_forward(lat, lon, *_zone_params(zone))
+
+
+def from_2000(east: np.ndarray | float, north: np.ndarray | float, zone: int) -> tuple[np.ndarray, np.ndarray]:
+    """Easting, northing in PUWG 2000 zone 5 to 8 to latitude, longitude in degrees."""
+    return _tm_inverse(east, north, *_zone_params(zone))
+
+
+def from_2180_to(crs: str, east: np.ndarray | float, north: np.ndarray | float) -> tuple[np.ndarray, np.ndarray]:
+    """Easting, northing in EPSG:2180 to easting, northing in crs (EPSG:2180 or 2176 to 2179)."""
+    if crs == "EPSG:2180":
+        return np.asarray(east, dtype=np.float64), np.asarray(north, dtype=np.float64)
+    return to_2000(*from_2180(east, north), CRS_2000[crs])
+
+
+def to_2180_from(crs: str, east: np.ndarray | float, north: np.ndarray | float) -> tuple[np.ndarray, np.ndarray]:
+    """Easting, northing in crs (EPSG:2180 or 2176 to 2179) to easting, northing in EPSG:2180."""
+    if crs == "EPSG:2180":
+        return np.asarray(east, dtype=np.float64), np.asarray(north, dtype=np.float64)
+    return to_2180(*from_2000(east, north, CRS_2000[crs]))
 
 
 def in_poland(east: float, north: float) -> bool:

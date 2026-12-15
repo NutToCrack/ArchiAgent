@@ -108,11 +108,17 @@ an overview from open data, not a map for design purposes (mapa do celów projek
 When the user wants the site to model on, not to print, call `archi-print-prep:export_site_model` after step 1
 (no build needed). Unlike the print model, nothing is stylised: real heights, no raised green or sunken streets,
 trees at their scanned size. It writes the job's `cad/` folder at real size in metres, local origin at the area
-centre:
+centre in EPSG:2180, true heights. When the user models in their own coordinates, pass them, never guessed:
+`crs` (their grid: EPSG:2180, or PUWG 2000 zone 5-8 as EPSG:2176-2179; Warsaw is zone 7, EPSG:2178), `origin`
+(their model's 0,0 as [easting, northing] in that grid, e.g. the survey point), `zero_height` (the true height
+of their 0.00, PL-KRON86-NH) and `clip` (their frame as [[easting, northing], ...] in that grid; it may be turned
+against the area). PUWG 2000 eastings start with the zone number (7 500 000 in zone 7); Polish surveys call the
+northing X and the easting Y: pass [Y, X]. Only the part of the frame inside the fetched area is written; the
+result's `clip_past_area` says when the frame reaches past it: offer a bigger fetch.
 - `site.ifc`: terrain with carriageways, track beds, paved areas (cycleways, car parks, squares, footpaths,
   sidewalks), water, pitches and greenery as separate surfaces, bridge decks, buildings as extrusions (those on
   the plot apart), trees (scanned crown, estimated trunk), plot, parcels, parcel numbers and spot heights;
-  georeferenced (EPSG:2180). Every element is on a layer (Archicad imports them as its layers) and has an
+  georeferenced (in `crs`). Every element is on a layer (Archicad imports them as its layers) and has an
   ObjectType: Revit doesn't read IFC layers, it sorts by IFC class, and ObjectType tells the surfaces apart in
   its filters. Revit: Link IFC. Archicad: Open or Merge.
 - `site.dxf`: the same in 3D on the same layers (polyface meshes, folds of the terrain shown, the triangles'
@@ -124,7 +130,8 @@ centre:
   it for setbacks: some programs skip IFC annotations.
 - `site.obj`: Blender, Rhino, SketchUp, FreeCAD (z up).
 - `terrain-points.csv`: x, y, z points for terrain tools that build from survey points (Revit Toposolid).
-Tell the user the origin offset from the result, and that `README.txt` in the folder repeats it. The result's
+Tell the user the grid, origin and zero height from the result (`crs`, `origin`, `zero_height`), and that
+`README.txt` in the folder repeats them. The result's
 `layers` lists the layers that have something on them (`model` for the IFC, site.dxf and OBJ; `plan` for
 site-plan.dxf, with weights in mm); only those are written. Layer names follow the language setting (Polish:
 TEREN, JEZDNIE, CHODNIKI, PLACE, DROGI_ROWEROWE, PARKINGI, BUDYNKI_NA_DZIALCE, RZEDNE, ZIELEN_WYSOKA, ...).

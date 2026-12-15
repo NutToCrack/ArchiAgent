@@ -723,21 +723,31 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
 CAD_DIR = "cad"
 
 
-def export_site_model(job_id: str, formats: list[str] | None = None) -> ToolOutput:
+def export_site_model(job_id: str, formats: list[str] | None = None, crs: str = "EPSG:2180",
+                      origin: list[float] | None = None, zero_height: float = 0.0,
+                      clip: list[list[float]] | None = None) -> ToolOutput:
     from . import cad
 
+    frame = cad.OutputFrame(crs, origin, zero_height, clip)  # checked before anything is loaded
     gis = _gis(job_id)
     site_meta, site = _load(gis)
     sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
     out = job_dir(job_id) / CAD_DIR
-    result = cad.export(site, out, site_meta["label"], list(formats or cad.FORMATS), sources)
+    result = cad.export(site, out, site_meta["label"], list(formats or cad.FORMATS), sources, frame)
     stale = terrain_stale(gis)
     data = {"job_id": job_id, "folder": _rel(out),
             "paths": [_rel(out / name) for name in result.pop("files")], **result, "issues": [stale] if stale else []}
-    e0, n0 = result["origin_2180"]
+    e0, n0 = result["origin"]
     summary = tr("export_site.summary", label=site_meta["label"], out=str(out),
                 buildings=tr("n.buildings", n=result["buildings"]), n_buildings=result["buildings"],
-                res=float(result["terrain_resolution_m"]), e=float(e0), n=float(n0))
+                res=float(result["terrain_resolution_m"]), e=cad._number(e0), n=cad._number(n0), crs=result["crs"])
+    if result["zero_height"]:
+        summary += tr("export_site.zero", h=float(result["zero_height"]))
+    if result["clipped"]:
+        summary += tr("export_site.clipped")
+    if result["clip_past_area"]:
+        data["issues"].insert(0, tr("export_site.clip_past"))
+        summary += " " + tr("export_site.clip_past")
     if result["trees"]:
         summary += tr("export_site.trees", n=result["trees"])
     if stale:

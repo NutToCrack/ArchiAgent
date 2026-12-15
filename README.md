@@ -60,7 +60,10 @@ tools do the work:
 
 - `export_site_model` writes the site at real size in metres, for design software, into the job's `cad/`
   folder. Unlike the print model nothing is stylised: real heights, no raised green or sunken streets, trees at
-  their scanned size. The local origin is at the area centre, and the EPSG:2180 offset is stored in the IFC and
+  their scanned size. The local origin is at the area centre, in EPSG:2180 with true heights. To fit your own
+  model, give its grid (EPSG:2180, or PUWG 2000 zones 5-8 as EPSG:2176-2179), its origin, the true height of its
+  zero and its frame as a clip outline, which may be turned against the area: every vertex is converted into that
+  grid, and everything is cut along the frame. The grid, the origin and the zero height are stored in the IFC and
   in `README.txt`. Terrain is smoothed by 0.7 m to remove the height service's 0.1 m rounding. Carriageways,
   sidewalks and greenery are cut out of it along their outlines as surfaces of their own, so their edges are
   smooth lines, not steps of the 1 m grid, and a straight kerb is one straight edge. Buildings are extrusions;
@@ -381,6 +384,11 @@ Export this site for Archicad.
 `export_site_model` writes `cad/site.ifc`, `site.dxf`, `site-plan.dxf`, `site.obj` and `terrain-points.csv` at
 real size in metres, without the print model's cheated levels, every kind of element on its own layer (the
 same names in every file). `site-plan.dxf` is the 2D plan in the line weights above. `README.txt` next to them gives the origin offset.
+If your model has its own coordinates, say so, and the files fit it:
+
+```text
+Export it in PUWG 2000 zone 7 with our origin at 7500450, 5788700, zero at 79.33 m, cut to this frame: ...
+```
 
 **8. Lay it out for printing.**
 

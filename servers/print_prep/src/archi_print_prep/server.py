@@ -648,7 +648,13 @@ class ExportSiteOut(BaseModel):
     job_id: str
     folder: str
     paths: list[str]
-    origin_2180: list[float] = Field(description="Easting, northing of the local origin in EPSG:2180")
+    origin_2180: list[float] = Field(description="Easting, northing in EPSG:2180 of the point at 0,0 in the files")
+    crs: str = Field("EPSG:2180", description="Grid of the files' coordinates")
+    origin: list[float] = Field(default_factory=list, description="Easting, northing in crs of the point at 0,0")
+    zero_height: float = Field(0.0, description="True height (PL-KRON86-NH) at z = 0 in the files")
+    clipped: bool = Field(False, description="True when everything is cut to the clip outline")
+    clip_past_area: bool = Field(False, description="True when the clip reaches past the job's area: the files stop "
+                                                    "at the area's edge")
     terrain_resolution_m: float
     terrain_triangles: int
     road_triangles: int
@@ -667,6 +673,18 @@ async def export_site_model(
     job_id: Annotated[str, Field(description="Job id returned by fetch_site_data")],
     formats: Annotated[list[Literal["ifc", "dxf", "obj", "csv"]] | None, Field(
         description="Files to write. Default: all four")] = None,
+    crs: Annotated[Literal["EPSG:2180", "EPSG:2176", "EPSG:2177", "EPSG:2178", "EPSG:2179"], Field(description=(
+        "Grid of the coordinates written: EPSG:2180 (PUWG 1992), or PUWG 2000 zone 5 to 8 (EPSG:2176 to 2179; "
+        "Warsaw is zone 7, EPSG:2178). Use the grid of the user's own model"))] = "EPSG:2180",
+    origin: Annotated[list[float] | None, Field(min_length=2, max_length=2, description=(
+        "[easting, northing] in crs that becomes 0,0 in the files, such as the origin of the user's model. "
+        "Default: the area centre, rounded to whole metres"))] = None,
+    zero_height: Annotated[float, Field(description=(
+        "True height in metres above sea level (PL-KRON86-NH) that becomes z = 0, such as the zero of the user's "
+        "model. Default 0: true heights"))] = 0.0,
+    clip: Annotated[list[list[float]] | None, Field(description=(
+        "Outline everything is cut to: [[easting, northing], ...] in crs, such as the user's frame, which may be "
+        "turned against the area. Default: the job's whole area"))] = None,
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, ExportSiteOut]:
     """Writes the site at real size, in metres, for design software: terrain with carriageways, sidewalks and
@@ -674,12 +692,15 @@ async def export_site_model(
     trunks) and the plot outline. Unlike build_site's print model nothing is stylised or exaggerated. IFC4
     (georeferenced, for Revit, Archicad, FreeCAD, Bonsai); DXF in two files, the 3D model and a 2D site plan with
     a layer per element and drawing line weights (plot 0.50, buildings 0.35, kerbs 0.25, sidewalks and trees 0.18,
-    parcels 0.13 mm, shrubs hatched, contours); OBJ; and a CSV of terrain points. Local origin at the area centre;
-    the EPSG:2180 offset is in the IFC and in README.txt. Writes into the job's cad/ folder. Runs offline from
-    00-gis."""
+    parcels 0.13 mm, shrubs hatched, contours); OBJ; and a CSV of terrain points. Local origin at the area centre
+    in EPSG:2180 with true heights, unless crs, origin and zero_height say otherwise: to fit the user's own model,
+    pass its grid (PUWG 2000 zones are EPSG:2176-2179), its origin and the height of its z = 0, and its frame as
+    clip. The grid, the origin and the zero height are in the IFC and in README.txt. Writes into the job's cad/
+    folder. Runs offline from 00-gis."""
     from .site.tools import export_site_model as fn
 
-    return await _run("export_site_model", {"job_id": job_id, "formats": formats}, fn, ExportSiteOut, ctx)
+    return await _run("export_site_model", {"job_id": job_id, "formats": formats, "crs": crs, "origin": origin,
+                                            "zero_height": zero_height, "clip": clip}, fn, ExportSiteOut, ctx)
 
 
 # ----------------------------------------------------------------------------- resources

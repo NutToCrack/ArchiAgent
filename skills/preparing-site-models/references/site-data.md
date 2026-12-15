@@ -77,6 +77,14 @@ and asks the service for the zone's limits.
 export_site_model is the model to design on, so nothing in it is cheated: real heights, no raised green or
 sunken streets, no piers, no minimum walls.
 
+- Coordinates are local metres from an origin: by default the area centre in EPSG:2180, rounded to whole
+  metres, with true heights. `crs` picks PUWG 2000 (EPSG:2176-2179) instead, `origin` the point that becomes
+  0,0 in that grid, `zero_height` the true height that becomes z = 0, and `clip` an outline in that grid that
+  everything is cut to (the terrain along it as a clean edge, buildings and trees cut through, plan lines
+  ended on it). The grids are turned and scaled against each other (in Warsaw by about 1.6 degrees and 0.4 mm
+  per metre), so every vertex is converted, not offset; the conversion agrees with PROJ to a millimetre. The IFC
+  stores the grid, origin and zero height in IfcMapConversion and IfcProjectedCRS; the OBJ header and
+  README.txt repeat them; spot heights keep their true height as the label.
 - Terrain is smoothed by 0.7 m (the height service rounds to 0.1 m), then cut exactly along the outlines of
   carriageways, sidewalks and greenery (woods, shrubs, lawns), each a surface of its own: in IFC an element per
   kind, in DXF a layer per kind. Outlines that are straight in reality are single straight edges.

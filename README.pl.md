@@ -178,7 +178,11 @@ To jedyne narzędzie Archi, które łączy się z internetem, i wysyła tylko mo
   jest stylizowane: rzeczywiste wysokości, bez podniesionej zieleni i obniżonych ulic, drzewa w wymiarach ze
   skaningu (korona ze skaningu, pień szacowany). Jezdnie, chodniki i zieleń są osobnymi powierzchniami
   wyciętymi dokładnie po obrysie, nie w schodkach siatki terenu, a prosta krawędź jest jedną prostą linią;
-  budynki to wyciągnięcia obrysów. Każdy rodzaj elementu jest na osobnej warstwie, o tej samej nazwie we
+  budynki to wyciągnięcia obrysów. Początek układu jest w środku obszaru, w EPSG:2180, z rzeczywistymi
+  wysokościami. Żeby pliki pasowały do Twojego modelu, podaj jego układ (EPSG:2180 albo PUWG 2000, strefy 5-8,
+  czyli EPSG:2176-2179), jego punkt bazowy, rzędną jego zera i jego ramkę jako obrys przycięcia (może być
+  obrócona względem obszaru): każdy wierzchołek jest przeliczany do tego układu, a wszystko przycięte po ramce.
+  Układ, punkt bazowy i rzędna zera są zapisane w IFC i w `README.txt`. Każdy rodzaj elementu jest na osobnej warstwie, o tej samej nazwie we
   wszystkich plikach: warstwy prezentacji w IFC (Archicad wczytuje je jako swoje warstwy), warstwy DXF, grupy
   OBJ. Revit nie czyta warstw IFC, tylko sortuje według klas IFC, a ObjectType każdego elementu (`Carriageway`,
   `Sidewalk`, `Lawns`, `Tree`, `ExistingOnPlot`, …) rozróżnia je w filtrach. Zapisywane są tylko warstwy, na
@@ -288,6 +292,11 @@ Wyeksportuj ten teren do Archicada.
 `export_site_model` zapisuje `cad/site.ifc`, `site.dxf`, `site-plan.dxf`, `site.obj` i `terrain-points.csv` w
 rzeczywistej wielkości, w metrach, bez stylizacji makiety do druku, każdy rodzaj elementu na osobnej warstwie
 (te same nazwy we wszystkich plikach). `site-plan.dxf` to plan 2D w grubościach linii z tabeli wyżej. `README.txt` obok nich podaje przesunięcie początku układu.
+Jeśli Twój model ma własne współrzędne, powiedz to, a pliki do niego pasują:
+
+```text
+Wyeksportuj w PUWG 2000 strefa 7 z naszym punktem bazowym 7500450, 5788700, zero na 79,33 m, przycięte do tej ramki: ...
+```
 
 **8. Rozłóż do druku.**
 
