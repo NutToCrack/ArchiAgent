@@ -70,7 +70,7 @@ and asks the service for the zone's limits.
   NMPT (WCS `DSM_PL-KRON86-NH`, 0.5 m, the point-list service has no NMPT) is sampled along bridge lines at fetch time
   into `deck_heights.json` (median over a disc, so vehicles and trees don't count) and a deck that those samples
   cover and that are not below its abutments takes them. A bridge with both ends
-  outside the area is a flat placeholder, reported as such. Where the opening under a deck is too low to print,
+  outside the area is a flat placeholder, reported as such. An abutment stands under each end that meets the ground. Where the opening under a deck is too low to print,
   a solid fills it. Piers
   split spans longer than 40 mm, standing off the roads and railways beneath where there is room, and hold each
   end a tile seam or the model's edge cuts in the air. A deck lying on the ground (an embankment the elevation
@@ -94,7 +94,12 @@ sunken streets, no piers, no minimum walls.
   README.txt repeat them; spot heights keep their true height as the label.
 - Terrain is smoothed by 0.7 m (the height service rounds to 0.1 m), then cut exactly along the outlines of
   carriageways, sidewalks and greenery (woods, shrubs, lawns), each a surface of its own: in IFC an element per
-  kind, in DXF a layer per kind. Outlines that are straight in reality are single straight edges.
+  kind, in DXF a layer per kind. Outlines that are straight in reality are single straight edges. Each grid cell is split
+  along the diagonal whose two corners are closer in height (no sawtooth on slopes at an angle to the grid). Each body
+  of water is one level, the 10th percentile of the ground inside its outline (WATER_PERCENTILE), and its outline is a
+  hard edge: water level inside, the elevation model's bank height just outside. Ground spreading more than 5 m inside
+  one outline (a stream down a valley) is left as it is. Abutments, a solid from the ground to the deck's underside
+  under each deck end, are their own kind: layer ABUTMENTS / PRZYCZOLKI, ObjectType `Abutment`.
 - Buildings are extrusions of their footprints from the ground to the scanned height (IfcExtrudedAreaSolid).
   Those added from the land register or OpenStreetMap have `HeightEstimated` true in their `Archi_ContextBuilding`
   property set, and their `Source` says how the height was estimated.

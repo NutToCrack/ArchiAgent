@@ -53,6 +53,7 @@ from .roads import PRIVATE_SERVICE
 
 DECK_EDGE_M = {"road": 1.0, "rail": 0.5, "path": 0.5}  # added on each side of the way for the deck's edges
 DECK_M = 1.5  # a deck's depth with its beams
+ABUTMENT_LEN_M = 3.0  # an abutment under a deck end reaches this far along the deck
 ABUTMENT_M = 6.0  # an embankment's top is looked for this far beyond the end of a deck
 END_REACH_M = 1.0  # a deck reaches this far past the end of its line onto the embankment
 TOUCH_M = 0.5  # a bridge line's end this close to another bridge line continues it: no abutment there
@@ -635,6 +636,20 @@ def pier_solid(foot: mf.CrossSection, top: Callable[[np.ndarray], np.ndarray], b
         return v
 
     return foot.extrude(1.0).refine_to_length(step).warp_batch(bend)
+
+
+def abutment_feet(deck: Deck, reach: float) -> list[Any]:
+    """The footprint of an abutment under each end of a deck that meets the ground: the deck's outline within
+    reach of the end, so its sides stand under the deck's own edges."""
+    feet = []
+    for p, h in zip(deck.ends, deck.end_h):
+        if not np.isfinite(h):
+            continue
+        foot = deck.outline.intersection(Point(p).buffer(reach, quad_segs=8))
+        parts = [g for g in getattr(foot, "geoms", [foot]) if g.geom_type == "Polygon" and g.area > 1e-6]
+        if parts:
+            feet.append(shapely.union_all(parts))
+    return feet
 
 
 def to_cross_section(shape: Any) -> mf.CrossSection:

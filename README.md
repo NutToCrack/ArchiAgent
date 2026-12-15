@@ -66,7 +66,11 @@ tools do the work:
   grid, and everything is cut along the frame. The grid, the origin and the zero height are stored in the IFC and
   in `README.txt`. Terrain is smoothed by 0.7 m to remove the height service's 0.1 m rounding. Carriageways,
   sidewalks and greenery are cut out of it along their outlines as surfaces of their own, so their edges are
-  smooth lines, not steps of the 1 m grid, and a straight kerb is one straight edge. Buildings are extrusions;
+  smooth lines, not steps of the 1 m grid, and a straight kerb is one straight edge. Each cell of the terrain is split
+  along the diagonal whose corners are closer in height, so a bank at an angle to the grid has no sawtooth. Each
+  body of water is flat, at the 10th percentile of the ground inside its outline, and its outline is a hard edge
+  with the bank's real height just outside (a stream falling more than 5 m inside one outline is left as the
+  model has it). Buildings are extrusions;
   trees have their scanned crown on an estimated trunk. It writes:
 
   | File | Contents | Opens in |
@@ -148,7 +152,9 @@ How it's built:
   its top from GUGiK's surface model (NMPT), sampled along the bridge at fetch time, where that covers the deck and
   is plausible; the rules above are the fallback. A bridge whose ends both lie outside the area is a
   flat placeholder as high as the ways beneath it need, and the build says so. A deck is about 1.5 m deep at
-  real size, and never thinner than 1 mm or the minimum wall. Where the opening under a deck gets too low to
+  real size, and never thinner than 1 mm or the minimum wall. Under each end that meets the ground stands an
+  abutment: a solid from the ground up to the deck's underside, its sides under the deck's own edges (in the CAD
+  export on a layer of its own, `ABUTMENTS`). Where the opening under a deck gets too low to
   print, near an abutment, a solid fills it. A deck that lies on the ground, such as an embankment the
   elevation model keeps, stays an ordinary road. Piers stand where a span
   would be longer than 40 mm, moved off the roads and railways beneath, and wherever a tile seam or the model's

@@ -296,6 +296,7 @@
   "dxf.trees": "ZIELEN_WYSOKA",
   "dxf.buildings": "BUDYNKI",
   "dxf.bridges": "MOSTY",
+  "dxf.abutments": "PRZYCZOLKI",
   "dxf.plot": "DZIALKA_PROJEKTOWANA",
   "dxf.tracks": "TORY",
   "dxf.kerbs": "KRAWEZNIKI",

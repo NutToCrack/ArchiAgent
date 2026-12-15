@@ -83,6 +83,9 @@ SPOT_STEPS_M = (10.0, 20.0, 25.0, 50.0, 100.0)  # spot heights on a grid at the 
 SPOT_MAX = 150
 SPOT_TEXT_M = 0.8
 SPOT_MARK_M = 0.15  # the radius of a spot height's dot
+ABUTMENT_INTO_M = 0.3  # an abutment's foot lies this far below the lowest ground under it
+WATER_PERCENTILE = 10  # a body of water's level: this percentile of the ground inside its outline
+WATER_SPREAD_M = 5.0  # ground inside an outline spreading more than this (5th to 95th percentile) isn't still water
 SPOT_CLEAR_M = 1.0  # grid points keep this far from the plot's edge and from buildings
 SPOT_SPACING_M = 2.0  # a spot height closer than this to one before it is left out (a notch in the plot)
 RECREATION = {("landuse", "pitch"), ("landuse", "playground"), ("landuse", "track")}  # OpenMapTiles land use
@@ -110,7 +113,7 @@ LAYERS_3D = {"terrain": (8, None), "roads": (250, None), "tracks": (8, None), "c
              "parking": (251, None), "squares": (254, None), "footpaths": (31, None), "sidewalks": (9, None),
              "water": (150, None), "recreation": (72, None), "green_medium": (3, None), "woods": (94, None),
              "green_low": (83, None), "trees": (94, None), "buildings": (7, None), "plot_buildings": (7, None),
-             "bridges": (252, None), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13)}
+             "bridges": (252, None), "abutments": (253, None), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13)}
 LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.35), "tracks": (7, 0.35),
              "kerbs": (7, 0.25), "bridges": (7, 0.25), "sidewalk_edges": (8, 0.18), "squares": (8, 0.18),
              "water": (5, 0.18), "trees": (94, 0.18), "woods": (94, 0.18), "contours_major": (34, 0.18),
@@ -310,7 +313,12 @@ class SiteGeometry:
         ny, nx = h.shape
         idx = np.arange(nx * ny).reshape(ny, nx)
         a, b, c, d = idx[:-1, :-1], idx[:-1, 1:], idx[1:, 1:], idx[1:, :-1]
-        tris = np.vstack([np.stack([a, b, c], -1).reshape(-1, 3), np.stack([a, c, d], -1).reshape(-1, 3)])
+        # each cell is split along the diagonal whose two corners are closer in height, so a slope that runs at an
+        # angle to the grid keeps its contour direction instead of turning into teeth
+        across = np.abs(h[:-1, 1:] - h[1:, :-1]) < np.abs(h[:-1, :-1] - h[1:, 1:]) - 1e-9
+        first = np.where(across[..., None], np.stack([a, b, d], -1), np.stack([a, b, c], -1))
+        second = np.where(across[..., None], np.stack([b, c, d], -1), np.stack([a, c, d], -1))
+        tris = np.vstack([first.reshape(-1, 3), second.reshape(-1, 3)])
         self.bridges, on_ground = self._bridges(site, RegularGridInterpolator((ys, xs), h, bounds_error=False,
                                                                               fill_value=np.nan), xs, ys)
         roads = site.roads + on_ground
@@ -359,6 +367,7 @@ class SiteGeometry:
         self.terrain_faces = faces[0]
         self.surfaces = dict(zip(SURFACES, faces[1:1 + len(SURFACES)]))
         self.road_faces = self.surfaces["roads"]
+        self._flatten_water()
         self.inside = box(self.xs[0], self.ys[0], self.xs[-1], self.ys[-1])
         if self.clip is not None:
             self.inside = self.inside.intersection(self.clip)
@@ -404,6 +413,8 @@ class SiteGeometry:
         for b in self.bridges:
             b["vertices"] = xy(b["vertices"])
             b["outline"] = [xy(q) for q in b["outline"]]
+            for a in b["abutments"]:
+                a["vertices"] = xy(a["vertices"])
         for b in self.buildings:
             b["vertices"] = xy(b["vertices"])
             b["outline"] = [shape(q) for q in b["outline"]]
@@ -455,6 +466,41 @@ class SiteGeometry:
             raise ArchiError("clip cuts the job's area into several pieces: give an outline that leaves one.")
         self.clip_past_area = clip.difference(area).area > 1.0
         return _polys(cut)[0]
+
+    def _flatten_water(self) -> None:
+        """Each body of water at one level, a low percentile (WATER_PERCENTILE) of the elevation model's heights
+        inside its outline: every terrain point and every vertex of its surface there goes to that level. The
+        surface gets vertices of its own, so the bank keeps the real height along the outline, which is a hard
+        edge: water level inside, the bank's height just outside. A body whose ground spreads more than
+        WATER_SPREAD_M (a stream falling down a valley) is left as it is."""
+        faces = self.surfaces["water"]
+        water = self.shapes.get("water")
+        if water is None or water.is_empty or not len(faces):
+            return
+        verts, pts = self.terrain_vertices, self.grid_points
+        centre = verts[faces].mean(axis=1)
+        out, extra, base = faces.copy(), [], len(verts)
+        for part in _polys(water):
+            mine = shapely.contains_xy(part.buffer(1e-6), centre[:, 0], centre[:, 1])
+            if not mine.any():
+                continue
+            nodes = shapely.contains_xy(part, pts[:, 0], pts[:, 1])
+            sample = pts[nodes, 2] if nodes.sum() >= 3 else verts[np.unique(faces[mine])][:, 2]
+            if np.ptp(np.percentile(sample, [5, 95])) > WATER_SPREAD_M:
+                continue
+            level = float(np.percentile(sample, WATER_PERCENTILE))
+            used = np.unique(faces[mine])
+            copy = verts[used].copy()
+            copy[:, 2] = level
+            lookup = np.full(len(verts), -1, dtype=np.int64)
+            lookup[used] = base + np.arange(len(used))
+            out[mine] = lookup[faces[mine]]
+            extra.append(copy)
+            base += len(used)
+            pts[nodes, 2] = level
+        if extra:
+            self.terrain_vertices = np.vstack([verts, *extra])
+            self.surfaces["water"] = out
 
     def local(self, pts: np.ndarray) -> np.ndarray:
         pts = np.asarray(pts, dtype=np.float64)
@@ -614,7 +660,18 @@ class SiteGeometry:
             if cs.is_empty():
                 continue
             mesh = bridge_shapes.deck_solid(cs, d.top, bridge_shapes.DECK_M, step=2.0).to_mesh()
-            out.append({"kind": d.kind, "estimated": d.estimated, "crossings": len(d.cross),
+            abutments = []
+            for foot in bridge_shapes.abutment_feet(d, bridge_shapes.ABUTMENT_LEN_M):
+                f = bridge_shapes.to_cross_section(foot) ^ area
+                if f.is_empty():
+                    continue
+                probe = np.vstack([np.asarray(q) for q in f.to_polygons()])
+                low = float(np.nanmin(np.r_[ground_at(probe), d.top(probe) - bridge_shapes.DECK_M]))
+                solid = bridge_shapes.pier_solid(f, d.top, low - ABUTMENT_INTO_M, bridge_shapes.DECK_M, step=1.0)
+                m = solid.to_mesh()
+                abutments.append({"vertices": np.asarray(m.vert_properties, dtype=np.float64)[:, :3],
+                                  "faces": np.asarray(m.tri_verts, dtype=np.int64)})
+            out.append({"abutments": abutments,"kind": d.kind, "estimated": d.estimated, "crossings": len(d.cross),
                         "measured": bool(d.measured_by),
                         "outline": [np.asarray(q) for q in cs.to_polygons()],
                         "vertices": np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3],
@@ -936,6 +993,9 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
         pset.edit_pset(f, pset=ps, properties={"Carries": b["kind"], "Depth": bridge_shapes.DECK_M,
                                                "Placeholder": bool(b["estimated"]),
                                                "Source": f"OpenStreetMap bridge; height {height}"})
+        for j, a in enumerate(b["abutments"]):
+            element("abutments", "IfcCivilElement", f"Abutment {i + 1}.{j + 1}", a["vertices"], a["faces"],
+                    object_type="Abutment")
     for b in geo.buildings:
         if b["on_plot"]:
             kind, name, object_type = "plot_buildings", "Existing building on the plot", "ExistingOnPlot"
@@ -993,6 +1053,8 @@ def write_dxf(geo: SiteGeometry, path: Path) -> None:
             d.mesh(name(kind), geo.terrain_vertices, geo.surfaces[kind])
     for b in geo.bridges:
         d.mesh(name("bridges"), b["vertices"], b["faces"])
+        for a in b["abutments"]:
+            d.mesh(name("abutments"), a["vertices"], a["faces"])
     for b in geo.buildings:
         d.mesh(name("plot_buildings" if b["on_plot"] else "buildings"), b["vertices"], b["faces"])
     for t in geo.trees:
@@ -1037,7 +1099,7 @@ OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks":
                "cycleways": "0.70 0.45 0.42", "parking": "0.55 0.55 0.57", "squares": "0.82 0.80 0.76",
                "footpaths": "0.80 0.76 0.68", "sidewalks": "0.78 0.77 0.74", "water": "0.45 0.62 0.80",
                "recreation": "0.62 0.78 0.50", "green_medium": "0.42 0.58 0.32", "woods": "0.30 0.46 0.26",
-               "green_low": "0.60 0.74 0.45", "trees": "0.33 0.50 0.28", "bridges": "0.62 0.62 0.64",
+               "green_low": "0.60 0.74 0.45", "trees": "0.33 0.50 0.28", "bridges": "0.62 0.62 0.64", "abutments": "0.50 0.50 0.52",
                "buildings": "0.92 0.91 0.88", "plot_buildings": "0.95 0.86 0.78", "plot": "0.85 0.20 0.20",
                "parcels": "0.45 0.45 0.45", "study_area": "0.45 0.45 0.45"}
 
@@ -1074,6 +1136,8 @@ def write_obj(geo: SiteGeometry, path: Path) -> None:
             block(kind, kind, geo.terrain_vertices, geo.surfaces[kind])
     for i, b in enumerate(geo.bridges):
         block(f"bridge_{i + 1}", "bridges", b["vertices"], b["faces"])
+        for j, a in enumerate(b["abutments"]):
+            block(f"abutment_{i + 1}_{j + 1}", "abutments", a["vertices"], a["faces"])
     for i, b in enumerate(geo.buildings):
         kind = "plot_buildings" if b["on_plot"] else "buildings"
         block(f"{kind[:-1]}_{i + 1}", kind, b["vertices"], b["faces"])
@@ -1121,6 +1185,7 @@ def model_layers(geo: SiteGeometry) -> list[str]:
     """The kinds with something on them in the 3D model, in the order of LAYERS_3D."""
     used = {"terrain", "study_area"} | {k for k in SURFACES if len(geo.surfaces[k])}
     used |= {"plot_buildings" if b["on_plot"] else "buildings" for b in geo.buildings}
+    used |= {"abutments" for b in geo.bridges if b["abutments"]}
     used |= {k for k, items in (("bridges", geo.bridges), ("trees", geo.trees), ("plot", geo.parcel_lines),
                                 ("parcels", geo.land_lines)) if items}
     return [k for k in LAYERS_3D if k in used]

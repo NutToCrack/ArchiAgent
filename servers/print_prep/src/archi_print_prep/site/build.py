@@ -719,6 +719,14 @@ def _bridge_solids(decks: list[tuple[bridge_shapes.Deck, float]], f: Frame, opts
             fill = _close(_mask_outline(low, grid, grid.res) ^ cs, SLIVER_MM).offset(-PIER_INSET_MM, mf.JoinType.Miter)
             fill = _open_round(fill, 1.1 * r)
             filled[low] = np.maximum(filled[low], bottom[low] + 0.4 * thick)
+        # an abutment under each end that meets the ground, whatever the opening: a deck end never hangs in the air
+        # above a slope that falls away (the fill above stands only where the opening is too low to print)
+        reach = max(bridge_shapes.ABUTMENT_LEN_M * f.k, 4 * opts.min_wall_mm)
+        feet = [bridge_shapes.to_cross_section(g) ^ cs for g in bridge_shapes.abutment_feet(d, reach)]
+        feet = [_open_round(g, 1.1 * r) for g in feet if not g.is_empty()]
+        feet = [g for g in feet if not g.is_empty()]
+        if feet:
+            fill = mf.CrossSection.batch_boolean([fill, *feet] if not fill.is_empty() else feet, mf.OpType.Add)
         built.append((d, off, cs, fill))
 
     ground = RegularGridInterpolator((grid.ys, grid.xs), filled, bounds_error=False, fill_value=np.nan)

@@ -285,6 +285,7 @@
   "dxf.trees": "TREES",
   "dxf.buildings": "BUILDINGS",
   "dxf.bridges": "BRIDGES",
+  "dxf.abutments": "ABUTMENTS",
   "dxf.plot": "PLOT",
   "dxf.tracks": "RAILWAYS",
   "dxf.kerbs": "KERBS",
