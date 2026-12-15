@@ -181,3 +181,24 @@ def test_fetch_falls_back_to_osm_buildings(jobs, monkeypatch):
     gis = jobs / d["job_id"] / GIS_DIR
     sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
     assert "buildings_osm" in sources and "buildings_egib" not in sources
+
+
+def test_osm_render_height_beats_floor_count():
+    cands = [{"id": "egib-stadium", "polygons": [[np.array(_square(E0, N0, 100))]], "floors": 2, "height": None},
+             {"id": "egib-house", "polygons": [[np.array(_square(E0 + 300, N0, 10))]], "floors": 2, "height": None}]
+    osm_buildings = [{"rings": [np.array(_square(E0 - 2, N0 - 2, 104))], "height": 31.0},
+                     {"rings": [np.array(_square(E0 + 300, N0, 10))], "height": None}]
+    assert services.heights_from_osm(cands, osm_buildings) == 1
+    got = {b["id"]: b for b in services.fill_missing([], cands, _ground, "EGiB")}
+    stadium = got["egib-stadium"]
+    assert stadium["top_h"] - stadium["base_h"] == pytest.approx(31.0)
+    assert "OpenStreetMap (render_height)" in stadium["source"]
+    house = got["egib-house"]  # OpenStreetMap has no height there: the floors decide
+    assert house["top_h"] - house["base_h"] == pytest.approx(2 * services.FLOOR_M + services.ROOF_M)
+
+
+def test_big_guessed_buildings_are_listed():
+    cands = [{"id": "hall", "polygons": [[np.array(_square(E0, N0, 80))]], "floors": 1, "height": None},
+             {"id": "house", "polygons": [[np.array(_square(E0 + 200, N0, 10))]], "floors": 2, "height": None}]
+    got = services.big_guessed(services.fill_missing([], cands, _ground, "EGiB"))
+    assert [b["id"] for b in got] == ["hall"] and got[0]["area_m2"] == 6400

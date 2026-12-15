@@ -210,6 +210,7 @@
   "n.pages": {"one": "{n} strona", "few": "{n} strony", "many": "{n} stron"},
   "site.no_osm": "Nie udało się odczytać OpenStreetMap ({error}); drogi pochodzą z BDOT10k, a mapy nie mają zieleni ani wód.",
   "site.no_deck_heights": "Numeryczny model pokrycia terenu (NMPT) nie odpowiedział, więc wysokości mostów liczone są z terenu oraz dróg i wody pod nimi: {error}",
+  "site.big_guessed": {"one": "{n} budynek o szacowanej wysokości ma obrys powyżej 5000 m², gdzie błędna wysokość liczy się najbardziej: sprawdź ją, zanim na niej oprzesz projekt: {list}.", "few": "{n} budynki o szacowanej wysokości mają obrys powyżej 5000 m², gdzie błędna wysokość liczy się najbardziej: sprawdź je, zanim na nich oprzesz projekt: {list}.", "many": "{n} budynków o szacowanej wysokości ma obrys powyżej 5000 m², gdzie błędna wysokość liczy się najbardziej: sprawdź je, zanim na nich oprzesz projekt: {list}."},
   "site.no_parcels": "Usługa działek GUGiK nie ma działek dla tego obszaru.",
   "site.parcels_failed": "Nie udało się pobrać działek ({error}).",
   "site.zoning_failed": "Nie udało się pobrać planów ({error}).",

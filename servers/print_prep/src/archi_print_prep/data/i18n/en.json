@@ -199,6 +199,7 @@
   "n.pages": {"one": "{n} page", "other": "{n} pages"},
   "site.no_osm": "OpenStreetMap could not be read ({error}); roads come from BDOT10k and maps have no green areas or water.",
   "site.no_deck_heights": "The surface model (NMPT) did not answer, so bridge heights are worked out from the ground and the ways and water beneath: {error}",
+  "site.big_guessed": {"one": "{n} building with a guessed height has a footprint over 5000 m², where a wrong height matters most: check it before relying on it: {list}.", "other": "{n} buildings with guessed heights have footprints over 5000 m², where a wrong height matters most: check them before relying on them: {list}."},
   "site.no_parcels": "GUGiK's parcel service has no parcels for this area.",
   "site.parcels_failed": "Parcels could not be fetched ({error}).",
   "site.zoning_failed": "Zoning could not be fetched ({error}).",

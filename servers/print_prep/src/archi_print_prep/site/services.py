@@ -241,6 +241,8 @@ FLOOR_M = 3.0  # a storey, for heights estimated from the number of floors
 ROOF_M = 1.5  # above the top storey: a pitched roof's ridge or a parapet (2 floors: 7.5 m, as LoD1 has houses)
 DEFAULT_FLOORS = 2  # when neither the register nor the buildings around say more
 MIN_FILL_M2 = 4.0  # a building, or the part of one the 3D models lack, smaller than this is left out
+OSM_HEIGHT_SHARE = 0.3  # an OpenStreetMap building covering this share of a register building gives its height
+BIG_GUESSED_M2 = 5000.0  # a building with a guessed height over this is worth checking (stadiums, halls, towers)
 FILL_SHARE = 0.5  # a building the 3D models already cover this share of is theirs
 NEIGHBOUR_M = 100.0  # without its floors, a building takes the median height of the 3D models' buildings this near
 MIN_NEIGHBOURS = 3
@@ -289,6 +291,48 @@ def registered_buildings_in(bbox: tuple[float, float, float, float], deadline: D
     return list(found.values())
 
 
+def heights_from_osm(candidates: list[dict[str, Any]], osm_buildings: list[dict[str, Any]]) -> int:
+    """Give register (EGiB) candidates without a height the render_height of the OpenStreetMap building that
+    overlaps each most, when that covers OSM_HEIGHT_SHARE of it: OpenStreetMap often knows a stadium's or a tower's
+    height where the register's floor count gives a guess. Sets "height" and "height_how"; returns how many."""
+    tall = [b for b in osm_buildings if b.get("height")]
+    if not tall or not candidates:
+        return 0
+    shapes = [shapely.make_valid(Polygon(b["rings"][0], [r for r in b["rings"][1:] if len(r) >= 4]))
+              for b in tall if len(b["rings"][0]) >= 4]
+    tall = [b for b in tall if len(b["rings"][0]) >= 4]
+    tree = shapely.STRtree(shapes)
+    n = 0
+    for c in candidates:
+        if c.get("height"):
+            continue
+        shape = shapely.union_all([shapely.make_valid(Polygon(p[0], [r for r in p[1:] if len(r) >= 4]))
+                                   for p in c["polygons"] if len(p[0]) >= 4])
+        if shape.is_empty or shape.area <= 0:
+            continue
+        best, over = None, 0.0
+        for j in tree.query(shape, predicate="intersects"):
+            a = shape.intersection(shapes[int(j)]).area
+            if a > over:
+                best, over = int(j), a
+        if best is not None and over >= OSM_HEIGHT_SHARE * shape.area:
+            c["height"], c["height_how"] = float(tall[best]["height"]), "from OpenStreetMap (render_height)"
+            n += 1
+    return n
+
+
+def big_guessed(buildings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Buildings with a guessed height and a footprint over BIG_GUESSED_M2: [{"id", "area_m2", "height_m"}], the
+    biggest first."""
+    out = []
+    for b in buildings:
+        if b.get("estimated") and len(b["footprint"]) >= 3:
+            area = shapely.make_valid(Polygon(b["footprint"], [h for h in b.get("holes", []) if len(h) >= 3])).area
+            if area > BIG_GUESSED_M2:
+                out.append({"id": b["id"], "area_m2": round(area), "height_m": round(b["top_h"] - b["base_h"], 1)})
+    return sorted(out, key=lambda x: -x["area_m2"])
+
+
 def fill_missing(known: list[dict[str, Any]], candidates: list[dict[str, Any]],
                  ground: Callable[[np.ndarray], np.ndarray], source: str) -> list[dict[str, Any]]:
     """Buildings the 3D models lack, from another source, as buildings.json entries with an estimated height.
@@ -322,7 +366,7 @@ def fill_missing(known: list[dict[str, Any]], candidates: list[dict[str, Any]],
                            key=lambda g: -g.area)
             for j, part in enumerate(g for g in parts if g.area >= MIN_FILL_M2):
                 if c.get("height"):
-                    height, how = float(c["height"]), "from the source"
+                    height, how = float(c["height"]), c.get("height_how", "from the source")
                 elif c.get("floors"):
                     height, how = c["floors"] * FLOOR_M + ROOF_M, \
                         f"estimated from {c['floors']} floor{'' if c['floors'] == 1 else 's'}"

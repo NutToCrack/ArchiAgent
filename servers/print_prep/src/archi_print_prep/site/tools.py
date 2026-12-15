@@ -274,6 +274,10 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
             sources[f"buildings_{origin}"] = {**services.SOURCES[f"buildings_{origin}"], "fetched": now,
                                               "added": len(added)}
         buildings += added
+        big = services.big_guessed(buildings)
+        if big:
+            warnings.append(tr("site.big_guessed", n=len(big), list=", ".join(
+                f"{b['id']} ({b['area_m2']} m², {b['height_m']:g} m)" for b in big[:5])))
     (gis / "buildings.json").write_text(json.dumps(buildings), encoding="utf-8")
 
     roads: list[dict[str, Any]] = keep("roads.json", [])
@@ -459,6 +463,13 @@ def _fill_buildings(area: tuple[float, float, float, float], known: list[dict[st
     if registered:
         found = [{"id": f"egib-{b.id}", "polygons": b.polygons, "floors": b.floors, "height": None}
                  for b in registered]
+        if osm_data is None:  # OpenStreetMap may know a height the register's floor count only guesses
+            try:
+                osm_data = osm.osm_in(area, cache / "osm", dl)
+            except ArchiError:
+                pass
+        if osm_data is not None:
+            services.heights_from_osm(found, osm_data.buildings)
         return services.fill_missing(known, found, ground, "EGiB"), "egib", osm_data
     if osm_data is None:
         try:
