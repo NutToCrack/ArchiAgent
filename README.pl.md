@@ -168,8 +168,11 @@ To jedyne narzędzie Archi, które łączy się z internetem, i wysyła tylko mo
   w druku 100 % zgodna ze skalą; kolejny arkusz nie nadpisuje poprzednich): plan sytuacyjny z działkami i
   numerami, jezdniami z krawężnikami, chodnikami, obiektami mostowymi, budynkami, drzewami (korona i pień),
   zielenią w trzech poziomach (średnia kreskowana) i warstwicami, w grubościach linii jak niżej, oraz strony z
-  planami miejscowymi i planem ogólnym w ich kolorach, z legendą i wskaźnikami dla działki. To mapa poglądowa z otwartych danych, nie mapa do celów
-  projektowych;
+  planami miejscowymi i planem ogólnym w ich kolorach, z legendą i wskaźnikami dla działki. Z `style="diagram"`
+  plan sytuacyjny ma styl schematu: jasną, oliwkową mapę koncepcyjną na plansze i prezentacje (stonowane zielenie
+  i szarości, pełne korony drzew, budynki obwiedzione ciemnoszarą linią 0,25 mm, pozostałe linie jasnoszare
+  0,13 mm, bez cieniowania, warstwic i kreskowania), we własnym pliku (`site-map-A3-1-1000-diagram.pdf`). To mapa
+  poglądowa z otwartych danych, nie mapa do celów projektowych;
 - eksportuje teren w rzeczywistej wielkości, w metrach, do Revita, Archicada, Blendera i FreeCAD-a (`site.ifc`,
   `site.dxf`, `site-plan.dxf`, `site.obj`, `terrain-points.csv`). To model do projektowania, więc nic w nim nie
   jest stylizowane: rzeczywiste wysokości, bez podniesionej zieleni i obniżonych ulic, drzewa w wymiarach ze

@@ -8,6 +8,10 @@ Pages:
   draft in preparation), drawn in the plans' colours with parcels, buildings and the plot on top, and a legend
   with the plans, the zones and the plot's limits.
 
+The site plan comes in two styles (STYLES): plan, the drawing above, and diagram, a light olive concept map for
+boards and presentations: muted greens and greys, solid tree crowns, thin light lines, no shading, no contours and
+no hatch. Zoning pages look the same in both.
+
 Pages are drawn at print resolution and written to a lossless PDF whose page size is the paper size, so a print
 at 100 % is true to scale.
 """
@@ -17,7 +21,7 @@ from __future__ import annotations
 import json
 import math
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -94,6 +98,74 @@ AREA_COLOURS = {("water", ""): WATER, ("landcover", "wood"): WOOD, ("landcover",
                 ("landcover", "wetland"): WETLAND, ("landcover", "sand"): SAND, ("park", ""): GRASS,
                 ("landuse", "cemetery"): CEMETERY, ("landuse", "pitch"): GRASS, ("landuse", "playground"): GRASS}
 WATERWAY_M = {"river": 8.0, "canal": 6.0, "stream": 2.0, "ditch": 1.0, "drain": 1.0}
+
+RGB = tuple[int, int, int]
+
+
+@dataclass(frozen=True)
+class Style:
+    """How the site plan looks: its colours (RGB), line weights on paper (mm) and what it draws."""
+
+    name: str
+    ground: RGB
+    carriageway: RGB
+    kerb: RGB
+    sidewalk: RGB
+    sidewalk_line: RGB
+    building: RGB
+    building_line: RGB
+    bridge: RGB
+    bridge_line: RGB
+    grass: RGB
+    medium: RGB
+    medium_line: RGB
+    wood: RGB
+    wetland: RGB
+    sand: RGB
+    cemetery: RGB
+    water: RGB
+    water_line: RGB
+    parcel: RGB
+    path: RGB
+    rail: RGB
+    tree_line: RGB
+    tree_fill: RGB
+    tree_alpha: float  # how much a crown covers what is under it: 1 hides it
+    tree_swatch: RGB  # the crown in the legend
+    line_mm: dict[str, float]
+    shading: bool = True  # hill shading
+    contours: bool = True
+    hatch: bool = True  # lines over shrubs; without them shrubs are a plain fill
+    tree_outlines: bool = True  # crown outlines and trunk dots; without them crowns are plain fills
+
+    @property
+    def area_colours(self) -> dict[tuple[str, str], RGB]:
+        return {("water", ""): self.water, ("landcover", "wood"): self.wood, ("landcover", "grass"): self.grass,
+                ("landcover", "wetland"): self.wetland, ("landcover", "sand"): self.sand, ("park", ""): self.grass,
+                ("landuse", "cemetery"): self.cemetery, ("landuse", "pitch"): self.grass,
+                ("landuse", "playground"): self.grass}
+
+
+PLAN = Style("plan", ground=GROUND, carriageway=CARRIAGEWAY, kerb=KERB, sidewalk=SIDEWALK,
+             sidewalk_line=SIDEWALK_LINE, building=BUILDING, building_line=BUILDING_LINE, bridge=BRIDGE,
+             bridge_line=BRIDGE_LINE, grass=GRASS, medium=MEDIUM, medium_line=MEDIUM_LINE, wood=WOOD,
+             wetland=WETLAND, sand=SAND, cemetery=CEMETERY, water=WATER, water_line=WATER_LINE, parcel=PARCEL,
+             path=PATH, rail=RAIL, tree_line=TREE_LINE, tree_fill=TREE_FILL, tree_alpha=TREE_FILL_ALPHA,
+             tree_swatch=(205, 225, 195), line_mm=LINE_MM)
+# A light olive concept map, after a reference an architect matched by hand in Archicad: colours taken from its
+# pixels, buildings outlined 0.25 mm in dark grey, every other line thin and light grey.
+DIAGRAM_LINE = (190, 190, 185)
+DIAGRAM = replace(
+    PLAN, name="diagram", ground=(252, 252, 250), sidewalk=(247, 247, 243), building=(243, 243, 237),
+    bridge=(237, 237, 231), grass=(201, 207, 171), medium=(195, 201, 165), wood=(177, 183, 153),
+    wetland=(205, 210, 190), sand=(236, 234, 221), cemetery=(212, 216, 196), water=(189, 195, 207),
+    water_line=(163, 171, 187), kerb=DIAGRAM_LINE, sidewalk_line=DIAGRAM_LINE, bridge_line=DIAGRAM_LINE,
+    parcel=DIAGRAM_LINE, medium_line=DIAGRAM_LINE, path=DIAGRAM_LINE, tree_fill=(153, 159, 117), tree_alpha=1.0,
+    tree_swatch=(153, 159, 117),
+    line_mm={**LINE_MM, "buildings": 0.25, "kerbs": 0.13, "bridges": 0.13, "sidewalks": 0.13, "parcels": 0.13,
+             "green_medium": 0.13, "trails": 0.13},
+    shading=False, contours=False, hatch=False, tree_outlines=False)
+STYLES = {"plan": PLAN, "diagram": DIAGRAM}
 
 
 # ----------------------------------------------------------------------------- sheet
@@ -356,7 +428,7 @@ def _hillshade(es: np.ndarray, ns: np.ndarray, heights: np.ndarray) -> np.ndarra
     return np.clip(nrm @ light, 0.0, 1.0) / light[2]  # 1.0 on flat ground
 
 
-def _terrain(c: Canvas, t: dict[str, np.ndarray], interval: float, shade: bool) -> None:
+def _terrain(c: Canvas, t: dict[str, np.ndarray], interval: float, shade: bool, contours: bool = True) -> None:
     es, ns, heights = t["es"], t["ns"], t["heights"].astype(np.float64)
     res_e = float(es[1] - es[0]) if len(es) > 1 else 1.0
     bbox = (float(es[0]) - res_e / 2, float(ns[0]) - res_e / 2, float(es[-1]) + res_e / 2, float(ns[-1]) + res_e / 2)
@@ -366,6 +438,8 @@ def _terrain(c: Canvas, t: dict[str, np.ndarray], interval: float, shade: bool) 
         layer = c.image(Image.fromarray(v, "L"), bbox, res_e).convert("RGB")
         c.img = ImageChops.multiply(c.img, layer)
         c.draw = ImageDraw.Draw(c.img)
+    if not contours:
+        return
     # generalise like a cartographer: about 1 mm on paper, so ditches and kerbs don't break contours into loops
     sigma_m = max(1.5, 1.0 * c.sheet.scale / 1000)
     smooth = ndimage.gaussian_filter(heights, sigma_m / res_e)[::-1].astype(np.float32)
@@ -513,50 +587,54 @@ def _label_mm(scale: int) -> float:
     return 1.8 if scale <= 1000 else 1.5 if scale <= 2500 else 1.3
 
 
-def plan_page(d: SiteData, sheet: Sheet) -> tuple[Image.Image, list[tuple[str, Any, str]], dict[str, Any]]:
-    c = Canvas(sheet, GROUND)
+def plan_page(d: SiteData, sheet: Sheet, style: Style = PLAN
+              ) -> tuple[Image.Image, list[tuple[str, Any, str]], dict[str, Any]]:
+    st, lw = style, style.line_mm
+    c = Canvas(sheet, st.ground)
     # land cover that is no greenery (water, sand, cemeteries, pitches) from OpenStreetMap; greenery from both
     # OpenStreetMap and BDOT10k, by level
     green_layers = set(green_shapes.OSM_GREEN)
     for a in sorted(d.cover.get("areas", []), key=lambda a: a["layer"] == "water"):
         key = (a["layer"], a["class"])
-        colour = AREA_COLOURS.get(key) or AREA_COLOURS.get((a["layer"], ""))
+        colour = st.area_colours.get(key) or st.area_colours.get((a["layer"], ""))
         if colour and a.get("brunnel") != "tunnel" and (key not in green_layers or a["layer"] == "park"):
             c.fill(a["rings"], colour)
     levels = green_shapes.green_areas(d.greenery, d.cover)
-    c.fill_shape(levels["low"], GRASS)
-    c.fill_shape(levels["high"], WOOD)
-    c.fill_shape(levels["medium"], MEDIUM)
+    c.fill_shape(levels["low"], st.grass)
+    c.fill_shape(levels["high"], st.wood)
+    c.fill_shape(levels["medium"], st.medium)
     for a in d.cover.get("areas", []):  # water over everything
         if a["layer"] == "water" and a.get("brunnel") != "tunnel":
-            c.fill(a["rings"], WATER)
+            c.fill(a["rings"], st.water)
     for w in d.cover.get("waterways", []):
         if w.get("brunnel") != "tunnel":
-            c.line(w["line"], WATER_LINE, max(0.2, WATERWAY_M.get(w["class"], 1.0) * 1000 / sheet.scale))
+            c.line(w["line"], st.water_line, max(0.2, WATERWAY_M.get(w["class"], 1.0) * 1000 / sheet.scale))
     heights = d.terrain["heights"]
     relief = float(heights.max() - heights.min())
     interval = contour_interval(sheet.scale, relief)
-    _terrain(c, d.terrain, interval, shade=True)
-    c.hatch(levels["medium"], MEDIUM_LINE, HATCH_MM, LINE_MM["green_medium"])
-    c.stroke(_outlines(levels["medium"]), MEDIUM_LINE, LINE_MM["green_medium"])
+    if st.shading or st.contours:
+        _terrain(c, d.terrain, interval, shade=st.shading, contours=st.contours)
+    if st.hatch:
+        c.hatch(levels["medium"], st.medium_line, HATCH_MM, lw["green_medium"])
+    c.stroke(_outlines(levels["medium"]), st.medium_line, lw["green_medium"])
     footprints = shapely.union_all([Polygon(b["footprint"], [h for h in b.get("holes", []) if len(h) >= 4])
                                     .buffer(0) for b in d.buildings if len(b["footprint"]) >= 4]) \
         if d.buildings else Polygon()
     green = shapely.union_all([g for g in levels.values() if not g.is_empty]) \
         if any(not g.is_empty for g in levels.values()) else Polygon()
     walks = road_shapes.sidewalks(d.roads, d.land, d.street_land, green, footprints)
-    c.fill_shape(walks, SIDEWALK)
+    c.fill_shape(walks, st.sidewalk)
 
     def ways_paths_rails(roads: list[dict[str, Any]], within: Any = None) -> tuple[Any, list, list]:
         ways = road_shapes.carriageways(roads, private=True)
         if within is not None:  # a deck's ways end square with it
             ways = ways.intersection(within)
-        c.fill_shape(ways, CARRIAGEWAY)
-        c.stroke(_outlines(ways), KERB, LINE_MM["kerbs"])
+        c.fill_shape(ways, st.carriageway)
+        c.stroke(_outlines(ways), st.kerb, lw["kerbs"])
         paths = road_shapes.trails(roads, bridges=False)
-        c.stroke(paths, PATH, LINE_MM["trails"], dash_mm=(1.1, 0.7))
+        c.stroke(paths, st.path, lw["trails"], dash_mm=(1.1, 0.7))
         rails = road_shapes.path_lines(roads, "rail", bridges=False)
-        c.stroke(rails, RAIL, LINE_MM["tracks"])
+        c.stroke(rails, st.rail, lw["tracks"])
         return ways, paths, rails
 
     # what runs on the ground first, then each level of bridges over it: a deck with dark edges, square at the
@@ -564,30 +642,33 @@ def plan_page(d: SiteData, sheet: Sheet) -> tuple[Image.Image, list[tuple[str, A
     ways, paths, rails = ways_paths_rails(d.roads)
     if not walks.is_empty:  # a sidewalk's edges, where it meets no kerb and no wall
         keep_off = ways.union(footprints).buffer(0.1 * sheet.scale / 1000)
-        c.stroke(_outlines(walks, keep_off), SIDEWALK_LINE, LINE_MM["sidewalks"])
+        c.stroke(_outlines(walks, keep_off), st.sidewalk_line, lw["sidewalks"])
     decks = bridge_shapes.outlines(d.roads)
     for layer, deck in decks:
         on = [r for r in d.roads if bridge_shapes.is_bridge(r) and bridge_shapes.layer_of(r) == layer]
-        c.fill_shape(deck, BRIDGE)
-        c.stroke(_outlines(deck), BRIDGE_LINE, LINE_MM["bridges"])
+        c.fill_shape(deck, st.bridge)
+        c.stroke(_outlines(deck), st.bridge_line, lw["bridges"])
         w, p, rl = ways_paths_rails([dict(r, brunnel="") for r in on], within=deck)
         ways, paths, rails = ways.union(w), paths + p, rails + rl
-    c.stroke([r for p in d.land for poly in p["polygons"] for r in poly], PARCEL, LINE_MM["parcels"], closed=True)
+    c.stroke([r for p in d.land for poly in p["polygons"] for r in poly], st.parcel, lw["parcels"], closed=True)
     for b in d.buildings:
-        c.fill([b["footprint"]] + b.get("holes", []), BUILDING)
-    c.stroke([r for b in d.buildings for r in [b["footprint"]] + b.get("holes", [])], BUILDING_LINE,
-             LINE_MM["buildings"], closed=True)
+        c.fill([b["footprint"]] + b.get("holes", []), st.building)
+    c.stroke([r for b in d.buildings for r in [b["footprint"]] + b.get("holes", [])], st.building_line,
+             lw["buildings"], closed=True)
     trees = d.trees or []
     if trees:
         crowns = shapely.union_all([shapely.Point(t["crown_e"], t["crown_n"]).buffer(t["crown_r"], quad_segs=8)
                                     for t in trees if t.get("crown_r", 0) > 0])
-        c.tint(crowns, TREE_FILL, TREE_FILL_ALPHA)
-        c.stroke([np.asarray(shapely.Point(t["crown_e"], t["crown_n"]).buffer(t["crown_r"], quad_segs=8)
-                             .exterior.coords) for t in trees if t.get("crown_r", 0) > 0], TREE_LINE,
-                 LINE_MM["trees"])
-        trunk = max(0.4 * sheet.scale / 1000, 0.25)  # a dot about 0.8 mm across on paper
-        c.fill_shape(shapely.union_all([shapely.Point(t["e"], t["n"]).buffer(trunk, quad_segs=4) for t in trees]),
-                     TREE_LINE)
+        if st.tree_outlines:
+            c.tint(crowns, st.tree_fill, st.tree_alpha)
+            c.stroke([np.asarray(shapely.Point(t["crown_e"], t["crown_n"]).buffer(t["crown_r"], quad_segs=8)
+                                 .exterior.coords) for t in trees if t.get("crown_r", 0) > 0], st.tree_line,
+                     lw["trees"])
+            trunk = max(0.4 * sheet.scale / 1000, 0.25)  # a dot about 0.8 mm across on paper
+            c.fill_shape(shapely.union_all([shapely.Point(t["e"], t["n"]).buffer(trunk, quad_segs=4)
+                                            for t in trees]), st.tree_line)
+        else:
+            c.fill_shape(crowns, st.tree_fill)
     _draw_plot(c, d)
     _parcel_labels(c, d.land, d.plot.get("id") if d.plot else None, _label_mm(sheet.scale))
     _grid(c)
@@ -597,31 +678,33 @@ def plan_page(d: SiteData, sheet: Sheet) -> tuple[Image.Image, list[tuple[str, A
         legend.append(("outline", PLOT, tr("map.plot", number=d.plot.get("number", ""),
                                            precinct=precinct(d.plot.get("region")))))
     if d.land:
-        legend.append(("outline", PARCEL, tr("map.parcels")))
+        legend.append(("outline", st.parcel, tr("map.parcels")))
     if d.buildings:
-        legend.append(("building", BUILDING, tr("map.buildings")))
+        legend.append(("building", st.building, tr("map.buildings")))
     if not ways.is_empty:
         legend.append(("road", None, tr("map.carriageways")))
     if not walks.is_empty:
-        legend.append(("sidewalk", SIDEWALK, tr("map.sidewalks")))
+        legend.append(("sidewalk", st.sidewalk, tr("map.sidewalks")))
     if decks:
         legend.append(("bridge", None, tr("map.bridges")))
     if paths:
-        legend.append(("dash", PATH, tr("map.trails")))
+        legend.append(("dash", st.path, tr("map.trails")))
     if rails:
-        legend.append(("rail", RAIL, tr("map.rails")))
+        legend.append(("rail", st.rail, tr("map.rails")))
     if trees:
-        legend.append(("tree", TREE_LINE, tr("map.trees")))
+        legend.append(("tree", st.tree_line, tr("map.trees")))
     if not levels["high"].is_empty:
-        legend.append(("fill", WOOD, tr("map.green_high")))
+        legend.append(("fill", st.wood, tr("map.green_high")))
     if not levels["medium"].is_empty:
-        legend.append(("hatch", MEDIUM_LINE, tr("map.green_medium")))
+        legend.append(("hatch", st.medium_line, tr("map.green_medium")) if st.hatch
+                      else ("fill", st.medium, tr("map.green_medium")))
     if not levels["low"].is_empty:
-        legend.append(("fill", GRASS, tr("map.green")))
+        legend.append(("fill", st.grass, tr("map.green")))
     classes = {(a["layer"], a["class"]) for a in d.cover.get("areas", [])}
     if any(k[0] == "water" for k in classes) or d.cover.get("waterways"):
-        legend.append(("fill", WATER, tr("map.water")))
-    legend.append(("line", CONTOUR_INDEX, tr("map.contours", step=float(interval), index=float(interval * 5))))
+        legend.append(("fill", st.water, tr("map.water")))
+    if st.contours:
+        legend.append(("line", CONTOUR_INDEX, tr("map.contours", step=float(interval), index=float(interval * 5))))
     info = {"contour_interval_m": interval}
     return c.img, legend, info
 
@@ -721,49 +804,54 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font: Any, width: float) -> list
     return lines
 
 
-def _swatch(draw: ImageDraw.ImageDraw, kind: str, colour: Any, box: tuple[float, float, float, float], mm: float
-            ) -> None:
+def _swatch(draw: ImageDraw.ImageDraw, kind: str, colour: Any, box: tuple[float, float, float, float], mm: float,
+            style: Style = PLAN) -> None:
+    st, lw = style, style.line_mm
     x0, y0, x1, y1 = box
     ym = (y0 + y1) / 2
     w = max(1, int(round(0.3 * mm)))
     if kind == "fill":
         draw.rectangle(box, fill=colour, outline=(120, 120, 120), width=max(1, int(0.1 * mm)))
     elif kind == "building":
-        draw.rectangle(box, fill=colour, outline=BUILDING_LINE, width=max(1, int(round(LINE_MM["buildings"] * mm))))
+        draw.rectangle(box, fill=colour, outline=st.building_line, width=max(1, int(round(lw["buildings"] * mm))))
     elif kind == "sidewalk":
-        draw.rectangle(box, fill=colour, outline=SIDEWALK_LINE, width=max(1, int(round(LINE_MM["sidewalks"] * mm))))
+        draw.rectangle(box, fill=colour, outline=st.sidewalk_line, width=max(1, int(round(lw["sidewalks"] * mm))))
     elif kind == "hatch":
-        draw.rectangle(box, fill=MEDIUM, outline=colour, width=max(1, int(round(LINE_MM["green_medium"] * mm))))
+        draw.rectangle(box, fill=st.medium, outline=colour, width=max(1, int(round(lw["green_medium"] * mm))))
         h, k = y1 - y0, -(y1 - y0)
         while k < x1 - x0:  # lines at 45 degrees, x = x0 + k + t * h, y = y1 - t * h, kept inside the box
             t0, t1 = max(0.0, -k / h), min(1.0, (x1 - x0 - k) / h)
             if t1 > t0:
                 draw.line([(x0 + k + t0 * h, y1 - t0 * h), (x0 + k + t1 * h, y1 - t1 * h)], fill=colour,
-                          width=max(1, int(round(LINE_MM["green_medium"] * mm))))
+                          width=max(1, int(round(lw["green_medium"] * mm))))
             k += HATCH_MM * mm
     elif kind == "tree":
         r = (y1 - y0) / 2
         cx = x0 + r + 0.5 * mm
-        draw.ellipse((cx - r, ym - r, cx + r, ym + r), fill=(205, 225, 195), outline=colour,
-                     width=max(1, int(round(LINE_MM["trees"] * mm))))
-        draw.ellipse((cx - 0.4 * mm, ym - 0.4 * mm, cx + 0.4 * mm, ym + 0.4 * mm), fill=colour)
+        if st.tree_outlines:
+            draw.ellipse((cx - r, ym - r, cx + r, ym + r), fill=st.tree_swatch, outline=colour,
+                         width=max(1, int(round(lw["trees"] * mm))))
+            draw.ellipse((cx - 0.4 * mm, ym - 0.4 * mm, cx + 0.4 * mm, ym + 0.4 * mm), fill=colour)
+        else:
+            draw.ellipse((cx - r, ym - r, cx + r, ym + r), fill=st.tree_swatch)
     elif kind == "outline":
         draw.rectangle(box, outline=colour, width=max(1, int(0.45 * mm)))
     elif kind == "road":
-        draw.rectangle(box, fill=CARRIAGEWAY, outline=KERB, width=max(1, int(round(LINE_MM["kerbs"] * mm))))
+        draw.rectangle(box, fill=st.carriageway, outline=st.kerb, width=max(1, int(round(lw["kerbs"] * mm))))
     elif kind == "bridge":
         h = (y1 - y0) * 0.3
-        draw.rectangle(box, fill=BRIDGE)
-        draw.rectangle((x0, ym - h, x1, ym + h), fill=CARRIAGEWAY)
+        draw.rectangle(box, fill=st.bridge)
+        draw.rectangle((x0, ym - h, x1, ym + h), fill=st.carriageway)
         for y in (y0, y1):
-            draw.line([(x0, y), (x1, y)], fill=BRIDGE_LINE, width=max(1, int(0.3 * mm)))
+            draw.line([(x0, y), (x1, y)], fill=st.bridge_line,
+                      width=max(1, int(0.3 * mm * lw["bridges"] / LINE_MM["bridges"])))
     elif kind == "dash":
         x = x0
         while x < x1:
             draw.line([(x, ym), (min(x + 1.1 * mm, x1), ym)], fill=colour, width=w)
             x += 1.8 * mm
     elif kind == "rail":
-        draw.line([(x0, ym), (x1, ym)], fill=colour, width=max(1, int(round(LINE_MM["tracks"] * mm))))
+        draw.line([(x0, ym), (x1, ym)], fill=colour, width=max(1, int(round(lw["tracks"] * mm))))
     else:
         draw.line([(x0, ym), (x1, ym)], fill=colour, width=w)
 
@@ -792,7 +880,7 @@ def _north(draw: ImageDraw.ImageDraw, x: float, y: float, size: float, font: Any
 
 
 def compose(sheet: Sheet, map_img: Image.Image, title: str, d: SiteData, legend: list[tuple[str, Any, str]],
-            notes: list[str]) -> Image.Image:
+            notes: list[str], style: Style = PLAN) -> Image.Image:
     mm = sheet.px_mm
     W, H = int(round(sheet.w_mm * mm)), int(round(sheet.h_mm * mm))
     page = Image.new("RGB", (W, H), (255, 255, 255))
@@ -838,7 +926,7 @@ def compose(sheet: Sheet, map_img: Image.Image, title: str, d: SiteData, legend:
     for i, (kind, colour, text) in enumerate(legend):
         cx = col_b + (i // per_col) * col_w if per_col else col_b
         cy = y + (i % per_col) * (sh + 1.3 * mm) if per_col else y
-        _swatch(draw, kind, colour, (cx, cy, cx + sw, cy + sh), mm)
+        _swatch(draw, kind, colour, (cx, cy, cx + sw, cy + sh), mm, style)
         label = text
         while draw.textlength(label, font=f_text) > col_w - sw - 3 * mm and len(label) > 4:
             label = label[:-2].rstrip() + "…"
@@ -916,19 +1004,21 @@ def write_pdf(pages: list[Image.Image], path: Path, dpi: float) -> None:
     tmp.replace(path)
 
 
-def sheet_stem(paper: str, scale: int) -> str:
-    """File name of a sheet without extension, e.g. site-map-A3-1-2000."""
-    return f"site-map-{paper}-1-{scale}"
+def sheet_stem(paper: str, scale: int, style: str = "plan") -> str:
+    """File name of a sheet without extension, e.g. site-map-A3-1-2000, or site-map-A3-1-2000-diagram."""
+    return f"site-map-{paper}-1-{scale}" + ("" if style == "plan" else f"-{style}")
 
 
-def make_site_map(job_id: str, scale: int | None = None, paper: str = "A3", pages: list[str] | None = None
-                  ) -> ToolOutput:
+def make_site_map(job_id: str, scale: int | None = None, paper: str = "A3", pages: list[str] | None = None,
+                  style: str = "plan") -> ToolOutput:
     from .tools import GIS_DIR, terrain_stale, zoning_summary
 
     pages = list(pages or PAGES)
     bad = [p for p in pages if p not in PAGES]
     if bad:
         raise ArchiError(f"Unknown page(s) {', '.join(bad)}. Use any of: {', '.join(PAGES)}.")
+    if style not in STYLES:
+        raise ArchiError(f"Unknown style '{style}'. Use one of: {', '.join(STYLES)}.")
     d = load(job_dir(job_id) / GIS_DIR)
     sheet = choose_sheet(tuple(d.meta["bbox"]), paper, scale, _focus(d))
     stale = terrain_stale(job_dir(job_id) / GIS_DIR)
@@ -940,9 +1030,9 @@ def make_site_map(job_id: str, scale: int | None = None, paper: str = "A3", page
     rendered: list[tuple[str, str, Image.Image]] = []
     info: dict[str, Any] = {}
     if "plan" in pages:
-        img, legend, info = plan_page(d, sheet)
+        img, legend, info = plan_page(d, sheet, STYLES[style])
         title = tr("map.title_plan")
-        rendered.append(("plan", title, compose(sheet, img, title, d, legend, [])))
+        rendered.append(("plan", title, compose(sheet, img, title, d, legend, [], STYLES[style])))
     if "zoning" in pages:
         kinds = [k for k in ZONING_KINDS if d.zoning and k in d.zoning.get("layers", {})]
         if d.zoning is None:
@@ -958,10 +1048,10 @@ def make_site_map(job_id: str, scale: int | None = None, paper: str = "A3", page
 
     out = job_dir(job_id) / MAP_DIR
     out.mkdir(parents=True, exist_ok=True)
-    # each sheet keeps its own files, so drawing another paper or scale never overwrites the last one;
-    # drawing the same sheet again replaces it, pages and all
-    stem = sheet_stem(paper, sheet.scale)
-    for old in [*out.glob(f"{stem}.pdf"), *out.glob(f"{stem}-*.png")]:
+    # each sheet keeps its own files, so drawing another paper, scale or style never overwrites the last one;
+    # drawing the same sheet again replaces it, pages and all (its previews are <stem>-<page number>-<name>.png)
+    stem = sheet_stem(paper, sheet.scale, style)
+    for old in [*out.glob(f"{stem}.pdf"), *out.glob(f"{stem}-[0-9]*.png")]:
         old.unlink()
     pdf = out / f"{stem}.pdf"
     write_pdf([r[2] for r in rendered], pdf, sheet.dpi)
@@ -978,6 +1068,7 @@ def make_site_map(job_id: str, scale: int | None = None, paper: str = "A3", page
         "pages": previews,
         "scale": sheet.scale,
         "paper": paper,
+        "style": style,
         "orientation": sheet.orientation,
         "dpi": sheet.dpi,
         "cropped": sheet.cropped,

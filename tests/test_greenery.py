@@ -17,48 +17,7 @@ from archi_print_prep.site import roads as road_shapes
 from archi_print_prep.site.geo import from_2180
 from archi_print_prep.render import mesh_to_manifold
 from archi_print_prep.site.tools import build_site, export_site_model
-from fixtures.make_site import E0, N0, _box, write_site
-
-TREE_H, TREE_R, TREE_BASE = 12.0, 3.0, 3.0  # metres: height, crown radius, crown base above the ground
-OPEN = (E0 - 30.0, N0 + 40.0)  # open ground
-ON_ROAD = (E0 + 20.0, N0 - 10.0)  # in ul. Testowa's carriageway
-AT_EDGE = (E0 + 59.7, N0 + 40.0)  # 30 cm from the area's east edge
-SHRUBS = _box(E0 - 55, N0 + 5, 10, 10)
-
-
-def _crown(e: float, n: float, ground: float) -> tuple[np.ndarray, np.ndarray]:
-    import trimesh
-
-    ball = trimesh.creation.icosphere(subdivisions=2, radius=1.0)
-    v = ball.vertices * [TREE_R, TREE_R, (TREE_H - TREE_BASE) / 2]
-    v += [e, n, ground + (TREE_H + TREE_BASE) / 2]
-    return v, np.asarray(ball.faces, dtype=np.int32)
-
-
-def write_green_site(job_dir):
-    """The synthetic site with three scanned trees, a patch of shrubs and BDOT10k street land."""
-    gis = write_site(job_dir)
-    t = np.load(gis / "terrain.npz")
-    records, verts, faces = [], [], []
-    for k, (e, n) in enumerate((OPEN, ON_ROAD, AT_EDGE)):
-        i, j = np.argmin(abs(t["ns"] - n)), np.argmin(abs(t["es"] - e))
-        ground = float(t["heights"][i, j])
-        v, f = _crown(e, n, ground)
-        verts.append(v)
-        faces.append(f)
-        records.append({"id": f"1465-N-34-139-A-c-1-3-2-{k}", "e": e, "n": n, "ground": ground, "height": TREE_H,
-                        "trunk_d": 0.3, "crown_e": e, "crown_n": n, "crown_r": TREE_R,
-                        "crown_base": ground + TREE_BASE, "crown_top": ground + TREE_H, "scanned": "2023-05-01"})
-    np.savez_compressed(gis / "trees.npz", crown_at=np.r_[0, np.cumsum([len(v) for v in verts])],
-                        face_at=np.r_[0, np.cumsum([len(f) for f in faces])], crown_v=np.vstack(verts),
-                        crown_f=np.vstack(faces))
-    (gis / "trees.json").write_text(json.dumps(records), encoding="utf-8")
-    (gis / "greenery.json").write_text(json.dumps({"high": [], "medium": [[SHRUBS + [SHRUBS[0]]]], "low": []}),
-                                       encoding="utf-8")
-    site = json.loads((gis / "site.json").read_text(encoding="utf-8"))
-    site["layers"] += ["greenery", "trees"]
-    (gis / "site.json").write_text(json.dumps(site), encoding="utf-8")
-    return gis
+from fixtures.make_site import E0, N0, OPEN, SHRUBS, TREE_H, TREE_R, _box, write_green_site
 
 
 @pytest.fixture(scope="module")

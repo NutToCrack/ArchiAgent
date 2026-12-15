@@ -163,6 +163,13 @@ is orientation, not a legal opinion.
 A3, 200 dpi on A2 and 120-150 dpi on A1 and A0. Contours are smoothed by about 1 mm on paper, so ditches and kerbs
 don't break them into loops; every fifth is thicker. Grid crosses are labelled X (north) and Y (east) in Polish,
 N and E in English. The map is an overview from open data, not a map for design purposes.
+
+`style: "diagram"` draws the site plan as a light olive concept map (colours taken from a reference an architect
+matched by hand in Archicad): ground 252,252,250, buildings 243,243,237 outlined 0.25 mm in 72,72,72, lawns
+201,207,171, shrubs 195,201,165 as a plain fill, woods 177,183,153, solid tree crowns 153,159,117, water
+189,195,207, and kerbs, sidewalk and bridge edges, parcels, shrub outlines and paths 0.13 mm in 190,190,185. No hill
+shading, contours or hatch; `contour_interval_m` is still reported. The plot (red, 0.50 mm), the grid and the
+zoning pages are the same in both styles.
 - Contour and exact terrain in dense blocks can keep a few mm² of thin area at sharp building corners and along tile
   seams; `check_printability` marks them red.
 

@@ -103,6 +103,10 @@ tools do the work:
   - **Zoning:** one page per plan kind found over the area (local plans, general plan or its draft), in the
     plans' own colours, with parcels and buildings on top. The legend lists the plans with their resolutions,
     the zones present, and the plot's limits.
+  - **Diagram style:** `style="diagram"` draws the site plan as a light olive concept map for boards and
+    presentations: muted greens and greys, solid tree crowns, buildings outlined 0.25 mm in dark grey, every other
+    line 0.13 mm in light grey, and no hill shading, contours or hatch. It goes to its own file
+    (`site-map-A3-1-1000-diagram.pdf`), beside the plan.
 
   It's an overview from open data, not a map for design purposes (mapa do celów projektowych).
 

@@ -96,6 +96,10 @@ files, so earlier sheets stay; no need to copy them aside:
   sidewalks, trees and index contours 0.18, parcels and contours 0.13 mm);
 - `zoning`: one page per plan kind over the area (local plans, general plan or its draft), in the plans' colours.
 
+For a light concept or diagram look for a board or a presentation ("styl schematu", "jak diagram", "koncepcja"),
+pass `style: "diagram"`: muted olive greens and greys, solid tree crowns, thin light lines, no shading, contours or
+hatch. It writes `site-map-<paper>-1-<scale>-diagram.pdf`, so the plan style drawn before stays.
+
 Look at every preview before describing it. The scale is the largest standard one that fits the sheet (`paper`,
 default A3); a scale the user asks for that doesn't fit shows the part around the plot (`cropped`). Say the map is
 an overview from open data, not a map for design purposes (mapa do celów projektowych).

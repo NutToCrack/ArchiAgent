@@ -605,6 +605,7 @@ class SiteMapOut(BaseModel):
     pages: list[MapPage]
     scale: int
     paper: str
+    style: str = "plan"
     orientation: str
     dpi: int
     cropped: bool = Field(description="True when the area did not fit and the map shows the part around the plot")
@@ -624,17 +625,23 @@ async def make_site_map(
     pages: Annotated[list[Literal["plan", "zoning"]] | None, Field(description=(
         "plan: site plan with terrain, parcels and numbers, roads, buildings; zoning: one page per plan kind found "
         "(local plans, general plan adopted or draft). Default: both"))] = None,
+    style: Annotated[Literal["plan", "diagram"], Field(description=(
+        "Look of the site plan. plan: a site plan drawing (hill shading, contours, hatched shrubs, dark kerbs "
+        "and parcels). diagram: a light olive concept map for boards and presentations (muted greens and greys, "
+        "solid tree crowns, thin light lines, no shading or contours). Zoning pages look the same in both"))
+    ] = "plan",
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, SiteMapOut]:
     """Draws the site as a map to scale from the job's 00-gis data: a site plan (terrain shading and contours,
     every parcel with its number, street space and carriageways, buildings, green areas and water, the plot)
     and zoning pages in the plans' colours with a legend and the plot's limits. Writes
-    site-map-<paper>-1-<scale>.pdf and PNG previews into the job's map/ folder; other sheets drawn before stay.
-    Runs offline."""
+    site-map-<paper>-1-<scale>.pdf (site-map-<paper>-1-<scale>-diagram.pdf with style "diagram") and PNG
+    previews into the job's map/ folder; other sheets and styles drawn before stay. Use style "diagram" when the
+    user wants a light concept or diagram look for a board or a presentation. Runs offline."""
     from .site.sitemap import make_site_map as fn
 
-    return await _run("make_site_map", {"job_id": job_id, "scale": scale, "paper": paper, "pages": pages}, fn,
-                      SiteMapOut, ctx)
+    return await _run("make_site_map", {"job_id": job_id, "scale": scale, "paper": paper, "pages": pages,
+                                        "style": style}, fn, SiteMapOut, ctx)
 
 
 class ExportSiteOut(BaseModel):

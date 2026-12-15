@@ -12,11 +12,11 @@ import pytest
 from PIL import Image
 from shapely.geometry import box
 
-from archi_print_prep.config import Deadline
+from archi_print_prep.config import ArchiError, Deadline
 from archi_print_prep.site import build, greenery, osm, roads, services, sitemap, zoning
 from archi_print_prep.site.geo import from_2180
 from archi_print_prep.site.tools import build_site, fetch_site_data
-from fixtures.make_site import E0, N0, write_site
+from fixtures.make_site import E0, N0, OPEN, write_green_site, write_site
 
 
 # ----------------------------------------------------------------------------- vector tiles
@@ -364,6 +364,64 @@ def test_site_map_without_zoning(jobs):
     (gis / "zoning").rmdir()
     out = sitemap.make_site_map(job)
     assert [p["name"] for p in out.data["pages"]] == ["plan"] and out.data["issues"]
+
+
+
+# ----------------------------------------------------------------------------- the diagram style
+
+
+@pytest.fixture(scope="module")
+def diagram_job(jobs):
+    job = "site-synthetic-diagram-0000"
+    write_green_site(jobs / job)
+    return job
+
+
+def _plan_image(jobs, job, style):
+    d = sitemap.load(jobs / job / "00-gis")
+    sheet = sitemap.choose_sheet(tuple(d.meta["bbox"]), "A3", 500, sitemap._focus(d))
+    img, legend, info = sitemap.plan_page(d, sheet, sitemap.STYLES[style])
+    return np.asarray(img).astype(int), sitemap.Canvas(sheet, (0, 0, 0)), legend, info
+
+
+def _around(a, canvas, e, n, r=0):
+    """The pixels within r of a point, as rows of RGB."""
+    (u, v), = canvas.px([[e, n]])
+    return a[int(v) - r:int(v) + r + 1, int(u) - r:int(u) + r + 1].reshape(-1, 3)
+
+
+SLOPES = ((E0 - 35, N0 + 5), (E0 - 5, N0 + 5), (E0 - 25, N0 + 35), (E0 + 2, N0 + 45))  # bare ground on the hill
+
+
+def test_diagram_style_is_light_and_flat(jobs, diagram_job):
+    a, c, legend, info = _plan_image(jobs, diagram_job, "diagram")
+    assert np.abs(_around(a, c, E0 - 9, N0 + 26, 3) - (243, 243, 237)).max() <= 2  # inside the tower
+    assert np.abs(_around(a, c, *OPEN, 3) - (153, 159, 117)).max() <= 2  # a tree's crown, a solid fill
+    for e, n in SLOPES:  # one colour: no hill shading, no contours
+        assert (_around(a, c, e, n, 4) == (252, 252, 250)).all(), (e, n)
+    kinds = {k for k, _, _ in legend}
+    assert "hatch" not in kinds and "line" not in kinds  # shrubs a plain fill, no contours in the legend
+    assert {"tree", "building", "fill"} <= kinds
+    assert info["contour_interval_m"] > 0
+    p, c, legend, _ = _plan_image(jobs, diagram_job, "plan")  # the plan shades the same slopes
+    assert any((_around(p, c, e, n, 4) != sitemap.GROUND).any() for e, n in SLOPES)
+    assert {"hatch", "line"} <= {k for k, _, _ in legend}
+
+
+def test_each_style_keeps_its_own_files(jobs, diagram_job):
+    plan = sitemap.make_site_map(diagram_job, scale=1000, paper="A4", pages=["plan"]).data
+    diagram = sitemap.make_site_map(diagram_job, scale=1000, paper="A4", pages=["plan"], style="diagram").data
+    assert plan["pdf"].endswith("map/site-map-A4-1-1000.pdf") and plan["style"] == "plan"
+    assert diagram["pdf"].endswith("map/site-map-A4-1-1000-diagram.pdf") and diagram["style"] == "diagram"
+    sitemap.make_site_map(diagram_job, scale=1000, paper="A4", pages=["plan"])  # the plan again keeps the diagram
+    assert sorted(f.name for f in (jobs / diagram_job / sitemap.MAP_DIR).iterdir()) == [
+        "site-map-A4-1-1000-1-plan.png", "site-map-A4-1-1000-diagram-1-plan.png", "site-map-A4-1-1000-diagram.pdf",
+        "site-map-A4-1-1000.pdf"]
+
+
+def test_an_unknown_style_is_refused(diagram_job):
+    with pytest.raises(ArchiError, match="plan, diagram"):
+        sitemap.make_site_map(diagram_job, style="sketch")
 
 
 # ----------------------------------------------------------------------------- fetch
