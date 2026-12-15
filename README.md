@@ -71,7 +71,14 @@ tools do the work:
   body of water is flat, at the 10th percentile of the ground inside its outline, and its outline is a hard edge
   with the bank's real height just outside (a stream falling more than 5 m inside one outline is left as the
   model has it). Buildings are extrusions;
-  trees have their scanned crown on an estimated trunk. It writes:
+  trees have their scanned crown on an estimated trunk. Bridges come with their parts as solids on layers of
+  their own: deck, sidewalks, railings, piers, abutments and, by type, pylons, cables, arch ribs or truss members
+  (beam, arch, truss, cable-stayed, suspension). Open data does not give a bridge's structure, so each starts as a
+  beam with the usual sidewalks and railings, every guess marked, and `00-gis/bridges.json` holds its parameters:
+  correct them there (the type, the pylons' positions and heights) after looking at the orthophoto or photos, and
+  the next export uses them; a new fetch keeps the file. The print model keeps the plain deck and says which
+  bridges' pylons and cables it leaves out. Archi does not use Google imagery, and Claude does not fetch or analyse
+  it for Archi. It writes:
 
   | File | Contents | Opens in |
   |---|---|---|

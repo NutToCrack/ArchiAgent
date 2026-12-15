@@ -65,6 +65,13 @@ SOURCES = {
                         "BDOT10k carriageways (OT_SKJZ_L) where they match",
               "url": "https://openfreemap.org; https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
               "licence": "OpenStreetMap: (c) OpenStreetMap contributors, ODbL; BDOT10k: free for any use"},
+    "bridge_details": {"source": "Archi's parametric bridge templates (beam, arch, truss, cable-stayed, suspension). "
+                                 "Parameters: width and use from OpenStreetMap, deck heights from GUGiK NMPT, the rest "
+                                 "defaults, marked as guessed in bridges.json; a person may correct them from GUGiK "
+                                 "orthophoto or Mapillary photos (CC BY-SA 4.0, read, not copied into the model)",
+                       "url": "https://openfreemap.org; https://www.geoportal.gov.pl; https://www.mapillary.com",
+                       "licence": "OpenStreetMap: ODbL; GUGiK: free for any use; Mapillary photos: CC BY-SA 4.0 "
+                                  "(attribution)"},
     "deck_heights": {"source": "GUGiK NMPT, the surface model with bridge decks (WCS), sampled along bridge lines",
                      "url": NMPT_WCS_URL, "licence": "Free for any use"},
     "roads_bdot10k": {"source": "GUGiK BDOT10k carriageways (OT_SKJZ_L), with measured surface widths",

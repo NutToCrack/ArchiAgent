@@ -59,6 +59,7 @@ from shapely.ops import polylabel
 from .. import mfx
 from ..config import ArchiError, env_limits
 from ..i18n import tr
+from . import bridge_parts as bridge_detail
 from . import bridges as bridge_shapes
 from . import greenery as green_shapes
 from . import roads as road_shapes
@@ -83,6 +84,10 @@ SPOT_STEPS_M = (10.0, 20.0, 25.0, 50.0, 100.0)  # spot heights on a grid at the 
 SPOT_MAX = 150
 SPOT_TEXT_M = 0.8
 SPOT_MARK_M = 0.15  # the radius of a spot height's dot
+PART_TYPES = {"bridge_sidewalks": "BridgeSidewalk", "bridge_railings": "BridgeRailing", "piers": "Pier",
+              "pylons": "Pylon", "cables": "Cable", "superstructure": "BridgeStructure"}
+OBJ_PART = {"bridge_sidewalks": "walkway", "bridge_railings": "railing", "piers": "pier", "pylons": "pylon",
+            "cables": "cable", "superstructure": "structure"}  # OBJ group names; the decks' are bridge_N
 ABUTMENT_INTO_M = 0.3  # an abutment's foot lies this far below the lowest ground under it
 WATER_PERCENTILE = 10  # a body of water's level: this percentile of the ground inside its outline
 WATER_SPREAD_M = 5.0  # ground inside an outline spreading more than this (5th to 95th percentile) isn't still water
@@ -113,7 +118,9 @@ LAYERS_3D = {"terrain": (8, None), "roads": (250, None), "tracks": (8, None), "c
              "parking": (251, None), "squares": (254, None), "footpaths": (31, None), "sidewalks": (9, None),
              "water": (150, None), "recreation": (72, None), "green_medium": (3, None), "woods": (94, None),
              "green_low": (83, None), "trees": (94, None), "buildings": (7, None), "plot_buildings": (7, None),
-             "bridges": (252, None), "abutments": (253, None), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13)}
+             "bridges": (252, None), "abutments": (253, None), "bridge_sidewalks": (9, None),
+             "bridge_railings": (7, None), "piers": (253, None), "pylons": (254, None), "cables": (7, None),
+             "superstructure": (252, None), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13)}
 LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.35), "tracks": (7, 0.35),
              "kerbs": (7, 0.25), "bridges": (7, 0.25), "sidewalk_edges": (8, 0.18), "squares": (8, 0.18),
              "water": (5, 0.18), "trees": (94, 0.18), "woods": (94, 0.18), "contours_major": (34, 0.18),
@@ -282,7 +289,8 @@ def contour_interval(relief_m: float) -> float:
 class SiteGeometry:
     """Everything in local metres, ready to write in any format; with a frame, moved into it (see reframe)."""
 
-    def __init__(self, site: SiteInput, frame: OutputFrame | None = None):
+    def __init__(self, site: SiteInput, frame: OutputFrame | None = None, bridge_params: dict[str, Any] | None = None):
+        self.bridge_params = {k: dict(v) for k, v in (bridge_params or {}).items()}  # bridges.json: see bridge_parts
         e0, n0, e1, n1 = site.bbox
         self.E0, self.N0 = float(round((e0 + e1) / 2)), float(round((n0 + n1) / 2))
         self.frame = frame or OutputFrame()
@@ -415,6 +423,9 @@ class SiteGeometry:
             b["outline"] = [xy(q) for q in b["outline"]]
             for a in b["abutments"]:
                 a["vertices"] = xy(a["vertices"])
+            for items in b["parts"].values():
+                for a in items:
+                    a["vertices"] = xy(a["vertices"])
         for b in self.buildings:
             b["vertices"] = xy(b["vertices"])
             b["outline"] = [shape(q) for q in b["outline"]]
@@ -671,7 +682,19 @@ class SiteGeometry:
                 m = solid.to_mesh()
                 abutments.append({"vertices": np.asarray(m.vert_properties, dtype=np.float64)[:, :3],
                                   "faces": np.asarray(m.tri_verts, dtype=np.int64)})
-            out.append({"abutments": abutments,"kind": d.kind, "estimated": d.estimated, "crossings": len(d.cross),
+            chain = max(d.chains, key=lambda c: float(np.hypot(*np.diff(c, axis=0).T).sum()))
+            key = bridge_detail.key_of(chain, (self.E0, self.N0))
+            length = float(np.hypot(*np.diff(chain, axis=0).T).sum())
+            params = bridge_detail.with_type_defaults(self.bridge_params.get(key) or bridge_detail.default_params(d, chain),
+                                                      length)
+            if params.get("type") not in bridge_detail.TYPES:
+                raise ArchiError(f"bridges.json: bridge {key} has type '{params.get('type')}'. Use one of: "
+                                 f"{', '.join(bridge_detail.TYPES)}.")
+            self.bridge_params[key] = params
+            parts = bridge_detail.build(d, chain, params, ground_at, area) if params.get("details", True) else {}
+            out.append({"abutments": abutments, "key": key, "params": params,
+                        "parts": {k: parts.get(k, []) for k in bridge_detail.KINDS},
+                        "kind": d.kind, "estimated": d.estimated, "crossings": len(d.cross),
                         "measured": bool(d.measured_by),
                         "outline": [np.asarray(q) for q in cs.to_polygons()],
                         "vertices": np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3],
@@ -993,9 +1016,18 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
         pset.edit_pset(f, pset=ps, properties={"Carries": b["kind"], "Depth": bridge_shapes.DECK_M,
                                                "Placeholder": bool(b["estimated"]),
                                                "Source": f"OpenStreetMap bridge; height {height}"})
+        p = b["params"]
+        pset.edit_pset(f, pset=pset.add_pset(f, product=el, name="Archi_Bridge"), properties={
+            "Key": b["key"], "Type": p["type"], "Name": p.get("name", ""),
+            "Guessed": ", ".join(p.get("guessed", [])) or "none", "Parameters": "00-gis/bridges.json",
+            "Source": p.get("source", "bridges.json")})
         for j, a in enumerate(b["abutments"]):
             element("abutments", "IfcCivilElement", f"Abutment {i + 1}.{j + 1}", a["vertices"], a["faces"],
                     object_type="Abutment")
+        for kind in bridge_detail.KINDS:
+            for a in b["parts"][kind]:
+                element(kind, "IfcCivilElement", f"{a['name']} (bridge {i + 1})", a["vertices"], a["faces"],
+                        object_type=PART_TYPES[kind])
     for b in geo.buildings:
         if b["on_plot"]:
             kind, name, object_type = "plot_buildings", "Existing building on the plot", "ExistingOnPlot"
@@ -1055,6 +1087,9 @@ def write_dxf(geo: SiteGeometry, path: Path) -> None:
         d.mesh(name("bridges"), b["vertices"], b["faces"])
         for a in b["abutments"]:
             d.mesh(name("abutments"), a["vertices"], a["faces"])
+        for kind in bridge_detail.KINDS:
+            for a in b["parts"][kind]:
+                d.mesh(name(kind), a["vertices"], a["faces"])
     for b in geo.buildings:
         d.mesh(name("plot_buildings" if b["on_plot"] else "buildings"), b["vertices"], b["faces"])
     for t in geo.trees:
@@ -1099,7 +1134,9 @@ OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks":
                "cycleways": "0.70 0.45 0.42", "parking": "0.55 0.55 0.57", "squares": "0.82 0.80 0.76",
                "footpaths": "0.80 0.76 0.68", "sidewalks": "0.78 0.77 0.74", "water": "0.45 0.62 0.80",
                "recreation": "0.62 0.78 0.50", "green_medium": "0.42 0.58 0.32", "woods": "0.30 0.46 0.26",
-               "green_low": "0.60 0.74 0.45", "trees": "0.33 0.50 0.28", "bridges": "0.62 0.62 0.64", "abutments": "0.50 0.50 0.52",
+               "green_low": "0.60 0.74 0.45", "trees": "0.33 0.50 0.28", "bridges": "0.62 0.62 0.64", "abutments": "0.50 0.50 0.52", "bridge_sidewalks": "0.70 0.70 0.70",
+               "bridge_railings": "0.30 0.30 0.32", "piers": "0.55 0.55 0.57", "pylons": "0.80 0.80 0.82",
+               "cables": "0.20 0.20 0.22", "superstructure": "0.60 0.60 0.62",
                "buildings": "0.92 0.91 0.88", "plot_buildings": "0.95 0.86 0.78", "plot": "0.85 0.20 0.20",
                "parcels": "0.45 0.45 0.45", "study_area": "0.45 0.45 0.45"}
 
@@ -1138,6 +1175,9 @@ def write_obj(geo: SiteGeometry, path: Path) -> None:
         block(f"bridge_{i + 1}", "bridges", b["vertices"], b["faces"])
         for j, a in enumerate(b["abutments"]):
             block(f"abutment_{i + 1}_{j + 1}", "abutments", a["vertices"], a["faces"])
+        for kind in bridge_detail.KINDS:
+            for j, a in enumerate(b["parts"][kind]):
+                block(f"{OBJ_PART[kind]}_{i + 1}_{j + 1}", kind, a["vertices"], a["faces"])
     for i, b in enumerate(geo.buildings):
         kind = "plot_buildings" if b["on_plot"] else "buildings"
         block(f"{kind[:-1]}_{i + 1}", kind, b["vertices"], b["faces"])
@@ -1186,18 +1226,19 @@ def model_layers(geo: SiteGeometry) -> list[str]:
     used = {"terrain", "study_area"} | {k for k in SURFACES if len(geo.surfaces[k])}
     used |= {"plot_buildings" if b["on_plot"] else "buildings" for b in geo.buildings}
     used |= {"abutments" for b in geo.bridges if b["abutments"]}
+    used |= {k for b in geo.bridges for k in bridge_detail.KINDS if b["parts"][k]}
     used |= {k for k, items in (("bridges", geo.bridges), ("trees", geo.trees), ("plot", geo.parcel_lines),
                                 ("parcels", geo.land_lines)) if items}
     return [k for k in LAYERS_3D if k in used]
 
 
 def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sources: dict[str, Any],
-           frame: OutputFrame | None = None) -> dict[str, Any]:
+           frame: OutputFrame | None = None, bridge_params: dict[str, Any] | None = None) -> dict[str, Any]:
     bad = [x for x in formats if x not in FORMATS]
     if bad:
         raise ArchiError(f"Unknown format(s) {', '.join(bad)}. Use any of: {', '.join(FORMATS)}.")
     out_dir.mkdir(parents=True, exist_ok=True)
-    geo = SiteGeometry(site, frame)
+    geo = SiteGeometry(site, frame, bridge_params)
     files, counts = [], {}
     if "ifc" in formats:
         counts = write_ifc(geo, out_dir / "site.ifc", label)
@@ -1225,6 +1266,7 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
         "zero_height": geo.zero_height,
         "clipped": geo.frame.clip is not None,
         "fetched_resolution_m": geo.fetched_resolution,
+        "bridge_params": geo.bridge_params,
         "clip_past_area": geo.clip_past_area,
         "terrain_resolution_m": geo.resolution,
         "terrain_triangles": int(len(geo.terrain_faces)),

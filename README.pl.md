@@ -180,7 +180,13 @@ To jedyne narzędzie Archi, które łączy się z internetem, i wysyła tylko mo
   jest stylizowane: rzeczywiste wysokości, bez podniesionej zieleni i obniżonych ulic, drzewa w wymiarach ze
   skaningu (korona ze skaningu, pień szacowany). Jezdnie, chodniki i zieleń są osobnymi powierzchniami
   wyciętymi dokładnie po obrysie, nie w schodkach siatki terenu, a prosta krawędź jest jedną prostą linią;
-  budynki to wyciągnięcia obrysów. Początek układu jest w środku obszaru, w EPSG:2180, z rzeczywistymi
+  budynki to wyciągnięcia obrysów. Mosty mają swoje elementy jako bryły na osobnych warstwach: pomost, chodniki,
+  balustrady, filary, przyczółki oraz, zależnie od typu, pylony, wanty, łuki lub kratownice (belkowy, łukowy,
+  kratownicowy, podwieszony, wiszący). Otwarte dane nie podają konstrukcji mostu, więc każdy zaczyna jako belka ze
+  zwykłymi chodnikami i balustradami, z oznaczonymi domysłami, a parametry są w `00-gis/bridges.json`: popraw je tam
+  (typ, położenie i wysokość pylonów) po obejrzeniu ortofotomapy lub zdjęć, a następny eksport ich użyje; nowe
+  pobranie zachowuje plik. Model do druku zostaje przy prostym pomoście i mówi, których pylonów i want nie
+  zawiera. Archi nie korzysta z obrazów Google, a Claude nie pobiera ich ani nie analizuje dla Archi. Początek układu jest w środku obszaru, w EPSG:2180, z rzeczywistymi
   wysokościami. Żeby pliki pasowały do Twojego modelu, podaj jego układ (EPSG:2180 albo PUWG 2000, strefy 5-8,
   czyli EPSG:2176-2179), jego punkt bazowy, rzędną jego zera i jego ramkę jako obrys przycięcia (może być
   obrócona względem obszaru): każdy wierzchołek jest przeliczany do tego układu, a wszystko przycięte po ramce.

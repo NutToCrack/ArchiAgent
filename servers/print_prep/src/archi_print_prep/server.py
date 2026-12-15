@@ -656,6 +656,8 @@ class ExportSiteOut(BaseModel):
     clip_past_area: bool = Field(False, description="True when the clip reaches past the job's area: the files stop "
                                                     "at the area's edge")
     parts: list[str] = Field(default_factory=list, description="The jobs joined into this one, if any")
+    bridges_file: str | None = Field(None, description="bridges.json: each bridge's parameters, editable; guessed "
+                                                       "ones are listed per bridge")
     terrain_resolution_m: float
     terrain_triangles: int
     road_triangles: int
@@ -701,7 +703,9 @@ async def export_site_model(
     in EPSG:2180 with true heights, unless crs, origin and zero_height say otherwise: to fit the user's own model,
     pass its grid (PUWG 2000 zones are EPSG:2176-2179), its origin and the height of its z = 0, and its frame as
     clip. The grid, the origin and the zero height are in the IFC and in README.txt. Writes into the job's cad/
-    folder. Runs offline from 00-gis. For an area fetched as a grid of jobs, pass them all as job_ids: they are
+    folder. Bridges get their parts (sidewalks, railings, piers, abutments, pylons, cables, arches) on layers of their
+    own, from parameters in 00-gis/bridges.json (created with marked defaults, edited by hand, kept across fetches).
+    Runs offline from 00-gis. For an area fetched as a grid of jobs, pass them all as job_ids: they are
     joined into one model (each building, tree and parcel once, roads and land cover dissolved, bridges across
     the jobs' edges as one deck) in a new job, whose id exports it again. Terrain bigger than
     ARCHI_MAX_TERRAIN_POINTS is written on a coarser grid; terrain_resolution_m says which."""

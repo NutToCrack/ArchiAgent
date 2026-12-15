@@ -84,6 +84,16 @@ export_site_model is the model to design on, so nothing in it is cheated: real h
 sunken streets, no piers, no minimum walls.
 
 - `job_ids` joins jobs of a grid (site/join.py): terrain on one grid (resampled where grids don't line up), 3D-model buildings by id, guessed ones by footprint overlap, trees and parcels by id, roads by geometry, land cover dissolved; bridges are worked out after joining. The new job's parts.json lists them.
+- Bridges (site/bridge_parts.py): one template per type (beam, arch, truss, cable-stayed, suspension), parts as
+  separate kinds: deck BRIDGES / MOSTY, BRIDGE_SIDEWALKS / CHODNIKI_NA_MOSTACH, BRIDGE_RAILINGS / BALUSTRADY, PIERS /
+  FILARY, ABUTMENTS / PRZYCZOLKI, PYLONS / PYLONY, CABLES / WANTY, BRIDGE_STRUCTURE / KONSTRUKCJA_MOSTU (arch ribs,
+  truss members, suspension main cables). Open data: width and use from OpenStreetMap, deck top from NMPT.
+  Not available: `bridge:structure` (OpenFreeMap's tiles carry no such tag; the public Overpass servers refuse
+  automated clients) and the LiDAR point cloud (not used yet), so the type, pylons and towers come from
+  bridges.json, which an export creates with defaults and marks `guessed`. Never overwritten; a joined job keeps its
+  own beside parts.json. Google's Photorealistic 3D Tiles, Street View and Maps imagery are not used: their terms
+  forbid deriving 3D objects or analysing the imagery. Mapillary photos (CC BY-SA 4.0) and the GUGiK orthophoto
+  may be read by a person to set parameters, with attribution; they are not copied into the model.
 - Coordinates are local metres from an origin: by default the area centre in EPSG:2180, rounded to whole
   metres, with true heights. `crs` picks PUWG 2000 (EPSG:2176-2179) instead, `origin` the point that becomes
   0,0 in that grid, `zero_height` the true height that becomes z = 0, and `clip` an outline in that grid that

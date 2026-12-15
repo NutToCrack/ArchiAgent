@@ -108,7 +108,16 @@ an overview from open data, not a map for design purposes (mapa do celów projek
 When the user wants the site to model on, not to print, call `archi-print-prep:export_site_model` after step 1
 (no build needed). Unlike the print model, nothing is stylised: real heights, no raised green or sunken streets,
 trees at their scanned size. It writes the job's `cad/` folder at real size in metres, local origin at the area
-centre in EPSG:2180, true heights. For an area fetched as a grid of jobs, pass every job as `job_ids`: they are joined into a new job (its id re-exports it) with each building, tree and parcel once and bridges across seams as one deck. Check `issues` for resampled or coarser terrain (ARCHI_MAX_TERRAIN_POINTS).
+centre in EPSG:2180, true heights. Bridges: each comes with parts on layers of their own (deck, sidewalks, railings, piers, abutments, and by type
+pylons, cables, arch or truss members). Open data does not give the structure type, so every bridge starts as a
+beam, and the result's `bridges_file` (00-gis/bridges.json) lists its parameters with the guessed ones under
+`guessed`. When the user names a bridge or says it is cable-stayed, an arch, a truss or suspension, or gives a
+pylon's position, edit that bridge's entry (type; `pylons`: `s_m` along the bridge, `height_m` above the deck,
+`shape` A, H or I; `rise_m`; `sidewalk_m`; `railing_m`; `name`) and export again; take the values from what the
+user tells you or from photos or the orthophoto the user shows you. Never fetch, screenshot or analyse Google
+Maps, Street View or Google 3D imagery, for any purpose: its terms forbid it. Remove a name from `guessed` once it
+is confirmed. The print model keeps a plain deck and says what it leaves out.
+For an area fetched as a grid of jobs, pass every job as `job_ids`: they are joined into a new job (its id re-exports it) with each building, tree and parcel once and bridges across seams as one deck. Check `issues` for resampled or coarser terrain (ARCHI_MAX_TERRAIN_POINTS).
 When the user models in their own coordinates, pass them, never guessed:
 `crs` (their grid: EPSG:2180, or PUWG 2000 zone 5-8 as EPSG:2176-2179; Warsaw is zone 7, EPSG:2178), `origin`
 (their model's 0,0 as [easting, northing] in that grid, e.g. the survey point), `zero_height` (the true height

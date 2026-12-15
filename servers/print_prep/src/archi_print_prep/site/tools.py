@@ -29,7 +29,7 @@ from ..core import ToolOutput, _rel
 from ..jobs import JOB_ID_RE, PREP_DIR, job_dir
 from ..meshutil import fit_on_bed
 from ..report import write_report
-from . import greenery, osm, services, zoning
+from . import bridge_parts, greenery, osm, services, zoning
 from . import roads as road_shapes
 from .build import (EMPTY_BODY_MM3, MAX_SPAN_MM, SMALL_VOID_MM3, ROAD_MODES, TERRAIN_PRESETS, SiteInput, SiteOptions,
                     build_site_solid, tiles)
@@ -676,6 +676,10 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
         issues.append(tr("site.bridge_piers", n=counts["bridge_piers"], span=MAX_SPAN_MM))
     if counts.get("bridges_estimated"):
         issues.append(tr("site.bridges_estimated", n=counts["bridges_estimated"]))
+    detailed = sum(1 for b in _read_bridges(_bridge_file(job_id, False)).values()
+                   if b.get("type", "beam") != "beam" and b.get("details", True))
+    if detailed and bridges:
+        issues.append(tr("site.bridges_plain", n=detailed))
     if trees and counts.get("trees_skipped"):
         issues.append(tr("site.trees_skipped", n=counts["trees_skipped"], scale=scale))
     if trees and not site.trees and "trees" not in site_meta.get("layers", []):
@@ -734,6 +738,20 @@ CAD_DIR = "cad"
 
 
 PARTS_FILE = "parts.json"  # in a job joined from others: which
+BRIDGES_FILE = "bridges.json"  # in 00-gis, or in a joined job's folder: one entry per bridge (site/bridge_parts.py)
+
+
+def _bridge_file(job_id: str, joined: bool) -> Path:
+    return job_dir(job_id) / (BRIDGES_FILE if joined else f"{GIS_DIR}/{BRIDGES_FILE}")
+
+
+def _read_bridges(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8")).get("bridges", {})
+    except (ValueError, AttributeError) as exc:
+        raise ArchiError(f"{path.name} is not valid JSON ({exc}). Fix it, or delete it to start from defaults.") from exc
 
 
 def _joined(job_ids: list[str]) -> tuple[str, str, SiteInput, dict[str, Any], list[str]]:
@@ -792,7 +810,26 @@ def export_site_model(job_id: str | None = None, formats: list[str] | None = Non
         stale = terrain_stale(gis)
         issues = [stale] if stale else []
     out = job_dir(job_id) / CAD_DIR
-    result = cad.export(site, out, label, list(formats or cad.FORMATS), sources, frame)
+    joined = bool(parts) or (jobs_dir() / job_id / PARTS_FILE).is_file()
+    stored = {}
+    for part in (parts if parts else []):  # a grid's jobs may each hold edited bridges; the joined job's own win
+        stored.update(_read_bridges(_bridge_file(part, False)))
+    stored.update(_read_bridges(_bridge_file(job_id, joined)))
+    if any(bridge_parts.deck_shapes.is_bridge(r) for r in site.roads):
+        sources = {**sources, "bridge_details": services.SOURCES["bridge_details"]}
+    result = cad.export(site, out, label, list(formats or cad.FORMATS), sources, frame, stored)
+    found = result.pop("bridge_params")
+    if found:  # new bridges with defaults added, edited entries kept as they are
+        path = _bridge_file(job_id, joined)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"note": "One entry per bridge; edit freely. Parameters listed under 'guessed' "
+                                            "are defaults: correct them from the orthophoto or photos, then delete "
+                                            "the name from 'guessed'. Types: " + ", ".join(bridge_parts.TYPES),
+                                    "bridges": found}, indent=2, ensure_ascii=False), encoding="utf-8")
+        result["bridges_file"] = _rel(path)
+        guessed = sum(1 for b in found.values() if b.get("guessed"))
+        if guessed:
+            issues.append(tr("export_site.bridges_guessed", n=guessed))
     fetched = result.pop("fetched_resolution_m")
     if result["clip_past_area"]:
         issues.insert(0, tr("export_site.clip_past"))
