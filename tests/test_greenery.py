@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from shapely.geometry import Point, Polygon, box
 
-from archi_print_prep import core
+from archi_print_prep import core, mfx
 from archi_print_prep.site import cad, dxf, greenery, sitemap
 from archi_print_prep.site import roads as road_shapes
 from archi_print_prep.site.geo import from_2180
@@ -127,7 +127,7 @@ def test_model_tree_prints_without_supports():
     for crown_r, top, base, seed in ((1.2, 6.0, 2.0, 3), (2.5, 8.0, 2.0, 0), (4.0, 20.0, 6.0, 3), (6.0, 26.0, 4.0, 3)):
         man = greenery.model_tree(crown_r, top, base, 0.6, seed)
         tm = prep.manifold_to_trimesh(man)
-        assert tm.is_watertight and len(man.decompose()) == 1  # every ball held up, no pocket closed in
+        assert tm.is_watertight and len(mfx.shells(man)) == 1  # every ball held up, no pocket closed in
         assert tm.bounds[1][2] == pytest.approx(top, abs=0.05)
         assert max(tm.bounds[1][:2]) <= crown_r + 0.05
         above = tm.triangles_center[:, 2] > -0.3 + 1e-3  # all but the trunk's foot, in the ground

@@ -20,7 +20,7 @@ import manifold3d as mf
 import numpy as np
 import trimesh
 
-from . import layout
+from . import layout, mfx
 from .config import (MAX_SCALE, MIN_SCALE, SUPPORTED_SCALES, ArchiError, Deadline, printer_profile, scale_defaults,
                      standard_scale_at_most)
 from .i18n import dims as size_text, tr
@@ -434,8 +434,8 @@ def _manifold(verts: np.ndarray, faces: np.ndarray) -> mf.Manifold | None:
     mesh = mf.Mesh(vert_properties=np.ascontiguousarray(verts, dtype=np.float32),
                    tri_verts=np.ascontiguousarray(faces, dtype=np.uint32))
     mesh.merge()
-    man = mf.Manifold(mesh)
-    if man.status() != mf.Error.NoError or man.is_empty() or man.volume() <= 0:
+    man = mfx.from_mesh(mesh)
+    if man.is_empty() or man.volume() <= 0:
         return None
     return man
 

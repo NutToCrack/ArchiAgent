@@ -21,7 +21,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import prep
+from .. import mfx, prep
 from ..i18n import precinct, tr
 from ..config import (ArchiError, Deadline, check_scale, env_limits, jobs_dir, printer_profile,
                       standard_scale_at_most)
@@ -535,7 +535,7 @@ def stl_ready(man: Any) -> tuple[Any, int]:
     """
     import trimesh
 
-    tm = prep.manifold_to_trimesh(man.simplify(STL_WELD_MM))
+    tm = prep.manifold_to_trimesh(mfx.simplify(man, STL_WELD_MM))
     vertices = _unkissed(tm.vertices, tm.faces)
     tm = trimesh.Trimesh(vertices=vertices.astype(np.float32).astype(np.float64), faces=tm.faces, process=True)
     f = tm.faces

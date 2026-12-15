@@ -52,6 +52,7 @@ from scipy.interpolate import RegularGridInterpolator
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import polylabel
 
+from .. import mfx
 from ..config import ArchiError
 from ..i18n import tr
 from . import bridges as bridge_shapes
@@ -361,11 +362,14 @@ class SiteGeometry:
             if not polys:
                 continue
             rings = [np.asarray(r.coords)[:-1] for p in polys for r in [p.exterior, *p.interiors]]
-            cs = mf.CrossSection(rings, mf.FillRule.EvenOdd)
+            cs = mfx.even_odd(rings)
             pts = np.vstack(rings)
             ground = float(np.min(self.ground(np.column_stack([pts[:, 1], pts[:, 0]]))))
             base = min(ground, b["base_h"]) - BUILDING_SINK_M
-            mesh = cs.extrude(b["top_h"] - base).translate([0.0, 0.0, base]).to_mesh()
+            solid = mfx.extrude(cs, b["top_h"] - base)
+            if solid.is_empty():
+                continue
+            mesh = solid.translate([0.0, 0.0, base]).to_mesh()
             area = sum(p.area for p in polys)
             on_plot = not self.plot.is_empty and sum(p.intersection(self.plot).area for p in polys) >= PLOT_SHARE * area
             out.append({"id": b["id"], "height_m": round(b["top_h"] - b["base_h"], 2), "source": b.get("source", ""),

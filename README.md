@@ -545,5 +545,10 @@ run every tool on them, check the acceptance criteria that don't need a printer 
 files against the skill rules. To write the reference models to disk:
 `python tests/fixtures/make_models.py reference-models`.
 
+Archi runs on manifold3d 3.5 and 4.x. The calls that differ between them (even-odd cross sections, offsets with
+a segment count, compose, simplify, and decompose with voids) go through `archi_print_prep/mfx.py`, and
+`tests/test_manifold_api.py` checks every manifold3d name the code uses against the installed version. Run the
+tests on both after changing geometry code, e.g. with `pip install manifold3d==3.5.5` and `==4.0.0`.
+
 `claude plugin validate .` checks the manifests. `tests/evals/trigger-requests.json` holds the 20 trigger
 requests for the skill evals.

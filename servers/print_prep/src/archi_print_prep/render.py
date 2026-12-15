@@ -16,6 +16,7 @@ import numpy as np
 import trimesh
 from PIL import Image, ImageDraw, ImageFont
 
+from . import mfx
 from .i18n import tr
 from .meshutil import HAS_EMBREE
 
@@ -261,7 +262,7 @@ def mesh_to_manifold(mesh: trimesh.Trimesh) -> mf.Manifold:
     m = mf.Mesh(vert_properties=np.ascontiguousarray(mesh.vertices, dtype=np.float32),
                 tri_verts=np.ascontiguousarray(mesh.faces, dtype=np.uint32))
     m.merge()
-    return mf.Manifold(m)
+    return mfx.from_mesh(m)
 
 
 def manifold_mesh(man: mf.Manifold) -> trimesh.Trimesh:

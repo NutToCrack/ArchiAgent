@@ -39,6 +39,7 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, MultiLineString, Point
 
+from .. import mfx
 from .roads import PRIVATE_SERVICE
 
 DECK_EDGE_M = {"road": 1.0, "rail": 0.5, "path": 0.5}  # added on each side of the way for the deck's edges
@@ -504,5 +505,4 @@ def to_cross_section(shape: Any) -> mf.CrossSection:
             continue
         rings.append(np.asarray(g.exterior.coords)[:-1])
         rings += [np.asarray(r.coords)[:-1] for r in g.interiors]
-    rings = [r for r in rings if len(r) >= 3]
-    return mf.CrossSection(rings, mf.FillRule.EvenOdd) if rings else mf.CrossSection()
+    return mfx.even_odd(rings)

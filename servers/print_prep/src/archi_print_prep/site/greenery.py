@@ -37,6 +37,7 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Point, Polygon
 
+from .. import mfx
 from ..config import ArchiError, Deadline
 from .geo import from_2180
 from .roads import polygons_shape
@@ -435,5 +436,5 @@ def _tree(crown_r: float, top: float, crown_base: float, trunk_r: float, seed: i
     trunk = (mf.Manifold.cylinder(trunk_top + sink, trunk_r, trunk_r, TRUNK_SIDES)
              .rotate((0.0, 0.0, 180.0 / TRUNK_SIDES)).translate((0.0, 0.0, -sink)))
     tree = mf.Manifold.batch_boolean([trunk, *parts], mf.OpType.Add).trim_by_plane((0.0, 0.0, 1.0), -sink)
-    pieces = tree.decompose()  # cones meeting can close a pocket in between: a void, filled by keeping the body
+    pieces = mfx.shells(tree)  # cones meeting can close a pocket in between: a void, filled by keeping the body
     return max(pieces, key=lambda p: p.volume()) if len(pieces) > 1 else tree

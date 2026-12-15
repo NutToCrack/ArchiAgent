@@ -656,6 +656,7 @@ def test_bodies_without_volume_are_left_out_of_the_tiles():
     import manifold3d as mf
     import trimesh
 
+    from archi_print_prep import mfx
     from archi_print_prep.site.build import without_empty_bodies
     from archi_print_prep.site.tools import stl_ready, without_membranes
 
@@ -673,8 +674,8 @@ def test_bodies_without_volume_are_left_out_of_the_tiles():
     assert without_membranes(trimesh.creation.box((10, 10, 5)))[1] == 0  # a closed solid stays as it was
     # the same for solids: a crumb a cut leaves behind goes, the tile stays
     tile = mf.Manifold.cube((10, 10, 5)) + mf.Manifold.cube((0.05, 0.05, 0.05)).translate((20, 0, 0))
-    assert len(tile.decompose()) == 2
-    assert len(without_empty_bodies(tile).decompose()) == 1
+    assert len(mfx.shells(tile)) == 2
+    assert len(mfx.shells(without_empty_bodies(tile))) == 1
     stl, removed = stl_ready(mf.Manifold.cube((10, 10, 5)))
     assert removed == 0 and stl.is_watertight
 
@@ -697,16 +698,17 @@ def test_small_closed_pockets_are_filled():
     check, though a slicer fills it anyway."""
     import manifold3d as mf
 
+    from archi_print_prep import mfx
     from archi_print_prep.site.build import without_empty_bodies
     from archi_print_prep.site.tools import stl_ready
 
     pocket = mf.Manifold.cube((10, 10, 5)) - mf.Manifold.cube((0.5, 0.5, 0.5)).translate((4, 4, 2))
-    assert len(pocket.decompose()) == 2
-    assert len(without_empty_bodies(pocket).decompose()) == 1
+    assert len(mfx.shells(pocket)) == 2
+    assert len(mfx.shells(without_empty_bodies(pocket))) == 1
     stl, removed = stl_ready(pocket)
     assert removed == 1 and len(stl.split(only_watertight=False)) == 1 and stl.is_watertight
     big = mf.Manifold.cube((10, 10, 5)) - mf.Manifold.cube((2, 2, 2)).translate((4, 4, 1))
-    assert len(without_empty_bodies(big).decompose()) == 2  # a real hollow stays
+    assert len(mfx.shells(without_empty_bodies(big))) == 2  # a real hollow stays
 
 
 def test_build_site_leaves_membranes_out(site_job, monkeypatch):

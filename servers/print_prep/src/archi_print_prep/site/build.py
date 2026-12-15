@@ -37,6 +37,7 @@ from scipy import ndimage
 from scipy.interpolate import RegularGridInterpolator
 from shapely.geometry import LineString
 
+from .. import mfx
 from ..config import ArchiError, Deadline
 from ..i18n import tr
 from . import bridges as bridge_shapes
@@ -188,9 +189,9 @@ def _heightfield(xs: np.ndarray, ys: np.ndarray, z: np.ndarray) -> mf.Manifold:
     faces.append(np.column_stack([np.full(nb, center), b1, b0]))
     verts = np.vstack([top, bottom, [[X.mean(), Y.mean(), 0.0]]])
     mesh = mf.Mesh(vert_properties=verts.astype(np.float32), tri_verts=np.vstack(faces).astype(np.uint32))
-    man = mf.Manifold(mesh)
-    if man.status() != mf.Error.NoError:
-        raise ArchiError(f"Could not build the site surface ({man.status()}).")
+    man = mfx.from_mesh(mesh)
+    if man.is_empty():
+        raise ArchiError("Could not build the site surface: it isn't a closed solid.")
     return man
 
 
@@ -277,8 +278,7 @@ def _close(cs: mf.CrossSection, e: float) -> mf.CrossSection:
     """Fill notches narrower than 2e, such as a clip leaves where two outlines run along each other."""
     if cs.is_empty():
         return cs
-    return cs.offset(e, mf.JoinType.Round, circular_segments=ROUND_SEGMENTS).offset(
-        -e, mf.JoinType.Round, circular_segments=ROUND_SEGMENTS)
+    return mfx.offset(mfx.offset(cs, e, mf.JoinType.Round, ROUND_SEGMENTS), -e, mf.JoinType.Round, ROUND_SEGMENTS)
 
 
 def _open_round(cs: mf.CrossSection, r: float) -> mf.CrossSection:
@@ -288,8 +288,7 @@ def _open_round(cs: mf.CrossSection, r: float) -> mf.CrossSection:
     small gets three or four, and the opening cuts jags instead of rounding."""
     if cs.is_empty():
         return cs
-    return cs.offset(-r, mf.JoinType.Round, circular_segments=ROUND_SEGMENTS).offset(
-        r, mf.JoinType.Round, circular_segments=ROUND_SEGMENTS)
+    return mfx.offset(mfx.offset(cs, -r, mf.JoinType.Round, ROUND_SEGMENTS), r, mf.JoinType.Round, ROUND_SEGMENTS)
 
 
 def _open_along(cs: mf.CrossSection, axis: int, length: float) -> mf.CrossSection:
@@ -302,8 +301,7 @@ def _open_along(cs: mf.CrossSection, axis: int, length: float) -> mf.CrossSectio
     sx, sy = (1 / SQUASH, 1.0) if axis == 0 else (1.0, 1 / SQUASH)
     r = length / 2 / SQUASH
     squashed = cs.scale((sx, sy))
-    opened = squashed.offset(-r, mf.JoinType.Round, circular_segments=8).offset(r, mf.JoinType.Round,
-                                                                               circular_segments=8)
+    opened = mfx.offset(mfx.offset(squashed, -r, mf.JoinType.Round, 8), r, mf.JoinType.Round, 8)
     return opened.scale((1 / sx, 1 / sy)) ^ cs
 
 
@@ -436,8 +434,7 @@ def _unpinch(cs: mf.CrossSection, eps: float = 0.02) -> mf.CrossSection:
     A pinch point extrudes to an edge shared by four faces, which no slicer or checker reads as a
     closed solid. Shrinking and regrowing by 0.02 mm with rounded joins opens each pinch by a hair.
     """
-    return cs.offset(-eps, mf.JoinType.Round, circular_segments=8).offset(
-        eps, mf.JoinType.Round, circular_segments=8).simplify(0.005)
+    return mfx.offset(mfx.offset(cs, -eps, mf.JoinType.Round, 8), eps, mf.JoinType.Round, 8).simplify(0.005)
 
 
 def _groups(regions: list[mf.CrossSection], gap: float) -> list[list[int]]:
@@ -599,7 +596,7 @@ def _building_prisms(placed: list[tuple[mf.CrossSection, float]], area_in: mf.Cr
             region = region ^ area_in
             filled = max(filled, region.area() - before)
             if not region.is_empty():
-                prisms.append(region.extrude(t - z0).translate([0.0, 0.0, z0]))
+                prisms.append(mfx.extrude(region, t - z0).translate([0.0, 0.0, z0]))
     return prisms, filled
 
 
@@ -871,7 +868,7 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
         for b in site.buildings:
             deadline.check()
             rings = [f.xy(np.array(b["footprint"]))] + [f.xy(np.array(x)) for x in b.get("holes", [])]
-            inside = mf.CrossSection(rings, mf.FillRule.EvenOdd) ^ area_in  # courtyards stay open
+            inside = mfx.even_odd(rings) ^ area_in  # courtyards stay open
             kept = inside.offset(-r, mf.JoinType.Miter).offset(r, mf.JoinType.Square).simplify(0.01) ^ area_in
             kept = _trim_at_seams(kept, edges[0][1:-1], edges[1][1:-1], opts.min_wall_mm, (x0, y0, x1, y1))
             if kept.is_empty() or kept.area() < opts.min_wall_mm ** 2:
@@ -977,7 +974,7 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     mesh_xs, mesh_ys = grid.xs.copy(), grid.ys.copy()
     mesh_xs[cols[1:-1]] -= SEAM_NUDGE_MM
     mesh_ys[rows[1:-1]] -= SEAM_NUDGE_MM
-    solid = _heightfield(mesh_xs, mesh_ys, z).simplify(SIMPLIFY_MM)
+    solid = mfx.simplify(_heightfield(mesh_xs, mesh_ys, z), SIMPLIFY_MM)
     prisms, gaps_closed = _building_prisms(placed, area_in, opts.min_gap_mm, f.base / 2, deadline)
     prisms += bridge_solids
     triangles = sum(p.num_tri() for p in prisms)
@@ -997,13 +994,13 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
                 f"more than the {max_triangles:,} Archi joins in one go. Use a smaller area or a smaller scale (a "
                 "larger denominator), leave buildings or bridges out, or raise ARCHI_MAX_TRIANGLES.")
         solid = mf.Manifold.batch_boolean([solid, *prisms], mf.OpType.Add)
-        pieces = solid.decompose()
+        pieces = mfx.shells(solid)  # a closed pocket is a piece of its own, left out: filled
         if len(pieces) > 1:
             solid = max(pieces, key=lambda m: m.volume())
     counts["thin_removed_mm2"] = round(removed, 1)
     counts["gaps_filled_mm2"] = round(filled + gaps_closed, 1)
     # collapse sub-micrometre slivers from the 2D offsets; nothing moves more than 0.01 mm
-    return solid.simplify(0.01), f, info, counts, edges
+    return mfx.simplify(solid, 0.01), f, info, counts, edges
 
 
 def tile_edges(x0: float, y0: float, x1: float, y1: float, tile_mm: tuple[float, float] | None
@@ -1021,11 +1018,11 @@ SMALL_VOID_MM3 = 1.0  # a closed pocket smaller than this is filled: a slicer fi
 def without_empty_bodies(man: mf.Manifold) -> mf.Manifold:
     """The solid without bodies that hold no volume, such as a sliver a cut leaves behind, and without small
     closed pockets (bodies of negative volume), such as one a tree's crown and the ground close in."""
-    pieces = man.decompose()
+    pieces = mfx.shells(man)
     if len(pieces) < 2:
         return man
     kept = [p for p in pieces if p.volume() >= EMPTY_BODY_MM3 or p.volume() <= -SMALL_VOID_MM3]
-    return mf.Manifold.compose(kept) if kept and len(kept) < len(pieces) else man
+    return mfx.compose(kept) if kept and len(kept) < len(pieces) else man
 
 
 def tiles(solid: mf.Manifold, edges: tuple[np.ndarray, np.ndarray], deadline: Deadline | None = None

@@ -133,6 +133,8 @@ def test_the_gil_is_why_tools_run_in_their_own_process():
     """manifold3d keeps the GIL through its native calls, so a heavy call in one thread stalls every other thread
     of the server: other calls, and the event loop that sends progress. That's why each call gets a process."""
     import manifold3d as mf
+
+    from archi_print_prep import mfx
     import numpy as np
 
     rng = np.random.default_rng(1)
@@ -149,8 +151,7 @@ def test_the_gil_is_why_tools_run_in_their_own_process():
     ticker.start()
     try:
         union = mf.CrossSection.batch_boolean(squares, mf.OpType.Add)
-        union.offset(0.3, mf.JoinType.Round, circular_segments=64).offset(-0.3, mf.JoinType.Round,
-                                                                          circular_segments=64)
+        mfx.offset(mfx.offset(union, 0.3, mf.JoinType.Round, 64), -0.3, mf.JoinType.Round, 64)
     finally:
         stop.set()
         ticker.join()
