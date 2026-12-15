@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -89,6 +90,7 @@ PART_TYPES = {"bridge_sidewalks": "BridgeSidewalk", "bridge_railings": "BridgeRa
               "pylons": "Pylon", "cables": "Cable", "superstructure": "BridgeStructure"}
 OBJ_PART = {"bridge_sidewalks": "walkway", "bridge_railings": "railing", "piers": "pier", "pylons": "pylon",
             "cables": "cable", "superstructure": "structure"}  # OBJ group names; the decks' are bridge_N
+ORTHOPHOTO_NAME = "orthophoto.jpg"  # the texture, next to the OBJ and the 3dm
 ABUTMENT_INTO_M = 0.3  # an abutment's foot lies this far below the lowest ground under it
 WATER_PERCENTILE = 10  # a body of water's level: this percentile of the ground inside its outline
 WATER_SPREAD_M = 5.0  # ground inside an outline spreading more than this (5th to 95th percentile) isn't still water
@@ -295,7 +297,8 @@ def contour_interval(relief_m: float) -> float:
 class SiteGeometry:
     """Everything in local metres, ready to write in any format; with a frame, moved into it (see reframe)."""
 
-    def __init__(self, site: SiteInput, frame: OutputFrame | None = None, bridge_params: dict[str, Any] | None = None):
+    def __init__(self, site: SiteInput, frame: OutputFrame | None = None, bridge_params: dict[str, Any] | None = None,
+                 texture: dict[str, Any] | None = None):
         self.bridge_params = {k: dict(v) for k, v in (bridge_params or {}).items()}  # bridges.json: see bridge_parts
         e0, n0, e1, n1 = site.bbox
         self.E0, self.N0 = float(round((e0 + e1) / 2)), float(round((n0 + n1) / 2))
@@ -397,6 +400,11 @@ class SiteGeometry:
         self.plan = self._plan(site, roads, local)
         # parcel numbers stand on the ground in the IFC
         self.parcel_number_z = [float(self.ground([[at[1], at[0]]])[0]) + 0.05 for at, _ in self.plan["parcel_numbers"]]
+        self.texture, self.texture_name = texture, ORTHOPHOTO_NAME
+        if texture:  # where each terrain vertex lies on the orthophoto, from the local (EPSG:2180) coordinates
+            te0, tn0, te1, tn1 = texture["bbox"]
+            self.terrain_uv = np.column_stack([(self.terrain_vertices[:, 0] + self.E0 - te0) / (te1 - te0),
+                                               (self.terrain_vertices[:, 1] + self.N0 - tn0) / (tn1 - tn0)])
         if not self.frame.is_default:
             self.reframe()
 
@@ -1192,20 +1200,30 @@ OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks":
 def write_obj(geo: SiteGeometry, path: Path) -> None:
     """One group per element, named for its layer, with a material per layer."""
     mtl = path.with_suffix(".mtl")
-    mtl.write_text("\n".join(x for k, c in OBJ_COLOURS.items() for x in (f"newmtl {k}", f"Kd {c}")) + "\n",
-                   encoding="ascii")
+    textured = geo.texture is not None
+    materials = [x for k, c in OBJ_COLOURS.items() for x in (f"newmtl {k}", f"Kd {c}")]
+    if textured:  # the orthophoto lies on the ground and on what is draped over it
+        materials += ["newmtl ortho", "Kd 1.0 1.0 1.0", f"map_Kd {ORTHOPHOTO_NAME}"]
+    mtl.write_text("\n".join(materials) + "\n", encoding="ascii")
     lines = [f"# Archi site export, metres, z up; local origin E {_number(geo.origin[0])} N {_number(geo.origin[1])} "
              f"({geo.crs})" + (f"; z = 0 at {_number(geo.zero_height)} m (PL-KRON86-NH)" if geo.zero_height else ""),
              f"mtllib {mtl.name}"]
     offset = 1
 
-    def block(name: str, material: str, verts: np.ndarray, tris: np.ndarray) -> None:
+    if textured:
+        lines.extend(f"vt {u:.6f} {v:.6f}" for u, v in geo.terrain_uv)  # one for each terrain vertex
+
+    def block(name: str, material: str, verts: np.ndarray, tris: np.ndarray, uv: bool = False) -> None:
         nonlocal offset
         used, inverse = np.unique(tris, return_inverse=True)
-        lines.extend([f"g {name}", f"usemtl {material}"])
+        lines.extend([f"g {name}", f"usemtl {'ortho' if uv and textured else material}"])
         lines.extend(f"v {x:.3f} {y:.3f} {z:.3f}" for x, y, z in verts[used])
         faces = inverse.reshape(tris.shape) + offset
-        lines.extend(f"f {a} {b} {c}" for a, b, c in faces)
+        if uv and textured:
+            tex = used[inverse.reshape(tris.shape)] + 1
+            lines.extend(f"f {a}/{ta} {b}/{tb} {c}/{tc}" for (a, b, c), (ta, tb, tc) in zip(faces, tex))
+        else:
+            lines.extend(f"f {a} {b} {c}" for a, b, c in faces)
         offset += len(used)
 
     def polyline(name: str, material: str, line: np.ndarray) -> None:
@@ -1215,10 +1233,10 @@ def write_obj(geo: SiteGeometry, path: Path) -> None:
         lines.append("l " + " ".join(str(offset + k) for k in range(len(line))))
         offset += len(line)
 
-    block("terrain", "terrain", geo.terrain_vertices, geo.terrain_faces)
+    block("terrain", "terrain", geo.terrain_vertices, geo.terrain_faces, uv=True)
     for kind in SURFACES:
         if len(geo.surfaces[kind]):
-            block(kind, kind, geo.terrain_vertices, geo.surfaces[kind])
+            block(kind, kind, geo.terrain_vertices, geo.surfaces[kind], uv=kind != "water")
     for i, b in enumerate(geo.bridges):
         block(f"bridge_{i + 1}", "bridges", b["vertices"], b["faces"])
         for j, a in enumerate(b["abutments"]):
@@ -1281,13 +1299,17 @@ def model_layers(geo: SiteGeometry) -> list[str]:
 
 
 def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sources: dict[str, Any],
-           frame: OutputFrame | None = None, bridge_params: dict[str, Any] | None = None) -> dict[str, Any]:
+           frame: OutputFrame | None = None, bridge_params: dict[str, Any] | None = None,
+           texture: dict[str, Any] | None = None) -> dict[str, Any]:
     bad = [x for x in formats if x not in FORMATS]
     if bad:
         raise ArchiError(f"Unknown format(s) {', '.join(bad)}. Use any of: {', '.join(FORMATS)}.")
     out_dir.mkdir(parents=True, exist_ok=True)
-    geo = SiteGeometry(site, frame, bridge_params)
+    geo = SiteGeometry(site, frame, bridge_params, texture)
     files, counts = [], {}
+    if texture and ("obj" in formats or "3dm" in formats):
+        shutil.copyfile(texture["path"], out_dir / ORTHOPHOTO_NAME)
+        files.append(ORTHOPHOTO_NAME)
     if "ifc" in formats:
         counts = write_ifc(geo, out_dir / "site.ifc", label)
         files.append("site.ifc")
@@ -1319,6 +1341,7 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
         "origin": list(geo.origin),
         "zero_height": geo.zero_height,
         "clipped": geo.frame.clip is not None,
+        **({"texture": {k: texture[k] for k in ("pixel_m", "year") if k in texture}} if texture else {}),
         "fetched_resolution_m": geo.fetched_resolution,
         "bridge_params": geo.bridge_params,
         "clip_past_area": geo.clip_past_area,

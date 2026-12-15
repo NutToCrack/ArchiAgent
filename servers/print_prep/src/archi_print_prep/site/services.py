@@ -46,6 +46,8 @@ NMT_POINTS = "https://services.gugik.gov.pl/nmt/"
 NMPT_WCS_URL = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMPT/GRID1/WCS/DigitalSurfaceModel"
 BUILDINGS_WMS = "https://integracja.gugik.gov.pl/cgi-bin/ModeleBudynkow3D"
 BUILDINGS_BASE = "https://integracja.gugik.gov.pl/Budynki3D/"
+ORTHO_WMS = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/HighResolution"
+ORTHO_INDEX = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WFS/Skorowidze"  # sheets by year, with pixel size
 EGIB_WFS = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza"
 # The height service answers at most 1,000 heights per request (checked December 2026): past that it lists the
 # points without a height. Larger requests left nine points in ten to be filled from a neighbour.
@@ -63,6 +65,8 @@ SOURCES = {
                   "url": BUILDINGS_BASE, "licence": "Free for any use; see GUGiK_Licencja_na_Budynki3D.pdf"},
     "buildings_lod2": {"source": "GUGiK 3D building models, LoD2 (roof shapes generated from laser scanning)",
                        "url": BUILDINGS_BASE, "licence": "Free for any use; see GUGiK_Licencja_na_Budynki3D.pdf"},
+    "orthophoto": {"source": "GUGiK orthophoto (WMS), as the newest sheet over the area", "url": ORTHO_WMS,
+                   "licence": "Free for any use (Polish open geodata)"},
     "roads": {"source": "OpenStreetMap roads and paths (OpenFreeMap vector tiles), widths measured in GUGiK "
                         "BDOT10k carriageways (OT_SKJZ_L) where they match",
               "url": "https://openfreemap.org; https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
@@ -686,6 +690,73 @@ def buildings_in(bbox: tuple[float, float, float, float], cache: Path, deadline:
             seen.add(b.id)
             unique.append(b)
     return unique, pkgs
+
+
+# ----------------------------------------------------------------------------- orthophoto
+
+ORTHO_TILE_PX = 4096  # the most the WMS returns on a side
+ORTHO_MAX_PIXELS = 64_000_000  # a larger area is fetched at a coarser pixel
+ORTHO_YEARS = 12  # years back from this one that the sheet index is asked about
+ORTHO_WORKERS = 4
+
+
+def orthophoto_sheet(bbox: tuple[float, float, float, float], deadline: Deadline) -> dict[str, Any] | None:
+    """The newest orthophoto sheet over the centre of the area: {"year", "pixel_m", "sheet"}, from GUGiK's sheet index
+    (one layer per year), or None when no recent year has one."""
+    e0, n0, e1, n1 = bbox
+    ce, cn = (e0 + e1) / 2, (n0 + n1) / 2
+    for year in range(datetime.now(timezone.utc).year, datetime.now(timezone.utc).year - ORTHO_YEARS, -1):
+        deadline.check()
+        q = {"SERVICE": "WFS", "VERSION": "2.0.0", "REQUEST": "GetFeature", "TYPENAMES": f"gugik:SkorowidzOrtofomapy{year}",
+             "COUNT": "1", "BBOX": f"{cn},{ce},{cn + 1},{ce + 1},EPSG:2180"}  # northing first in this CRS
+        try:
+            text = _request(ORTHO_INDEX + "?" + urllib.parse.urlencode(q)).decode("utf-8", "replace")
+        except ArchiError:
+            continue
+        px = re.search(r"<gugik:piksel>([\d.]+)<", text)
+        if px:
+            sheet = re.search(r"<gugik:godlo>([^<]+)<", text)
+            return {"year": year, "pixel_m": float(px.group(1)), "sheet": sheet.group(1) if sheet else ""}
+    return None
+
+
+def orthophoto(bbox: tuple[float, float, float, float], deadline: Deadline, path: Path) -> dict[str, Any]:
+    """The orthophoto of the area as a JPEG at `path`, north up, its corners on the bbox's corners; returns its
+    description: bbox, pixel size in metres, size in pixels, the year and sheet of the newest data over the area."""
+    from PIL import Image
+
+    sheet = orthophoto_sheet(bbox, deadline) or {}
+    e0, n0, e1, n1 = bbox
+    pixel = max(float(sheet.get("pixel_m", 0.1)), 0.05)
+    while ((e1 - e0) / pixel) * ((n1 - n0) / pixel) > ORTHO_MAX_PIXELS:
+        pixel *= 1.25
+    width, height = max(1, round((e1 - e0) / pixel)), max(1, round((n1 - n0) / pixel))
+    image = Image.new("RGB", (width, height))
+    jobs = []
+    for x in range(0, width, ORTHO_TILE_PX):
+        for y in range(0, height, ORTHO_TILE_PX):
+            jobs.append((x, y, min(ORTHO_TILE_PX, width - x), min(ORTHO_TILE_PX, height - y)))
+
+    def tile(job: tuple[int, int, int, int]) -> tuple[tuple[int, int, int, int], bytes]:
+        x, y, w, h = job
+        te0, te1 = e0 + (e1 - e0) * x / width, e0 + (e1 - e0) * (x + w) / width
+        tn1, tn0 = n1 - (n1 - n0) * y / height, n1 - (n1 - n0) * (y + h) / height
+        q = {"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": "Raster", "STYLES": "",
+             "FORMAT": "image/jpeg", "CRS": "EPSG:2180", "BBOX": f"{tn0},{te0},{tn1},{te1}", "WIDTH": str(w),
+             "HEIGHT": str(h)}
+        data = _request(ORTHO_WMS + "?" + urllib.parse.urlencode(q), timeout=120)
+        if not data.startswith(b"\xff\xd8"):
+            raise ArchiError("GUGiK's orthophoto service did not return an image: " + data[:200].decode("utf-8", "replace"))
+        return job, data
+
+    with ThreadPoolExecutor(ORTHO_WORKERS) as pool:
+        for job, data in pool.map(tile, jobs):
+            deadline.check()
+            image.paste(Image.open(io.BytesIO(data)).convert("RGB"), (job[0], job[1]))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path, quality=90)
+    return {"file": path.name, "bbox": [e0, n0, e1, n1], "pixel_m": round((e1 - e0) / width, 4), "size_px": [width, height],
+            "year": sheet.get("year"), "sheet": sheet.get("sheet", ""), "native_pixel_m": sheet.get("pixel_m")}
 
 
 # ----------------------------------------------------------------------------- LoD2 roofs

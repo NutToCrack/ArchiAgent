@@ -41,8 +41,13 @@ MIN_SITE_SCALE, MAX_SITE_SCALE = 100, 5000
 MIN_SIDE_M = 20.0
 BED_MARGIN_MM = 5.0
 GIS_DIR = "00-gis"
+ORTHOPHOTO_FILE = "orthophoto.jpg"
+ORTHOPHOTO_INFO = "orthophoto.json"
 ZONING_DIR = "zoning"
 LAYERS = ("terrain", "buildings", "roads", "parcel", "parcels", "landcover", "greenery", "trees", "zoning")
+# layers fetched only when asked for: the orthophoto (texture for the CAD export, lane detection), lanes from
+# OpenStreetMap, and the surface model (NMPT) for landmarks
+OPTIONAL_LAYERS = ("orthophoto", "lanes", "surface")
 # the county packages of GUGiK (BDOT10k, 3D buildings and trees) these layers read; terrain reads BDOT10k's slopes
 COUNTY_LAYERS = {"terrain", "buildings", "roads", "greenery", "trees"}
 
@@ -161,9 +166,9 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
         raise ArchiError("Give exactly one of parcel_id, address, point [easting, northing] or bbox "
                          "[min_e, min_n, max_e, max_n] (EPSG:2180).")
     layers = list(layers or LAYERS)
-    bad = [x for x in layers if x not in LAYERS]
+    bad = [x for x in layers if x not in LAYERS + OPTIONAL_LAYERS]
     if bad:
-        raise ArchiError(f"Unknown layer(s) {', '.join(bad)}. Use any of: {', '.join(LAYERS)}.")
+        raise ArchiError(f"Unknown layer(s) {', '.join(bad)}. Use any of: {', '.join(LAYERS + OPTIONAL_LAYERS)}.")
     prof = printer_profile(printer_profile_id)
     dl = Deadline(env_limits().max_seconds, "fetch_site_data")
     warnings: list[str] = []
@@ -373,6 +378,16 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
         sources["parcel"] = {**services.SOURCES["parcel"], "fetched": now}
     (gis / "parcel.json").write_text(json.dumps(parcel_data, ensure_ascii=False), encoding="utf-8")
 
+    if "orthophoto" in layers:
+        try:
+            info = services.orthophoto(area, dl, gis / ORTHOPHOTO_FILE)
+            (gis / ORTHOPHOTO_INFO).write_text(json.dumps(info), encoding="utf-8")
+            sources["orthophoto"] = {**services.SOURCES["orthophoto"], "fetched": now, "year": info["year"],
+                                     "pixel_m": info["pixel_m"]}
+            if info["year"] is None:
+                warnings.append(tr("site.orthophoto_undated"))
+        except ArchiError as exc:
+            warnings.append(tr("site.no_orthophoto", error=str(exc)))
     zoning_dir = gis / ZONING_DIR
     zoning_meta = keep(f"{ZONING_DIR}/zoning.json", None)
     if "zoning" in layers:
@@ -389,7 +404,7 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
     src_file.write_text(json.dumps(sources, indent=2, ensure_ascii=False), encoding="utf-8")
 
     old_site = keep("site.json", {})
-    fetched_layers = [x for x in LAYERS if x in layers or x in old_site.get("layers", [])]
+    fetched_layers = [x for x in LAYERS + OPTIONAL_LAYERS if x in layers or x in old_site.get("layers", [])]
     site = {"job_id": job_id, "label": label, "crs": "EPSG:2180", "height_datum": "PL-KRON86-NH",
             "bbox": list(area), "size_m": [round(w, 1), round(h, 1)], "fetched": now, "layers": fetched_layers,
             "warnings": warnings}
@@ -822,9 +837,21 @@ def _joined(job_ids: list[str]) -> tuple[str, str, SiteInput, dict[str, Any], li
     return joined_id, label, site, join.join_sources(sources), issues
 
 
+def _orthophoto(job_id: str, joined: bool) -> dict[str, Any]:
+    """The orthophoto fetched with the job (layers=["orthophoto"]): its file, bbox, pixel size and year."""
+    if joined:
+        raise ArchiError(tr("export_site.texture_joined"))
+    gis = _gis(job_id)
+    if not (gis / ORTHOPHOTO_INFO).is_file() or not (gis / ORTHOPHOTO_FILE).is_file():
+        raise ArchiError(tr("export_site.texture_missing"))
+    info = json.loads((gis / ORTHOPHOTO_INFO).read_text(encoding="utf-8"))
+    return {**info, "path": gis / ORTHOPHOTO_FILE}
+
+
 def export_site_model(job_id: str | None = None, formats: list[str] | None = None, crs: str = "EPSG:2180",
                       origin: list[float] | None = None, zero_height: float = 0.0,
-                      clip: list[list[float]] | None = None, job_ids: list[str] | None = None) -> ToolOutput:
+                      clip: list[list[float]] | None = None, job_ids: list[str] | None = None,
+                      texture: bool = False) -> ToolOutput:
     from . import cad
 
     frame = cad.OutputFrame(crs, origin, zero_height, clip)  # checked before anything is loaded
@@ -855,7 +882,11 @@ def export_site_model(job_id: str | None = None, formats: list[str] | None = Non
     stored.update(_read_bridges(_bridge_file(job_id, joined)))
     if any(bridge_parts.deck_shapes.is_bridge(r) for r in site.roads):
         sources = {**sources, "bridge_details": services.SOURCES["bridge_details"]}
-    result = cad.export(site, out, label, list(formats or cad.DEFAULT_FORMATS), sources, frame, stored)
+    ortho = None
+    if texture:
+        ortho = _orthophoto(job_id, joined)
+        sources = {**sources, "orthophoto": services.SOURCES["orthophoto"]}
+    result = cad.export(site, out, label, list(formats or cad.DEFAULT_FORMATS), sources, frame, stored, ortho)
     found = result.pop("bridge_params")
     if found:  # new bridges with defaults added, edited entries kept as they are
         path = _bridge_file(job_id, joined)

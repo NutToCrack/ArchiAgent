@@ -515,8 +515,11 @@ async def fetch_site_data(
     margin_m: Annotated[float, Field(ge=0, le=500, description=(
         "Ground kept around the parcel on every side, in metres: use it for 'X m from the plot boundary'"))] = 40.0,
     layers: Annotated[list[Literal["terrain", "buildings", "roads", "parcel", "parcels", "landcover", "greenery",
-                                   "trees", "zoning"]] | None,
-                      Field(description="What to download. Default: all. Layers not listed keep what an earlier "
+                                   "trees", "zoning", "orthophoto", "lanes", "surface"]] | None,
+                      Field(description="What to download. Default: all except orthophoto, lanes and surface, "
+                                        "which are fetched only when listed (orthophoto: GUGiK's photo, a texture "
+                                        "for the CAD export; lanes: lane tags from OpenStreetMap; surface: GUGiK's "
+                                        "surface model, for landmarks). Layers not listed keep what an earlier "
                                         "fetch saved. trees reads GUGiK's 3D tree models, large files: the first "
                                         "fetch in a county can take a few minutes")] = None,
     printer_profile: Profile = None,
@@ -697,6 +700,10 @@ async def export_site_model(
     job_ids: Annotated[list[str] | None, Field(description=(
         "Jobs of a grid to join into one export, instead of job_id: the jobs fetched side by side for an area too "
         "big for one. Writes into a new job that records its parts"))] = None,
+    texture: Annotated[bool, Field(description=(
+        "Lay GUGiK's orthophoto on the terrain and the road surfaces in the OBJ (texture coordinates, an MTL map_Kd) "
+        "and the 3dm, written next to them as orthophoto.jpg. Needs the job fetched with layers=['orthophoto']. "
+        "Default false"))] = False,
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, ExportSiteOut]:
     """Writes the site at real size, in metres, for design software: terrain with carriageways, sidewalks and
@@ -717,7 +724,8 @@ async def export_site_model(
     from .site.tools import export_site_model as fn
 
     return await _run("export_site_model", {"job_id": job_id, "formats": formats, "crs": crs, "origin": origin,
-                                            "zero_height": zero_height, "clip": clip, "job_ids": job_ids},
+                                            "zero_height": zero_height, "clip": clip, "job_ids": job_ids,
+                                            "texture": texture},
                       fn, ExportSiteOut, ctx)
 
 

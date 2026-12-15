@@ -94,16 +94,25 @@ def write(geo: Any, path: Path, label: str, kinds: list[str], building_kind: Any
         model.Layers.Add(layer)
         index[kind] = len(model.Layers) - 1
     stats = {"objects": 0, "extrusions": 0, "mesh_buildings": 0}
+    photo = None
+    if geo.texture is not None and (path.parent / geo.texture_name).is_file():
+        material = rh.Material()
+        material.Name = "orthophoto"
+        material.SetBitmapTexture(str(path.parent / geo.texture_name))
+        model.Materials.Add(material)
+        photo = len(model.Materials) - 1
 
-    def attributes(kind: str, name: str, strings: dict[str, Any] | None = None) -> Any:
+    def attributes(kind: str, name: str, strings: dict[str, Any] | None = None, textured: bool = False) -> Any:
         a = rh.ObjectAttributes()
         a.LayerIndex, a.Name = index[kind], name
+        if textured:
+            a.MaterialIndex, a.MaterialSource = photo, rh.ObjectMaterialSource.MaterialFromObject
         for k, v in (strings or {}).items():
             a.SetUserString(k, str(v).lower() if isinstance(v, bool) else str(v))
         return a
 
     def mesh(kind: str, name: str, verts: np.ndarray, tris: np.ndarray, strings: dict[str, Any] | None = None,
-             crease: bool = False) -> None:
+             crease: bool = False, uv: np.ndarray | None = None) -> None:
         if not len(tris):
             return
         used, inverse = np.unique(tris, return_inverse=True)
@@ -115,9 +124,12 @@ def write(geo: Any, path: Path, label: str, kinds: list[str], building_kind: Any
             m.Vertices.Add(float(x), float(y), float(z))
         for p, q, r in f:
             m.Faces.AddFace(int(p), int(q), int(r))
+        if uv is not None and photo is not None:
+            for u, w in uv[used]:
+                m.TextureCoordinates.Add(float(u), float(w))
         m.Normals.ComputeNormals()
         m.Compact()
-        model.Objects.AddMesh(m, attributes(kind, name, strings))
+        model.Objects.AddMesh(m, attributes(kind, name, strings, uv is not None and photo is not None))
         stats["objects"] += 1
 
     def polyline(kind: str, name: str, pts: np.ndarray) -> None:
@@ -154,12 +166,13 @@ def write(geo: Any, path: Path, label: str, kinds: list[str], building_kind: Any
         solid.Transform(rh.Transform.Translation(0.0, 0.0, float(b["base"])))
         return solid if solid.IsValid and solid.IsSolid else None
 
-    mesh("terrain", "terrain", geo.terrain_vertices, geo.terrain_faces)
+    uv = geo.terrain_uv if photo is not None else None
+    mesh("terrain", "terrain", geo.terrain_vertices, geo.terrain_faces, uv=uv)
     from . import cad  # the tables of what lies where, once cad is loaded
 
     for kind in cad.SURFACES:
         if len(geo.surfaces[kind]):
-            mesh(kind, kind, geo.terrain_vertices, geo.surfaces[kind])
+            mesh(kind, kind, geo.terrain_vertices, geo.surfaces[kind], uv=None if kind == "water" else uv)
     for i, b in enumerate(geo.bridges):
         how = ("placeholder: its ends lie outside the area" if b["estimated"]
                else "measured by laser scanning (NMPT)" if b["measured"] else "from the terrain at its ends")
