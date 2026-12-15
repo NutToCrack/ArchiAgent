@@ -23,7 +23,7 @@ COLOURS = {"terrain": (184, 188, 158), "roads": (90, 90, 95), "sidewalks": (200,
            "squares": (209, 204, 194), "parking": (140, 140, 146), "footpaths": (204, 194, 173),
            "cycleways": (178, 115, 107), "tracks": (140, 127, 115), "bridges": (158, 158, 163),
            "study_area": (200, 50, 50), "plot": (200, 50, 50), "buildings": (235, 232, 224),
-           "plot_buildings": (235, 200, 176), "buildings_estimated": (240, 214, 176), "water": (115, 158, 204),
+           "plot_buildings": (235, 200, 176), "landmarks": (222, 190, 140), "buildings_estimated": (240, 214, 176), "water": (115, 158, 204),
            "woods": (90, 130, 78), "green_medium": (120, 155, 92), "green_low": (155, 188, 115),
            "recreation": (158, 199, 128), "trees": (84, 128, 72), "parcels": (115, 115, 115), "lane_lines": (255, 255, 255), "crossings": (245, 245, 245),
            "abutments": (128, 128, 133), "bridge_sidewalks": (178, 178, 180), "bridge_railings": (77, 77, 82),
@@ -147,7 +147,7 @@ def write(geo: Any, path: Path, label: str, kinds: list[str], building_kind: Any
 
     def extrusion(b: dict[str, Any]) -> Any | None:
         """The building as one closed extrusion, or None where the outline cannot make one."""
-        if len(b["outline"]) != 1 or b["roof"] == "lod2":  # a roof shape is a mesh
+        if len(b["outline"]) != 1 or b["roof"] != "flat":  # a roof shape is a mesh
             return None
         poly = orient(b["outline"][0], 1.0)  # outer counter-clockwise, courtyards clockwise
         outer = _ring(poly.exterior.coords)
@@ -186,6 +186,10 @@ def write(geo: Any, path: Path, label: str, kinds: list[str], building_kind: Any
     for i, b in enumerate(geo.buildings):
         kind = building_kind(b)
         strings = {"Id": b["id"], "Source": b["source"], "Height": b["height_m"], "HeightEstimated": b["estimated"]}
+        if b["landmark"]:
+            lm = b["landmark"]
+            strings.update(Landmark=True, ShapeSource=lm.shape_source, HeightCheckM=lm.height_check_m,
+                           Reason=lm.reason, Approximate=lm.approximate)
         solid = extrusion(b)
         name = f"{cad._OBJ_BUILDING[kind]}_{i + 1}"
         if solid is not None:
@@ -194,7 +198,7 @@ def write(geo: Any, path: Path, label: str, kinds: list[str], building_kind: Any
             stats["extrusions"] += 1
         else:
             mesh(kind, name, b["vertices"], b["faces"], {**strings, "Roof": b["roof"]})
-            stats["mesh_buildings"] += b["roof"] != "lod2"
+            stats["mesh_buildings"] += b["roof"] == "flat"
     for i, t in enumerate(geo.trees):
         mesh("trees", f"tree_{i + 1}", *tree_mesh(t), {"Id": t["id"], "Height": round(t["height"], 2)})
     for i, line in enumerate(geo.lane_lines):

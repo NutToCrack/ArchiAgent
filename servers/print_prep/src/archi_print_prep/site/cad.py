@@ -61,6 +61,7 @@ from .. import mfx
 from ..config import ArchiError, env_limits
 from ..i18n import tr
 from . import bridge_parts as bridge_detail
+from . import landmarks as landmark_shapes
 from . import bridges as bridge_shapes
 from . import greenery as green_shapes
 from . import roads as road_shapes
@@ -120,7 +121,7 @@ SURFACE_NAMES = {"roads": "Carriageways", "tracks": "Track beds", "cycleways": "
 LAYERS_3D = {"terrain": (8, None), "roads": (250, None), "tracks": (8, None), "cycleways": (12, None),
              "parking": (251, None), "squares": (254, None), "footpaths": (31, None), "sidewalks": (9, None),
              "water": (150, None), "recreation": (72, None), "green_medium": (3, None), "woods": (94, None),
-             "green_low": (83, None), "trees": (94, None), "buildings": (7, None), "buildings_estimated": (30, None),
+             "green_low": (83, None), "trees": (94, None), "buildings": (7, None), "buildings_estimated": (30, None), "landmarks": (41, None),
              "plot_buildings": (7, None), "bridges": (252, None), "abutments": (253, None), "bridge_sidewalks": (9, None),
              "bridge_railings": (7, None), "piers": (253, None), "pylons": (254, None), "cables": (7, None),
              "superstructure": (252, None), "lane_lines": (7, 0.13), "crossings": (7, 0.13), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13)}
@@ -190,7 +191,8 @@ def _number(v: float) -> str:
 
 def building_kind(b: dict[str, Any]) -> str:
     """The layer of a building: on the plot, else with a guessed height (so it can be told apart), else context."""
-    return "plot_buildings" if b["on_plot"] else "buildings_estimated" if b["estimated"] else "buildings"
+    return ("plot_buildings" if b["on_plot"] else "landmarks" if b["roof"] == "landmark" or b["landmark"] is not None
+            else "buildings_estimated" if b["estimated"] else "buildings")
 
 
 def layer_name(kind: str) -> str:
@@ -299,7 +301,13 @@ class SiteGeometry:
     """Everything in local metres, ready to write in any format; with a frame, moved into it (see reframe)."""
 
     def __init__(self, site: SiteInput, frame: OutputFrame | None = None, bridge_params: dict[str, Any] | None = None,
-                 texture: dict[str, Any] | None = None):
+                 texture: dict[str, Any] | None = None, landmarks: dict[str, Any] | None = None):
+        self.landmark_options = landmarks or {}  # {"add": [ids], "leave_out": [ids], "shell": [ids]}
+        self.surface = (landmark_shapes.Surface(np.asarray(site.surface["es"]), np.asarray(site.surface["ns"]),
+                                                np.asarray(site.surface["heights"]))
+                        if site.surface is not None and len(site.surface["es"]) > 2 else None)
+        self.landmarks: list[Any] = []  # landmarks.Landmark, as built
+        self.not_in_scan: list[str] = []  # guessed buildings the surface model does not show
         self.bridge_params = {k: dict(v) for k, v in (bridge_params or {}).items()}  # bridges.json: see bridge_parts
         e0, n0, e1, n1 = site.bbox
         self.E0, self.N0 = float(round((e0 + e1) / 2)), float(round((n0 + n1) / 2))
@@ -666,20 +674,57 @@ class SiteGeometry:
             ground = float(np.min(self.ground(np.column_stack([pts[:, 1], pts[:, 0]]))))
             base = min(ground, b["base_h"]) - BUILDING_SINK_M
             roof = self._roof_solid(b["roofs"], base) if b.get("roofs") else None
-            if roof is not None:
-                mesh = roof.to_mesh()
+            lm = self._landmark(b, polys, base) if self.surface is not None else None
+            if lm is not None and lm.solid is not None:
+                mesh, roof_kind = lm.solid.to_mesh(), "landmark"
+            elif roof is not None:
+                mesh, roof_kind = roof.to_mesh(), "lod2"
             else:
                 solid = mfx.extrude(cs, b["top_h"] - base)
                 if solid.is_empty():
                     continue
-                mesh = solid.translate([0.0, 0.0, base]).to_mesh()
+                mesh, roof_kind = solid.translate([0.0, 0.0, base]).to_mesh(), "flat"
             area = sum(p.area for p in polys)
             on_plot = not self.plot.is_empty and sum(p.intersection(self.plot).area for p in polys) >= PLOT_SHARE * area
             out.append({"id": b["id"], "height_m": round(b["top_h"] - b["base_h"], 2), "source": b.get("source", ""),
-                        "estimated": bool(b.get("estimated")), "roof": "lod2" if roof is not None else "flat", "on_plot": bool(on_plot), "outline": polys, "base": base, "top": float(b["top_h"]),
+                        "estimated": bool(b.get("estimated")), "roof": roof_kind, "landmark": lm, "on_plot": bool(on_plot),
+                        "outline": polys, "base": base, "top": float(b["top_h"]),
                         "vertices": np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3],
                         "faces": np.asarray(mesh.tri_verts, dtype=np.int64)})
         return out
+
+    def _landmark(self, b: dict[str, Any], polys: list[Polygon], base: float) -> Any | None:
+        """The landmark this building is, rebuilt from the surface model, or None: not one, left out by id, or not
+        in the scan. Guessed buildings the scan does not show are noted in self.not_in_scan."""
+        opts = self.landmark_options
+        outline = shapely.union_all(polys)
+        ground = lambda pts: self.ground(pts)  # noqa: E731
+        if b.get("estimated") and landmark_shapes.scan_shows(self.surface, outline, ground, self.E0, self.N0) < 0.1:
+            if b["top_h"] - b["base_h"] >= 3.0:
+                self.not_in_scan.append(b["id"])  # built after the scan: nothing to check its guessed height against
+            return None
+        if b["id"] in opts.get("leave_out", ()):
+            return None
+        forced = b["id"] in opts.get("add", ())
+        info = landmark_shapes.classify(self.surface, outline, float(b["top_h"]), ground, self.E0, self.N0, forced)
+        if info is None:
+            return None
+        lm = landmark_shapes.build(self.surface, outline, b["id"], ground, base, self.E0, self.N0, info,
+                                   shell=b["id"] in opts.get("shell", ()), roofs=b.get("roofs"))
+        if lm is None:
+            return None
+        if lm.solid is not None and self.clip is not None:
+            top = float(lm.solid.bounding_box()[5])
+            lm.solid = lm.solid ^ self._clip_prism(base, top)
+            if lm.solid.is_empty():
+                return None
+        self.landmarks.append(lm)
+        return lm
+
+    def _clip_prism(self, base: float, top: float) -> Any:
+        return mfx.extrude(mfx.even_odd([np.asarray(r.coords)[:-1] for p in _polys(self.clip)
+                                         for r in [p.exterior, *p.interiors]]), top + 1.0 - base).translate(
+            [0.0, 0.0, base])
 
     def _trees(self, site: SiteInput) -> list[dict[str, Any]]:
         """Trees at their scanned size: the crown as GUGiK's hull of the laser points, and a trunk of the
@@ -1104,12 +1149,20 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
                 element(kind, "IfcCivilElement", f"{a['name']} (bridge {i + 1})", a["vertices"], a["faces"],
                         object_type=PART_TYPES[kind])
     for b in geo.buildings:
-        if b["roof"] == "lod2":  # a roof shape is a mesh: it has no outline to extrude
-            el = element(building_kind(b), "IfcBuildingElementProxy", f"Context building {b['id'][-12:]}",
-                         b["vertices"], b["faces"], object_type="ContextBuilding")
+        if b["roof"] != "flat":  # a roof shape is a mesh: it has no outline to extrude
+            lm = b["landmark"]
+            el = element(building_kind(b), "IfcBuildingElementProxy",
+                         f"{'Landmark' if lm else 'Context building'} {b['id'][-12:]}", b["vertices"], b["faces"],
+                         object_type="Landmark" if lm else "ContextBuilding")
             ps = pset.add_pset(f, product=el, name="Archi_ContextBuilding")
-            pset.edit_pset(f, pset=ps, properties={"Height": b["height_m"], "HeightEstimated": b["estimated"],
-                                                   "OnPlot": b["on_plot"], "Source": b["source"] + ", roof LoD2"})
+            pset.edit_pset(f, pset=ps, properties={
+                "Height": b["height_m"], "HeightEstimated": b["estimated"], "OnPlot": b["on_plot"],
+                "Source": b["source"] + (f", shape from {lm.shape_source}" if lm else ", roof LoD2")})
+            if lm:
+                ps = pset.add_pset(f, product=el, name="Archi_Landmark")
+                pset.edit_pset(f, pset=ps, properties={"Landmark": True, "ShapeSource": lm.shape_source,
+                                                       "HeightCheckM": lm.height_check_m, "Reason": lm.reason,
+                                                       "Approximate": lm.approximate})
             continue
         if b["on_plot"]:
             kind, name, object_type = "plot_buildings", "Existing building on the plot", "ExistingOnPlot"
@@ -1226,7 +1279,8 @@ def write_plan_dxf(geo: SiteGeometry, path: Path) -> None:
     d.write(path)
 
 
-_OBJ_BUILDING = {"buildings": "building", "plot_buildings": "plot_building", "buildings_estimated": "building_estimated"}
+_OBJ_BUILDING = {"buildings": "building", "plot_buildings": "plot_building", "buildings_estimated": "building_estimated",
+                 "landmarks": "landmark"}
 OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks": "0.55 0.50 0.45",
                "cycleways": "0.70 0.45 0.42", "parking": "0.55 0.55 0.57", "squares": "0.82 0.80 0.76",
                "footpaths": "0.80 0.76 0.68", "sidewalks": "0.78 0.77 0.74", "water": "0.45 0.62 0.80",
@@ -1234,7 +1288,7 @@ OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks":
                "green_low": "0.60 0.74 0.45", "trees": "0.33 0.50 0.28", "bridges": "0.62 0.62 0.64", "abutments": "0.50 0.50 0.52", "bridge_sidewalks": "0.70 0.70 0.70",
                "bridge_railings": "0.30 0.30 0.32", "piers": "0.55 0.55 0.57", "pylons": "0.80 0.80 0.82",
                "cables": "0.20 0.20 0.22", "superstructure": "0.60 0.60 0.62",
-               "buildings": "0.92 0.91 0.88", "buildings_estimated": "0.94 0.84 0.69", "plot_buildings": "0.95 0.86 0.78", "plot": "0.85 0.20 0.20",
+               "buildings": "0.92 0.91 0.88", "buildings_estimated": "0.94 0.84 0.69", "landmarks": "0.86 0.74 0.55", "plot_buildings": "0.95 0.86 0.78", "plot": "0.85 0.20 0.20",
                "lane_lines": "1.0 1.0 1.0", "crossings": "1.0 1.0 1.0", "parcels": "0.45 0.45 0.45", "study_area": "0.45 0.45 0.45"}
 
 
@@ -1346,12 +1400,12 @@ def model_layers(geo: SiteGeometry) -> list[str]:
 
 def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sources: dict[str, Any],
            frame: OutputFrame | None = None, bridge_params: dict[str, Any] | None = None,
-           texture: dict[str, Any] | None = None) -> dict[str, Any]:
+           texture: dict[str, Any] | None = None, landmarks: dict[str, Any] | None = None) -> dict[str, Any]:
     bad = [x for x in formats if x not in FORMATS]
     if bad:
         raise ArchiError(f"Unknown format(s) {', '.join(bad)}. Use any of: {', '.join(FORMATS)}.")
     out_dir.mkdir(parents=True, exist_ok=True)
-    geo = SiteGeometry(site, frame, bridge_params, texture)
+    geo = SiteGeometry(site, frame, bridge_params, texture, landmarks)
     files, counts = [], {}
     if texture and ("obj" in formats or "3dm" in formats):
         shutil.copyfile(texture["path"], out_dir / ORTHOPHOTO_NAME)
@@ -1401,6 +1455,10 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
         "buildings": len(geo.buildings),
         "buildings_on_plot": sum(b["on_plot"] for b in geo.buildings),
         "buildings_lod2_roofs": sum(b["roof"] == "lod2" for b in geo.buildings),
+        "landmarks": [{"id": lm.id, "reason": lm.reason, "shape_source": lm.shape_source,
+                       "height_check_m": lm.height_check_m, "approximate": lm.approximate, "spires": lm.spires,
+                       **({"open_m2": round(lm.open_m2)} if lm.open_m2 else {})} for lm in geo.landmarks],
+        "buildings_not_in_scan": list(geo.not_in_scan),
         "buildings_estimated": sum(b["estimated"] for b in geo.buildings),  # added from EGiB or OpenStreetMap
         "trees": len(geo.trees),
         "plot_outlines": len(geo.parcel_lines),

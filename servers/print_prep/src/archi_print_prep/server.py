@@ -534,8 +534,10 @@ async def fetch_site_data(
     BDOT10k) and the street land sidewalks come from (BDOT10k), the plot (ULDK), every parcel around it with its
     land use (GUGiK land register), green areas and water (OpenStreetMap), high, medium and low greenery
     (BDOT10k), trees with their height and crown (GUGiK 3D tree models, laser-scanned), and zoning: local plans
-    and the general plan (GUGiK services). The only Archi tool
-    that goes online. Give exactly one of parcel_id, address, point or bbox. Returns the model size and tile
+    and the general plan (GUGiK services). Optional layers, only when listed: orthophoto (GUGiK's photo, a
+    texture for the CAD export), lanes (lane lines and zebra crossings from OpenStreetMap lane tags, corrected
+    by the orthophoto where it is fine enough) and surface (GUGiK's surface model, for landmarks); roofs=lod2
+    adds LoD2 roof shapes. The only Archi tool that goes online. Give exactly one of parcel_id, address, point or bbox. Returns the model size and tile
     count at 1:200, 1:500 and 1:1000, scale_fit (the largest scale on one tile), and the plans and zone limits
     on the plot."""
     args = {"parcel_id": parcel_id, "address": address, "point": point, "bbox": bbox, "size_m": size_m,
@@ -675,6 +677,11 @@ class ExportSiteOut(BaseModel):
     trees: int = Field(0, description="Trees at their scanned size: crown as GUGiK scanned it, trunk estimated")
     plot_outlines: int
     ifc_elements: dict[str, int] | None = None
+    landmarks: list[dict] = Field(default_factory=list, description=(
+        "Landmarks rebuilt from the surface model: id, reason, shape_source (lod2, surface levels, surface mesh, "
+        "surface shell), height_check_m (95th percentile gap to the surface model), approximate, spires"))
+    buildings_not_in_scan: list[str] = Field(default_factory=list, description=(
+        "Guessed buildings the surface model does not show: built after the scan"))
     issues: list[str] = Field(default_factory=list)
 
 
@@ -704,6 +711,12 @@ async def export_site_model(
         "Lay GUGiK's orthophoto on the terrain and the road surfaces in the OBJ (texture coordinates, an MTL map_Kd) "
         "and the 3dm, written next to them as orthophoto.jpg. Needs the job fetched with layers=['orthophoto']. "
         "Default false"))] = False,
+    landmarks: Annotated[dict[str, list[str]] | None, Field(description=(
+        "Landmarks rebuilt from the surface model (needs the job fetched with layers=['surface']). Buildings whose "
+        "surface-model top stands 10 m over their LoD1 top, or whose roof heights spread 8 m, are found "
+        "automatically and get their stepped or curved shape, spires and open space. Keys: add (GUGiK building ids "
+        "to treat as landmarks), leave_out (ids to leave as blocks), shell (ids built as a roof of constant "
+        "thickness carried by the outline: canopies, stadium roofs). Not used by build_site"))] = None,
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, ExportSiteOut]:
     """Writes the site at real size, in metres, for design software: terrain with carriageways, sidewalks and
@@ -711,7 +724,10 @@ async def export_site_model(
     trunks) and the plot outline. Unlike build_site's print model nothing is stylised or exaggerated. IFC4
     (georeferenced, for Revit, Archicad, FreeCAD, Bonsai); DXF in two files, the 3D model and a 2D site plan with
     a layer per element and drawing line weights (plot 0.50, buildings 0.35, kerbs 0.25, sidewalks and trees 0.18,
-    parcels 0.13 mm, shrubs hatched, contours); OBJ; and a CSV of terrain points. Local origin at the area centre
+    parcels 0.13 mm, shrubs hatched, contours, lane lines and crossings); OBJ; a CSV of terrain points; and,
+    only when asked for, a Rhino 3dm (layers, closed building extrusions, user strings). Buildings with guessed
+    heights are on a layer of their own; with LoD2 roofs, a surface model or an orthophoto fetched, roofs take
+    their shapes, landmarks are rebuilt and texture=true lays the photo on the ground. Local origin at the area centre
     in EPSG:2180 with true heights, unless crs, origin and zero_height say otherwise: to fit the user's own model,
     pass its grid (PUWG 2000 zones are EPSG:2176-2179), its origin and the height of its z = 0, and its frame as
     clip. The grid, the origin and the zero height are in the IFC and in README.txt. Writes into the job's cad/
@@ -725,7 +741,7 @@ async def export_site_model(
 
     return await _run("export_site_model", {"job_id": job_id, "formats": formats, "crs": crs, "origin": origin,
                                             "zero_height": zero_height, "clip": clip, "job_ids": job_ids,
-                                            "texture": texture},
+                                            "texture": texture, "landmarks": landmarks},
                       fn, ExportSiteOut, ctx)
 
 

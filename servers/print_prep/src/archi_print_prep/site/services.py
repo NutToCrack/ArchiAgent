@@ -73,6 +73,9 @@ SOURCES = {
     "lanes": {"source": "OpenStreetMap lane tags and crossings (Overpass API); lines are calculated from them and "
                         "marked guessed",
               "url": "https://overpass-api.de", "licence": "(c) OpenStreetMap contributors, ODbL"},
+    "surface": {"source": "GUGiK NMPT, the surface model (WCS), PL-KRON86-NH heights: the top of buildings and "
+                          "everything else, on a 0.5 m grid in cities and 1 m elsewhere; used to rebuild landmarks",
+                "url": NMPT_WCS_URL, "licence": "Free for any use (Polish open geodata)"},
     "roads": {"source": "OpenStreetMap roads and paths (OpenFreeMap vector tiles), widths measured in GUGiK "
                         "BDOT10k carriageways (OT_SKJZ_L) where they match",
               "url": "https://openfreemap.org; https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
@@ -539,6 +542,61 @@ def deck_surface(roads: list[dict[str, Any]], deadline: Deadline) -> list[list[f
     if failed and not out:
         raise ArchiError(failed[0])
     return out
+
+
+SURFACE_WINDOW_M = 250.0  # the surface model service takes about a minute a request, whatever its size
+SURFACE_WORKERS = 4
+SURFACE_BUDGET_S = 600.0
+
+
+def surface_grid(bbox: tuple[float, float, float, float], deadline: Deadline
+                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """GUGiK's surface model (NMPT, PL-KRON86-NH heights, like the terrain model) over the area, at its own cells
+    (0.5 m in cities, 1 m elsewhere): (cell centres east, cell centres north, heights[rows = north]). Cells the
+    service does not fill are NaN. Windows of SURFACE_WINDOW_M run SURFACE_WORKERS at a time."""
+    e0, n0, e1, n1 = bbox
+    windows = [(a, b, min(a + SURFACE_WINDOW_M, e1), min(b + SURFACE_WINDOW_M, n1))
+               for a in np.arange(e0, e1, SURFACE_WINDOW_M) for b in np.arange(n0, n1, SURFACE_WINDOW_M)]
+    start = time.monotonic()
+
+    def window(w: tuple[float, float, float, float]) -> tuple[np.ndarray, float, float, float] | None:
+        if time.monotonic() - start > SURFACE_BUDGET_S:
+            return None
+        a, b, c, d = w
+        query = urllib.parse.urlencode({
+            "SERVICE": "WCS", "VERSION": "2.0.1", "REQUEST": "GetCoverage", "COVERAGEID": NMPT_COVERAGE,
+            "FORMAT": "image/x-aaigrid", "SUBSETTINGCRS": "EPSG:2180"}) + \
+            f"&SUBSET=x({a - 1:.2f},{c + 1:.2f})&SUBSET=y({b - 1:.2f},{d + 1:.2f})"
+        return _ascii_grid(_request(f"{NMPT_WCS}?{query}", timeout=240, retries=1))
+
+    tiles, failed = [], []
+    with ThreadPoolExecutor(SURFACE_WORKERS) as pool:
+        for f in as_completed([pool.submit(window, w) for w in windows]):
+            deadline.check()
+            try:
+                got = f.result()
+            except ArchiError as exc:
+                failed.append(str(exc))
+                continue
+            if got is not None:
+                tiles.append(got)
+    if not tiles:
+        raise ArchiError(failed[0] if failed else "GUGiK's surface model returned no cells for this area.")
+    cell = float(np.median([t[3] for t in tiles]))
+    west = min(t[1] for t in tiles)
+    south = min(t[2] for t in tiles)
+    east = max(t[1] + t[3] * t[0].shape[1] for t in tiles)
+    north = max(t[2] + t[3] * t[0].shape[0] for t in tiles)
+    nx, ny = int(round((east - west) / cell)), int(round((north - south) / cell))
+    out = np.full((ny, nx), np.nan)
+    for grid, w, s, c in tiles:  # rows of a tile run north to south
+        j = int(round((w - west) / cell))
+        i = int(round((north - (s + c * grid.shape[0])) / cell))
+        h, v = grid.shape
+        out[i:i + h, j:j + v] = np.where(np.isfinite(grid), grid, out[i:i + h, j:j + v])
+    es = west + cell * (np.arange(nx) + 0.5)
+    ns = south + cell * (np.arange(ny) + 0.5)
+    return es, ns, out[::-1]  # north up in the file, ascending in the arrays
 
 
 def terrain_grid(bbox: tuple[float, float, float, float], resolution: float, deadline: Deadline

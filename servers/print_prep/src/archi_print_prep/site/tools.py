@@ -41,6 +41,7 @@ MIN_SITE_SCALE, MAX_SITE_SCALE = 100, 5000
 MIN_SIDE_M = 20.0
 BED_MARGIN_MM = 5.0
 GIS_DIR = "00-gis"
+SURFACE_FILE = "surface.npz"
 ORTHOPHOTO_FILE = "orthophoto.jpg"
 ORTHOPHOTO_INFO = "orthophoto.json"
 ZONING_DIR = "zoning"
@@ -388,6 +389,13 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                 warnings.append(tr("site.orthophoto_undated"))
         except ArchiError as exc:
             warnings.append(tr("site.no_orthophoto", error=str(exc)))
+    if "surface" in layers:
+        try:
+            ses, sns, sgrid = services.surface_grid(area, dl)
+            np.savez_compressed(gis / SURFACE_FILE, es=ses, ns=sns, heights=sgrid.astype(np.float32))
+            sources["surface"] = {**services.SOURCES["surface"], "fetched": now, "cell_m": float(ses[1] - ses[0])}
+        except ArchiError as exc:
+            warnings.append(tr("site.no_surface", error=str(exc)))
     if "lanes" in layers:  # after the orthophoto: where there is one, it corrects the calculated lines
         _fetch_lanes(area, roads, buildings, gis, dl, sources, warnings, now)
     zoning_dir = gis / ZONING_DIR
@@ -626,6 +634,7 @@ def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
         slopes=read("slopes.json", []),
         deck_heights=read("deck_heights.json", []),
         lanes=read("lanes.json", None),
+        surface=(dict(np.load(gis / SURFACE_FILE)) if (gis / SURFACE_FILE).is_file() else None),
     )
 
 
@@ -891,6 +900,22 @@ def _joined(job_ids: list[str]) -> tuple[str, str, SiteInput, dict[str, Any], li
     return joined_id, label, site, join.join_sources(sources), issues
 
 
+def _mark_landmarks(job_id: str, found: list[dict[str, Any]]) -> None:
+    """landmark: true, the reason and how the shape was made, on the buildings of 00-gis/buildings.json."""
+    path = _gis(job_id) / "buildings.json"
+    if not path.is_file():
+        return
+    by_id = {x["id"]: x for x in found}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for b in data:
+        b.pop("landmark", None)
+        if b["id"] in by_id:
+            x = by_id[b["id"]]
+            b.update(landmark=True, landmark_reason=x["reason"], landmark_shape=x["shape_source"],
+                     landmark_height_check_m=x["height_check_m"])
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
 def _orthophoto(job_id: str, joined: bool) -> dict[str, Any]:
     """The orthophoto fetched with the job (layers=["orthophoto"]): its file, bbox, pixel size and year."""
     if joined:
@@ -905,8 +930,13 @@ def _orthophoto(job_id: str, joined: bool) -> dict[str, Any]:
 def export_site_model(job_id: str | None = None, formats: list[str] | None = None, crs: str = "EPSG:2180",
                       origin: list[float] | None = None, zero_height: float = 0.0,
                       clip: list[list[float]] | None = None, job_ids: list[str] | None = None,
-                      texture: bool = False) -> ToolOutput:
+                      texture: bool = False, landmarks: dict[str, list[str]] | None = None) -> ToolOutput:
     from . import cad
+
+    options = {k: [str(i) for i in (landmarks or {}).get(k, [])] for k in ("add", "leave_out", "shell")}
+    unknown = set(landmarks or {}) - set(options)
+    if unknown:
+        raise ArchiError(f"landmarks takes add, leave_out and shell (lists of GUGiK building ids), not {', '.join(sorted(unknown))}.")
 
     frame = cad.OutputFrame(crs, origin, zero_height, clip)  # checked before anything is loaded
     parts = list(dict.fromkeys(job_ids or []))
@@ -940,7 +970,17 @@ def export_site_model(job_id: str | None = None, formats: list[str] | None = Non
     if texture:
         ortho = _orthophoto(job_id, joined)
         sources = {**sources, "orthophoto": services.SOURCES["orthophoto"]}
-    result = cad.export(site, out, label, list(formats or cad.DEFAULT_FORMATS), sources, frame, stored, ortho)
+    if site.surface is None and (options["add"] or options["shell"]):
+        raise ArchiError(tr("export_site.landmarks_need_surface"))
+    if site.surface is not None:
+        sources = {**sources, "surface": sources.get("surface", services.SOURCES["surface"])}
+    result = cad.export(site, out, label, list(formats or cad.DEFAULT_FORMATS), sources, frame, stored, ortho,
+                        options if site.surface is not None else None)
+    if result["landmarks"] and not joined:
+        _mark_landmarks(job_id, result["landmarks"])
+    if result["buildings_not_in_scan"]:
+        issues.append(tr("export_site.not_in_scan", n=len(result["buildings_not_in_scan"]),
+                         list=", ".join(result["buildings_not_in_scan"][:5])))
     found = result.pop("bridge_params")
     if found:  # new bridges with defaults added, edited entries kept as they are
         path = _bridge_file(job_id, joined)
