@@ -63,7 +63,13 @@ and asks the service for the zone's limits.
   footbridges at 1:1000 and larger, become decks over the gap the bare-ground terrain leaves. Each deck runs
   between the road heights at its abutments, 1.5 m deep at real size (at least 1 mm and the minimum wall), and
   rises over the ways beneath to the usual headroom (4.7 m over roads, 6 m over railways, 2.5 m over paths),
-  falling from there at 5 % and climbing from an abutment at most 10 % (steps 45°). A bridge with both ends
+  falling from there at 5 % and climbing from an abutment at most 10 % (steps 45°). Over water the crest is the
+  water's level (the ground at its edge) plus WATER_BASE_M 2.5 m and 4 cm per metre crossed, limited to 12 m over
+  rivers, 5 m over canals and lakes, 3 m over other water; a waterway drawn as a line gives 6 (river), 4 (canal), 2.5
+  (stream) or 1 m (drain, ditch). A railway deck is one grade of at most 2 %. The CAD export measures decks: GUGiK's
+  NMPT (WCS `DSM_PL-KRON86-NH`, 0.5 m, the point-list service has no NMPT) is sampled along bridge lines at fetch time
+  into `deck_heights.json` (median over a disc, so vehicles and trees don't count) and a deck that those samples
+  cover and that are not below its abutments takes them. A bridge with both ends
   outside the area is a flat placeholder, reported as such. Where the opening under a deck is too low to print,
   a solid fills it. Piers
   split spans longer than 40 mm, standing off the roads and railways beneath where there is room, and hold each
@@ -132,8 +138,8 @@ sunken streets, no piers, no minimum walls.
 - The DXF files are written by Archi (AutoCAD 2000 format) and checked in LibreOffice and Blender, not yet in
   Archicad, Revit or AutoCAD.
 - Bridge piers are placed by Archi, not surveyed. A tile seam across a bridge over a road puts the piers holding
-  the cut ends on that road. Deck heights are not measured: a deck rises to the standard headroom over what it
-  crosses, so a bridge with less in reality comes out higher, and a placeholder is flat.
+  the cut ends on that road. Deck heights are measured only in the CAD export (jobs fetched since NMPT sampling
+  was added); otherwise a deck rises to the standard headroom over what it crosses, and a placeholder is flat.
 - Terrain fetched by an older Archi got a height for only the first 1000 points of each request; the rest were
   copied from neighbours, so the ground came out in blocky steps. The tools warn about such a job; refetch with
   `layers=["terrain"]`.

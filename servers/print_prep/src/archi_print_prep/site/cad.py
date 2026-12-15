@@ -597,7 +597,11 @@ class SiteGeometry:
         if self.clip is not None:
             area = area ^ bridge_shapes.to_cross_section(self.clip)
         out, on_ground = [], []
-        for d in bridge_shapes.find_decks(site.roads, bridge_shapes.LEVEL_ORDER, self.local, 1.0, ground_at):
+        deck_h = np.asarray(site.deck_heights, dtype=np.float64).reshape(-1, 3)
+        measured = np.column_stack([self.local(deck_h[:, :2]), deck_h[:, 2]]) if len(deck_h) else None
+        water = bridge_shapes.water_shapes(site.cover, self.local)
+        for d in bridge_shapes.find_decks(site.roads, bridge_shapes.LEVEL_ORDER, self.local, 1.0, ground_at,
+                                          water=water, measured=measured):
             if not d.usable:
                 continue
             pts = np.vstack([bridge_shapes.sample_chain(c, 1.0)[1] for c in d.chains])
@@ -611,6 +615,7 @@ class SiteGeometry:
                 continue
             mesh = bridge_shapes.deck_solid(cs, d.top, bridge_shapes.DECK_M, step=2.0).to_mesh()
             out.append({"kind": d.kind, "estimated": d.estimated, "crossings": len(d.cross),
+                        "measured": bool(d.measured_by),
                         "outline": [np.asarray(q) for q in cs.to_polygons()],
                         "vertices": np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3],
                         "faces": np.asarray(mesh.tri_verts, dtype=np.int64)})

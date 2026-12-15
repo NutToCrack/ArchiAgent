@@ -51,6 +51,7 @@ def join_sites(sites: list[SiteInput]) -> tuple[SiteInput, list[int]]:
         cover=_cover([s.cover for s in sites]),
         trees=trees, tree_crowns=crowns,
         slopes=_unique([x for s in sites for x in s.slopes], json.dumps),
+        deck_heights=_unique([p for s in sites for p in s.deck_heights], lambda p: (round(p[0], 1), round(p[1], 1))),
         outline=_outline(sites, bbox, float(es[1] - es[0])),
     )
     return joined, resampled

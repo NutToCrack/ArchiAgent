@@ -141,7 +141,12 @@ How it's built:
   road, railway or path passes beneath, the deck rises to clear it by the usual headroom (4.7 m over a road, 6 m
   over a railway, 2.5 m over a path, worked out on the real ground, not the contour steps) and falls from there
   at 5 %. It never climbs from an abutment more steeply than a 10 % ramp (45° on steps), and a footway mapped
-  beside the road on the same bridge stays level with it. A bridge whose ends both lie outside the area is a
+  beside the road on the same bridge stays level with it. Over a river, lake or canal it also rises to a crest:
+  the water's level (the ground at its edge) plus 2.5 m and 4 cm for each metre of water crossed, at most 12 m over
+  a river, 5 m over a canal or lake and 3 m over other water; a stream or ditch drawn as a line gets 2.5 or 1 m.
+  A railway deck is level within 2 % instead of following the ground at its ends. In the CAD export a deck takes
+  its top from GUGiK's surface model (NMPT), sampled along the bridge at fetch time, where that covers the deck and
+  is plausible; the rules above are the fallback. A bridge whose ends both lie outside the area is a
   flat placeholder as high as the ways beneath it need, and the build says so. A deck is about 1.5 m deep at
   real size, and never thinner than 1 mm or the minimum wall. Where the opening under a deck gets too low to
   print, near an abutment, a solid fills it. A deck that lies on the ground, such as an embankment the
@@ -161,8 +166,9 @@ Known limits:
   where the register withholds the floors (Kraków does).
 - Tiles have no alignment pins.
 - A tile seam across a bridge over a road puts the piers that hold the cut ends on that road.
-- Bridge heights aren't measured: a deck rises to the standard headroom over what it crosses, so a bridge
-  with less headroom in reality comes out higher, and a placeholder is flat.
+- Bridge heights are measured only in the CAD export, from the surface model, and only for jobs fetched with
+  this version (`deck_heights.json`); elsewhere a deck rises to the standard headroom over what it crosses, so a
+  bridge with less headroom in reality comes out higher, and a placeholder is flat.
 - Lanes aren't marked: OpenFreeMap's tiles carry no lane counts, so a carriageway is one surface of its width.
 - In dense areas a few tiles can keep 2–4 mm² of surface just under the minimum wall near a seam, enough
   for `check_printability` to mark them red. The other tiles stay under its 2 mm² limit.

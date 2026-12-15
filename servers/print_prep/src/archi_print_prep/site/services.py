@@ -43,6 +43,7 @@ USER_AGENT = "archi-site/0.1 (local architectural model tool)"
 ULDK = "https://uldk.gugik.gov.pl/"
 UUG = "https://services.gugik.gov.pl/uug/"
 NMT_POINTS = "https://services.gugik.gov.pl/nmt/"
+NMPT_WCS_URL = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMPT/GRID1/WCS/DigitalSurfaceModel"
 BUILDINGS_WMS = "https://integracja.gugik.gov.pl/cgi-bin/ModeleBudynkow3D"
 BUILDINGS_BASE = "https://integracja.gugik.gov.pl/Budynki3D/"
 EGIB_WFS = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza"
@@ -64,6 +65,8 @@ SOURCES = {
                         "BDOT10k carriageways (OT_SKJZ_L) where they match",
               "url": "https://openfreemap.org; https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
               "licence": "OpenStreetMap: (c) OpenStreetMap contributors, ODbL; BDOT10k: free for any use"},
+    "deck_heights": {"source": "GUGiK NMPT, the surface model with bridge decks (WCS), sampled along bridge lines",
+                     "url": NMPT_WCS_URL, "licence": "Free for any use"},
     "roads_bdot10k": {"source": "GUGiK BDOT10k carriageways (OT_SKJZ_L), with measured surface widths",
                       "url": "https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
                       "licence": "Free for any use (Polish open geodata)"},
@@ -375,6 +378,104 @@ def _heights(pts: np.ndarray, deadline: Deadline, depth: int = 0) -> np.ndarray:
     if missing.any() and not missing.all() and depth < 20:
         vals[missing] = _heights(pts[missing], deadline, depth + 1)
     return vals
+
+
+NMPT_WCS = NMPT_WCS_URL
+NMPT_COVERAGE = "DSM_PL-KRON86-NH"  # the surface model (ground, buildings, trees, bridge decks), same height datum
+DECK_STEP_M = 1.0  # surface samples along a bridge line
+DECK_CHUNK_M = 400.0  # one request covers this much of a line: the service takes about a minute per request
+DECK_DISC_M = (1.0, 3.0)  # the median over a disc this wide (by half the deck's width) ignores vehicles and trees
+DECK_BUDGET_S = 300.0  # sampling stops asking after this long; decks without samples use the computed height
+DECK_WORKERS = 4
+
+
+def _ascii_grid(raw: bytes) -> tuple[np.ndarray, float, float, float] | None:
+    """(heights[rows = north, top row first], west, south, cell) from a WCS answer in ESRI ASCII grid format."""
+    at = raw.find(b"ncols")
+    if at < 0:
+        return None
+    end = raw.find(b"\r\n--wcs", at)
+    lines = raw[at:end if end > 0 else len(raw)].decode("ascii", "ignore").split("\n")
+    head, first = {}, 0
+    while first < len(lines) and lines[first].strip()[:1].isalpha():  # header lines; the service may omit NODATA
+        parts = lines[first].split(None, 1)
+        if len(parts) == 2:
+            head[parts[0].lower()] = parts[1].strip()
+        first += 1
+    try:
+        cols, rows = int(head["ncols"]), int(head["nrows"])
+        grid = np.array(" ".join(lines[first:]).split(), dtype=np.float64)[: rows * cols].reshape(rows, cols)
+        nodata = float(head.get("nodata_value", -9999))
+        grid[grid == nodata] = np.nan
+        cell = float(head["cellsize"]) if "cellsize" in head else (float(head["dx"]) + float(head["dy"])) / 2
+        return grid, float(head["xllcorner"]), float(head["yllcorner"]), cell
+    except (KeyError, ValueError):
+        return None
+
+
+def _deck_chunk(chunk: np.ndarray, disc: float) -> list[list[float]]:
+    """The surface model's height at points along a bridge: the median of the cells within disc of each."""
+    (e0, n0), (e1, n1) = chunk.min(axis=0) - disc - 1, chunk.max(axis=0) + disc + 1
+    query = urllib.parse.urlencode({
+        "SERVICE": "WCS", "VERSION": "2.0.1", "REQUEST": "GetCoverage", "COVERAGEID": NMPT_COVERAGE,
+        "FORMAT": "image/x-aaigrid", "SUBSETTINGCRS": "EPSG:2180"}) + \
+        f"&SUBSET=x({e0:.2f},{e1:.2f})&SUBSET=y({n0:.2f},{n1:.2f})"
+    got = _ascii_grid(_request(f"{NMPT_WCS}?{query}", timeout=180, retries=1))
+    if got is None:
+        return []
+    grid, west, south, cell = got
+    top = south + cell * grid.shape[0]
+    ce = west + cell * (np.arange(grid.shape[1]) + 0.5)
+    cn = top - cell * (np.arange(grid.shape[0]) + 0.5)
+    out: list[list[float]] = []
+    for e, n in chunk:
+        cols = np.flatnonzero(abs(ce - e) <= disc)
+        rows = np.flatnonzero(abs(cn - n) <= disc)
+        if not len(cols) or not len(rows):
+            continue
+        cells = grid[np.ix_(rows, cols)]
+        near = (ce[cols][None, :] - e) ** 2 + (cn[rows][:, None] - n) ** 2 <= disc * disc
+        vals = cells[near & np.isfinite(cells)]
+        if len(vals):
+            out.append([round(float(e), 2), round(float(n), 2), round(float(np.median(vals)), 2)])
+    return out
+
+
+def deck_surface(roads: list[dict[str, Any]], deadline: Deadline) -> list[list[float]]:
+    """The surface model's height along each bridge line: [[e, n, h], ...] every DECK_STEP_M, the median of the
+    model's cells within a disc (DECK_DISC_M) so passing vehicles and overhanging trees don't count. Requests run
+    DECK_WORKERS at a time for at most DECK_BUDGET_S; what could not be asked for or came back empty is missing,
+    and the decks there keep their computed height."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    from .bridges import is_bridge
+
+    work: list[tuple[np.ndarray, float]] = []
+    for r in roads:
+        if not is_bridge(r):
+            continue
+        line = np.asarray(r["line"], dtype=np.float64)
+        seg = np.hypot(*np.diff(line, axis=0).T)
+        s = np.arange(0.0, seg.sum() + 1e-9, DECK_STEP_M)
+        along = np.r_[0.0, np.cumsum(seg)]
+        pts = np.column_stack([np.interp(s, along, line[:, 0]), np.interp(s, along, line[:, 1])])
+        disc = min(DECK_DISC_M[1], max(DECK_DISC_M[0], 0.6 * float(r.get("width_m", 4.0)) / 2))
+        step = int(DECK_CHUNK_M / DECK_STEP_M)
+        work += [(pts[a:a + step + 1], disc) for a in range(0, len(pts), step)]
+    out: list[list[float]] = []
+    start, failed = time.monotonic(), []
+    with ThreadPoolExecutor(DECK_WORKERS) as pool:
+        futures = [pool.submit(lambda c, d: _deck_chunk(c, d) if time.monotonic() - start < DECK_BUDGET_S else [],
+                               c, d) for c, d in work]
+        for f in as_completed(futures):
+            deadline.check()
+            try:
+                out += f.result()
+            except ArchiError as exc:
+                failed.append(str(exc))
+    if failed and not out:
+        raise ArchiError(failed[0])
+    return out
 
 
 def terrain_grid(bbox: tuple[float, float, float, float], resolution: float, deadline: Deadline

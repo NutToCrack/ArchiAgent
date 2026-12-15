@@ -294,6 +294,15 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
             sources["roads"] = {**services.SOURCES["roads_bdot10k"], "fetched": now, "counties": counties}
     (gis / "roads.json").write_text(json.dumps(roads, ensure_ascii=False), encoding="utf-8")
     if "roads" in layers:
+        try:  # the surface model has the bridge decks the ground model lacks: measure them for the CAD export
+            decks = services.deck_surface(roads, dl)
+            (gis / "deck_heights.json").write_text(json.dumps(decks), encoding="utf-8")
+            if decks:
+                sources["deck_heights"] = {**services.SOURCES["deck_heights"], "fetched": now}
+            else:
+                sources.pop("deck_heights", None)
+        except ArchiError as exc:
+            warnings.append(tr("site.no_deck_heights", error=str(exc)))
         try:
             street = services.street_land_in(area, counties, cache / "bdot10k", dl)
             (gis / "street_land.json").write_text(json.dumps(street), encoding="utf-8")
@@ -509,6 +518,7 @@ def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
         trees=read("trees.json", []),
         tree_crowns=crowns,
         slopes=read("slopes.json", []),
+        deck_heights=read("deck_heights.json", []),
     )
 
 

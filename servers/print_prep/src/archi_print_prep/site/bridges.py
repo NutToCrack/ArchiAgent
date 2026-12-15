@@ -17,6 +17,15 @@ bridges (brunnel=bridge, see osm.py); this module turns them into decks:
   straight line between two low ends, and a footway mapped beside the road on the same bridge stays level with it.
   Headroom is worked out on the real ground, not on a model's contour steps (which can make a cutting shallower
   than it is), and the deck rises above its line between the abutments by as much as the real one has to.
+- Water: where a deck crosses a water area or a waterway it also rises to a crest over it. The water level is the
+  ground at the water's edge on the line; the clearance grows with the crossing (WATER_BASE_M plus WATER_PER_M
+  for each metre of water) up to a limit by class (WATER_MAX_M), and a stream or ditch line gets its class's
+  clearance. The ramps' grade limit still caps how high a short bridge can climb from its abutments.
+- Measured decks: GUGiK's surface model (NMPT) includes bridge decks. fetch_site_data samples it along bridge
+  lines (deck_heights.json); where those samples cover most of a deck and are plausible (not below the
+  abutments, not far above the computed deck) they give the deck's top, and the rules above are the fallback.
+- Rail: a railway deck is smoothed to one grade of at most RAIL_GRADE, so it comes out level where the real one is,
+  not bumpy where the ground at its abutments is noisy; it still rises to clear what passes beneath.
 - A deck whose ends both lie outside the area has no measured height. It still stands, as a placeholder: flat,
   as high as the ways beneath it need, or a road's headroom above the highest ground under it.
 - Piers (pier_plan): the elevation model has no piers either. A print needs one wherever a deck ends in the air,
@@ -54,6 +63,15 @@ NODE_M = 0.05  # ways with a point this close where they cross share a node: the
 MAX_GRADE = 0.10  # no ramp is steeper: a way beneath closer to an abutment than this allows gets less headroom
 STEPS_GRADE = 1.0  # steps climb up to 45 degrees
 SIDE_M = 1.0  # centrelines whose decks come this close run side by side: one surface across them
+WATER_BASE_M = 2.5  # headroom over water: this, plus WATER_PER_M for each metre of water crossed ...
+WATER_PER_M = 0.04
+WATER_MAX_M = {"river": 12.0, "canal": 5.0, "lake": 5.0, "default": 3.0}  # ... up to this, by class of water
+WATERWAY_M = {"river": 6.0, "canal": 4.0, "stream": 2.5, "drain": 1.0, "ditch": 1.0}  # a waterway drawn as a line
+RAIL_GRADE = 0.02  # a rail deck's steepest grade
+MEASURED_SHARE = 0.6  # a measured deck needs samples near this share of its profile points
+MEASURED_NEAR_M = 2.5  # a profile point takes the measured samples this close
+MEASURED_BELOW_M = 1.5  # a measured deck is plausible no lower than its abutments less this ...
+MEASURED_ABOVE_M = 25.0  # ... and no higher than the computed deck plus this
 PROFILE_STEP_M = 1.0  # the profile is worked out this often along the centrelines
 
 
@@ -72,6 +90,8 @@ class Deck:
     cross: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))  # where ways pass beneath
     cross_h: np.ndarray = field(default_factory=lambda: np.zeros(0))  # the top the deck needs over each, real
     flat_h: float = math.nan  # a placeholder's height, for a deck with no abutment in the area
+    samples: Any = None  # (n, 3) surface-model samples near the deck: x, y, top (find_decks' measured)
+    measured_by: str = ""  # "surface model" when the top comes from samples (_measure)
     profile: Any = None  # (linear interpolator or None, KD-tree of its points, the top at each): see _profile
 
     @property
@@ -129,7 +149,8 @@ def _deck_level(roads: list[dict[str, Any]], idx: list[int]) -> str:
 
 def find_decks(roads: list[dict[str, Any]], levels: tuple[str, ...], to_frame: Callable[[np.ndarray], np.ndarray],
                units_per_m: float, ground_at: Callable[[np.ndarray], np.ndarray], height_per_m: float = 1.0,
-               true_at: Callable[[np.ndarray], np.ndarray] | None = None) -> list[Deck]:
+               true_at: Callable[[np.ndarray], np.ndarray] | None = None, water: list | None = None,
+               measured: np.ndarray | None = None) -> list[Deck]:
     """Decks of the bridges among the roads (roads.json entries) whose level is in levels.
 
     to_frame maps (n, 2) EPSG:2180 metres to the frame; units_per_m is the frame's scale; ground_at gives the
@@ -138,6 +159,8 @@ def find_decks(roads: list[dict[str, Any]], levels: tuple[str, ...], to_frame: C
     by default the two are one): headroom over the ways beneath is worked out on it. End heights come straight
     from the ground: the caller adds whatever its road surfaces sit below or above it. Headroom counts a real
     deck's depth (DECK_M), so a top stands where the real one does even where a print makes the deck thicker.
+    water: water_shapes' list, for the headroom over rivers and lakes. measured: (n, 3) points (x, y in the frame,
+    the deck's top in its height units) sampled from the surface model; a deck they cover takes its top from them.
     """
     depth = DECK_M * height_per_m
     true_at = ground_at if true_at is None else true_at
@@ -214,8 +237,13 @@ def find_decks(roads: list[dict[str, Any]], levels: tuple[str, ...], to_frame: C
                     kind=_deck_level(roads, idx))
         ways = [(LineString(lines[i]), STEPS_GRADE if roads[i].get("subclass") == "steps" else MAX_GRADE)
                 for i in idx]
+        if measured is not None and len(measured):
+            box_ = np.array(part.bounds)
+            near = (measured[:, 0] >= box_[0] - 3 * units_per_m) & (measured[:, 0] <= box_[2] + 3 * units_per_m) \
+                & (measured[:, 1] >= box_[1] - 3 * units_per_m) & (measured[:, 1] <= box_[3] + 3 * units_per_m)
+            deck.samples = measured[near]
         _clearance(deck, [chains[k] for k in mine], ways, below, ground_at, true_at, units_per_m, height_per_m,
-                   depth)
+                   depth, water)
         decks.append(deck)
     return decks
 
@@ -245,14 +273,109 @@ def _ways_below(roads: list[dict[str, Any]], to_frame: Callable[[np.ndarray], np
     return (shapely.STRtree(lines) if lines else None), lines, kinds
 
 
+def water_shapes(cover: dict[str, Any] | None, to_frame: Callable[[np.ndarray], np.ndarray]) -> list[tuple[Any, str, str]]:
+    """Water as (shape in the frame, "area" or "line", class) from osm.json: areas as polygons, waterways as lines."""
+    out: list[tuple[Any, str, str]] = []
+    for a in (cover or {}).get("areas", []):
+        if a.get("layer") != "water" or a.get("brunnel") in ("tunnel", "bridge") or not a.get("rings"):
+            continue
+        rings = [to_frame(np.asarray(r, dtype=np.float64)) for r in a["rings"]]
+        if len(rings[0]) >= 4:
+            shape = shapely.make_valid(shapely.geometry.Polygon(rings[0], [r for r in rings[1:] if len(r) >= 4]))
+            out.append((shape, "area", str(a.get("class", ""))))
+    for w in (cover or {}).get("waterways", []):
+        if w.get("brunnel") in ("tunnel", "culvert", "bridge") or len(w.get("line") or []) < 2:
+            continue
+        out.append((LineString(to_frame(np.asarray(w["line"], dtype=np.float64))), "line", str(w.get("class", ""))))
+    return out
+
+
+def water_crossings(centre: Any, water: list[tuple[Any, str, str]], units_per_m: float
+                    ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, float]]:
+    """Where a deck's centrelines cross water: (middle, the line's two ends at the water's edge, clearance in
+    metres). A waterway line gives its crossing point and its class's clearance."""
+    out = []
+    if not water:
+        return out
+    tree = shapely.STRtree([w[0] for w in water])
+    for j in tree.query(centre):
+        shape, kind, cls = water[int(j)]
+        hit = centre.intersection(shape)
+        for g in getattr(hit, "geoms", [hit]):
+            if g.is_empty:
+                continue
+            if kind == "line":
+                if g.geom_type != "Point":
+                    continue
+                q = np.asarray(g.coords[0])
+                out.append((q, np.vstack([q, q]), WATERWAY_M.get(cls, WATERWAY_M["stream"])))
+            elif g.geom_type == "LineString" and g.length > 0:
+                c = np.asarray(g.coords)
+                width = g.length / units_per_m
+                top = WATER_MAX_M.get(cls, WATER_MAX_M["default"])
+                out.append((np.asarray(g.interpolate(0.5, normalized=True).coords[0]), c[[0, -1]],
+                            min(top, WATER_BASE_M + WATER_PER_M * width)))
+    return out
+
+
+def _level_rail(top: np.ndarray, pts: np.ndarray, chain_of: np.ndarray, deck: Deck, tree: Any, along: Any,
+                height_per_m: float, units_per_m: float) -> np.ndarray:
+    """A rail deck's top as one grade of at most RAIL_GRADE on each centreline (the least-squares line through
+    the profile, its slope limited), raised where the deck must clear a way beneath, and falling from there at
+    RAIL_GRADE: level where the real deck is, not following the ground at noisy abutments."""
+    from scipy.sparse.csgraph import dijkstra
+
+    per_m = RAIL_GRADE * height_per_m / units_per_m
+    out = top.copy()
+    for k in np.unique(chain_of):
+        i = np.flatnonzero(chain_of == k)
+        s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(pts[i], axis=0).T))]
+        if len(i) < 2 or s[-1] <= 0:
+            continue
+        slope = np.polyfit(s, top[i], 1)[0] if len(i) > 2 else (top[i[-1]] - top[i[0]]) / s[-1]
+        slope = float(np.clip(slope, -per_m, per_m))
+        out[i] = np.mean(top[i] - slope * s) + slope * s
+    if len(deck.cross):
+        _, at = tree.query(deck.cross)
+        dist = np.atleast_2d(dijkstra(along, directed=False, indices=at))
+        out = np.maximum(out, (deck.cross_h[:, None] - per_m * dist).max(axis=0))
+    return out
+
+
+def _measure(deck: Deck, pts: np.ndarray, top: np.ndarray, units_per_m: float) -> np.ndarray:
+    """The deck's top from the surface model's samples (Deck.samples) where they cover the deck and are
+    plausible (not below the abutments, not far above the computed deck); otherwise the computed top."""
+    from scipy.spatial import cKDTree
+
+    samples = deck.samples
+    if samples is None or not len(samples):
+        return top
+    near = cKDTree(samples[:, :2]).query_ball_point(pts, MEASURED_NEAR_M * units_per_m)
+    have = np.array([len(n) > 0 for n in near])
+    if have.mean() < MEASURED_SHARE:
+        return top
+    got = np.array([np.median(samples[n, 2]) if n else np.nan for n in near])
+    lowest = np.nanmin(deck.end_true) if np.isfinite(deck.end_true).any() else -np.inf
+    if np.nanmedian(got) < lowest - MEASURED_BELOW_M * units_per_m \
+            or np.nanmax(got - top) > MEASURED_ABOVE_M * units_per_m:
+        return top
+    idx = np.arange(len(got))
+    deck.measured_by = "surface model"
+    from scipy.ndimage import median_filter
+
+    along = np.interp(idx, idx[have], got[have])  # between samples (and past the last): along the measured ones
+    return median_filter(along, size=7, mode="nearest")  # a few stray cells (a lamp post, a kerb) are no step
+
+
 def _clearance(deck: Deck, chains: list[LineString], ways: list[tuple[LineString, float]],
                below: tuple[Any, list[LineString], list[str]],
                ground_at: Callable[[np.ndarray], np.ndarray], true_at: Callable[[np.ndarray], np.ndarray],
-               units_per_m: float, height_per_m: float, depth: float) -> None:
+               units_per_m: float, height_per_m: float, depth: float, water: list | None = None) -> None:
     """Where ways pass beneath the deck, the top it needs over them on the real ground; a placeholder's height,
-    on the model's, when no abutment of the deck lies in the area."""
+    on the model's, when no abutment of the deck lies in the area. Water beneath counts as a way: its level is
+    the ground at its edge, and the deck needs the headroom of water_crossings over that."""
     tree, lines, kinds = below
-    pts, need = [], []
+    pts, need, level = [], [], []
     if tree is not None and chains:
         centre = shapely.union_all(chains)
         mine = np.vstack([np.asarray(c.coords) for c in chains])
@@ -275,10 +398,24 @@ def _clearance(deck: Deck, chains: list[LineString], ways: list[tuple[LineString
                     continue  # a shared node: the ways meet at grade, as at a pedestrian crossing
                 pts.append(q)
                 need.append(CLEAR_M[kinds[int(j)]])
+                level.append(None)
+    if chains and water:
+        for q, edge, clear in water_crossings(shapely.union_all(chains), water, units_per_m):
+            if len(deck.ends) and np.min(np.hypot(*(deck.ends - q).T)) < ABUTMENT_M * units_per_m:
+                continue  # water at the abutment: the bank, not a crossing
+            pts.append(q)
+            need.append(clear)
+            level.append(edge)
     if pts:
         q = np.asarray(pts)
         g = np.asarray(ground_at(q), dtype=np.float64)
         real = np.asarray(true_at(q), dtype=np.float64) if true_at is not ground_at else g
+        for k, edge in enumerate(level):  # the water's level: the lower of the ground at the edges of the water
+            if edge is not None:
+                e = np.asarray(true_at(edge), dtype=np.float64)
+                if np.isfinite(e).any():
+                    real[k] = float(np.nanmin(e))
+                    g[k] = float(np.nanmin(np.asarray(ground_at(edge), dtype=np.float64)))
         ok = np.isfinite(g) & np.isfinite(real)
         need_h = np.asarray(need)[ok] * height_per_m + depth
         deck.cross = q[ok]
@@ -380,6 +517,9 @@ def _profile(deck: Deck, chains: list[LineString], ways: list[tuple[LineString, 
         top = line + (need - line_true)
     else:
         top = np.full(n, deck.flat_h)
+    if deck.kind == "rail" and known.any():
+        top = _level_rail(top, pts, chain_of, deck, tree, along, height_per_m, units_per_m)
+    top = _measure(deck, pts, top, units_per_m)
 
     # the same heights at the deck's edges and past its ends, for a surface level across each way
     first = np.r_[True, chain_of[1:] != chain_of[:-1]]

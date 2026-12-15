@@ -162,7 +162,9 @@ To jedyne narzędzie Archi, które łączy się z internetem, i wysyła tylko mo
   kul na pniu nie cieńszym niż docelowa ścianka (1,2 mm), więc slicer ich nie gubi, w wysokości ze skaningu i
   bez podpór. Mosty i wiadukty stoją nad drogami i torami, które przekraczają: NMT to sam grunt, więc pomost
   buduje się z OpenStreetMap, na podporach, które stawia Archi (nie na rzeczywistych). Nad tym, co przekracza,
-  pomost wznosi się na wysokość skrajni; most, którego oba końce leżą poza obszarem, stoi jako płaski pomost
+  pomost wznosi się na wysokość skrajni, a nad rzeką, jeziorem lub kanałem na wysokość od poziomu wody (przy jej
+  brzegu) rosnącą z szerokością wody; pomost kolejowy jest poziomy z dokładnością do 2 %; w eksporcie CAD pomost
+  bierze wysokość z NMPT (numerycznego modelu pokrycia terenu), pobranego wzdłuż mostu, tam gdzie jest wiarygodny; most, którego oba końce leżą poza obszarem, stoi jako płaski pomost
   zastępczy;
 - rysuje mapę w skali (jeden PDF na arkusz, nazwany od formatu i skali, np. `site-map-A3-1-1000.pdf`; A4 do A0,
   w druku 100 % zgodna ze skalą; kolejny arkusz nie nadpisuje poprzednich): plan sytuacyjny z działkami i

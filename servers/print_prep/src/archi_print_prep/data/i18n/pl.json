@@ -208,6 +208,7 @@
   "col.how": "Sposób",
   "n.pages": {"one": "{n} strona", "few": "{n} strony", "many": "{n} stron"},
   "site.no_osm": "Nie udało się odczytać OpenStreetMap ({error}); drogi pochodzą z BDOT10k, a mapy nie mają zieleni ani wód.",
+  "site.no_deck_heights": "Numeryczny model pokrycia terenu (NMPT) nie odpowiedział, więc wysokości mostów liczone są z terenu oraz dróg i wody pod nimi: {error}",
   "site.no_parcels": "Usługa działek GUGiK nie ma działek dla tego obszaru.",
   "site.parcels_failed": "Nie udało się pobrać działek ({error}).",
   "site.zoning_failed": "Nie udało się pobrać planów ({error}).",

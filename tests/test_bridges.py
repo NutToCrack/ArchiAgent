@@ -243,3 +243,89 @@ def test_headroom_is_worked_out_on_the_real_ground_not_the_contour_steps():
     assert _top(d, [0, 0])[0] == pytest.approx(110.0)
     d, = bridges.find_decks(roads, ("road",), _same, 1.0, stepped)
     assert _top(d, [0, 0])[0] > 110.5  # on the steps alone it would need a crest
+
+
+# ----------------------------------------------------------------------------- water, rail, measured decks
+
+
+def _line(i, x0, y0, x1, y1, level="road", width=7.0, brunnel="bridge"):
+    return {"id": i, "source": "osm", "kind": "minor", "level": level, "brunnel": brunnel, "width_m": width,
+            "width_source": "class default", "line": [[x0, y0], [x1, y1]]}
+
+
+def _decks(roads, ground, **kw):
+    return bridges.find_decks(roads, ("road", "rail", "path"), lambda p: np.asarray(p, dtype=float), 1.0, ground, **kw)
+
+
+def _river_ground(p):
+    """Banks at 100 m, a river 80 m wide whose edge stands at 97 m: the model's ground across it is the water's."""
+    x = np.abs(p[:, 0])
+    return np.where(x > 45, 100.0, np.where(x > 40, 97.0 + 3.0 * (x - 40) / 5.0, 97.0))
+
+
+RIVER = {"areas": [{"layer": "water", "class": "river", "subclass": "", "brunnel": "",
+                    "rings": [[[-40, -100], [40, -100], [40, 100], [-40, 100], [-40, -100]]]}], "waterways": []}
+
+
+def test_a_deck_over_a_river_clears_the_water():
+    roads = [_line("a", -70, 0, 70, 0)]
+    plain = _decks(roads, _river_ground)[0]
+    wet = _decks(roads, _river_ground, water=bridges.water_shapes(RIVER, lambda p: np.asarray(p, dtype=float)))[0]
+    mid = np.array([[0.0, 0.0]])
+    clear = min(bridges.WATER_MAX_M["river"], bridges.WATER_BASE_M + bridges.WATER_PER_M * 80.0)
+    assert plain.top(mid)[0] == pytest.approx(100.0, abs=0.01)  # level between the banks, as before
+    assert wet.top(mid)[0] == pytest.approx(97.0 + clear + bridges.DECK_M, abs=0.01)  # the crest clears the water
+    assert wet.top(np.array([[-65.0, 0.0]]))[0] < wet.top(mid)[0]  # and the deck falls to the abutments
+
+
+def test_a_stream_line_gives_its_class_clearance():
+    roads = [_line("a", -60, 0, 60, 0)]  # long enough for the ramps to climb to the crest
+    stream = {"areas": [], "waterways": [{"class": "stream", "brunnel": "", "line": [[0, -50], [0, 50]]}]}
+    ground = lambda p: np.full(len(p), 100.0)  # noqa: E731
+    d = _decks(roads, ground, water=bridges.water_shapes(stream, lambda p: np.asarray(p, dtype=float)))[0]
+    assert d.top(np.array([[0.0, 0.0]]))[0] == pytest.approx(100.0 + bridges.WATERWAY_M["stream"] + bridges.DECK_M,
+                                                             abs=0.01)
+
+
+def test_a_rail_deck_is_level_within_its_grade():
+    ground = lambda p: 100.0 + 0.1 * p[:, 0] + 1.5 * np.sin(p[:, 0] / 7.0)  # a noisy 10 % slope under the line
+    for kind, limit in (("rail", bridges.RAIL_GRADE), ("road", None)):
+        d = _decks([_line("a", -60, 0, 60, 0, level=kind, width=4.0)], ground)[0]
+        x = np.arange(-60.0, 60.1, 1.0)
+        top = d.top(np.column_stack([x, np.zeros_like(x)]))
+        grade = float(np.max(np.abs(np.diff(top))))
+        if limit:
+            assert grade <= limit + 1e-6
+        else:
+            assert grade > 0.05  # a road follows the ground's ramps
+
+
+def test_a_measured_deck_takes_the_surface_models_top():
+    ground = lambda p: np.full(len(p), 100.0)  # noqa: E731
+    x = np.arange(-60.0, 60.1, 1.0)
+    crest = 108.0 - 0.002 * x * x  # a crest the ends don't give
+    samples = np.column_stack([x, np.zeros_like(x), crest])
+    d = _decks([_line("a", -60, 0, 60, 0)], ground, measured=samples)[0]
+    assert d.measured_by == "surface model"
+    assert d.top(np.array([[0.0, 0.0]]))[0] == pytest.approx(108.0, abs=0.01)
+    # a measurement below the abutments (a model with the deck missing) is not used
+    low = np.column_stack([x, np.zeros_like(x), np.full_like(x, 90.0)])
+    d = _decks([_line("a", -60, 0, 60, 0)], ground, measured=low)[0]
+    assert not d.measured_by and d.top(np.array([[0.0, 0.0]]))[0] == pytest.approx(100.0, abs=0.01)
+    # one that covers too little of the deck is not used either
+    few = samples[:10]
+    assert not _decks([_line("a", -60, 0, 60, 0)], ground, measured=few)[0].measured_by
+
+
+def test_the_surface_model_is_read_from_the_services_ascii_grid(monkeypatch):
+    from archi_print_prep.config import Deadline
+    from archi_print_prep.site import services
+
+    grid = "\r\n".join(" ".join(["103.0" if 2 <= r <= 5 else "100.0"] * 20) for r in range(8))
+    answer = (b"--wcs\r\nContent-Type: image/x-aaigrid\r\n\r\nncols 20\r\nnrows 8\r\nxllcorner 100.0\r\nyllcorner 0.0\r\n"
+              b"cellsize 0.5\r\nNODATA_value -9999\r\n" + grid.encode() + b"\r\n--wcs--\r\n")
+    monkeypatch.setattr(services, "_request", lambda url, *a, **k: answer)
+    # the service writes dx and dy for a window that is not a whole number of cells
+    assert services._ascii_grid(answer.replace(b"cellsize 0.5", b"dx 0.5\r\ndy 0.5"))[3] == 0.5
+    out = services.deck_surface([_line("a", 102, 2, 108, 2, width=4.0)], Deadline(60, "test"))
+    assert out and all(abs(h - 103.0) < 1e-6 for _, _, h in out)  # the median of the strip across the deck
