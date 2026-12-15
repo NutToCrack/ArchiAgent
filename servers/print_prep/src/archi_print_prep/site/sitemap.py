@@ -86,9 +86,11 @@ TREE_LINE = (58, 104, 48)
 TREE_FILL = (120, 170, 100)
 TREE_FILL_ALPHA = 0.22
 # line weights on paper, mm, as on an architect's site plan (plan sytuacyjny)
+LANE_SCALE = 500  # lane lines and zebra crossings are drawn at this scale denominator and below
+LANE_WHITE = (250, 250, 250)
 LINE_MM = {"plot": 0.50, "buildings": 0.35, "tracks": 0.35, "kerbs": 0.25, "bridges": 0.25, "sidewalks": 0.18,
            "trees": 0.18, "contours_index": 0.18, "parcels": 0.13, "green_medium": 0.13, "contours": 0.13,
-           "trails": 0.13}
+           "trails": 0.13, "lanes": 0.13}
 HATCH_MM = 1.2  # spacing of the hatch over medium greenery
 GRID = (110, 110, 110)
 INK = (30, 30, 30)
@@ -530,6 +532,7 @@ class SiteData:
     greenery: dict[str, Any] | None = None
     street_land: dict[str, Any] | None = None
     trees: list[dict[str, Any]] | None = None
+    lanes: dict[str, Any] | None = None  # lane lines and zebra crossings (lanes.json)
 
 
 def load(gis: Path) -> SiteData:
@@ -544,7 +547,7 @@ def load(gis: Path) -> SiteData:
                     read("roads.json", []), read("parcel.json", None), read("parcels.json", []),
                     read("osm.json", {"areas": [], "waterways": []}), read("zoning/zoning.json", None),
                     gis / "zoning", read("sources.json", {}), read("greenery.json", None),
-                    read("street_land.json", None), read("trees.json", []))
+                    read("street_land.json", None), read("trees.json", []), read("lanes.json", None))
 
 
 def _focus(d: SiteData) -> tuple[float, float]:
@@ -631,6 +634,14 @@ def plan_page(d: SiteData, sheet: Sheet, style: Style = PLAN
             ways = ways.intersection(within)
         c.fill_shape(ways, st.carriageway)
         c.stroke(_outlines(ways), st.kerb, lw["kerbs"])
+        if within is None and d.lanes and sheet.scale <= LANE_SCALE:  # thin white lines, where they can be seen
+            lines = d.lanes.get("lines", [])
+            c.stroke([x["line"] for x in lines if x.get("type") == "continuous"], LANE_WHITE, lw["lanes"])
+            c.stroke([x["line"] for x in lines if x.get("type") != "continuous"], LANE_WHITE, lw["lanes"],
+                     dash_mm=(1.2, 2.4))
+            for cr in d.lanes.get("crossings", []):
+                for stripe in cr.get("stripes", []):
+                    c.fill([stripe], LANE_WHITE)
         paths = road_shapes.trails(roads, bridges=False)
         c.stroke(paths, st.path, lw["trails"], dash_mm=(1.1, 0.7))
         rails = road_shapes.path_lines(roads, "rail", bridges=False)

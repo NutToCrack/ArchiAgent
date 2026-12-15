@@ -85,6 +85,7 @@ class SiteInput:
     tree_crowns: dict[str, np.ndarray] | None = None  # their crowns as scanned (trees.npz)
     slopes: list[dict[str, Any]] = field(default_factory=list)  # BDOT10k slopes and earthworks (slopes.json)
     deck_heights: list[list[float]] = field(default_factory=list)  # surface-model samples on bridges (deck_heights.json)
+    lanes: dict[str, Any] | None = None  # lane lines and zebra crossings (lanes.json, see lanes.py)
     outline: list[list[float]] | None = None  # the area, when jobs joined leave part of bbox empty (site/join.py)
 
 

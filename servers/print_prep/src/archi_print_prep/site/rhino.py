@@ -25,7 +25,7 @@ COLOURS = {"terrain": (184, 188, 158), "roads": (90, 90, 95), "sidewalks": (200,
            "study_area": (200, 50, 50), "plot": (200, 50, 50), "buildings": (235, 232, 224),
            "plot_buildings": (235, 200, 176), "buildings_estimated": (240, 214, 176), "water": (115, 158, 204),
            "woods": (90, 130, 78), "green_medium": (120, 155, 92), "green_low": (155, 188, 115),
-           "recreation": (158, 199, 128), "trees": (84, 128, 72), "parcels": (115, 115, 115),
+           "recreation": (158, 199, 128), "trees": (84, 128, 72), "parcels": (115, 115, 115), "lane_lines": (255, 255, 255), "crossings": (245, 245, 245),
            "abutments": (128, 128, 133), "bridge_sidewalks": (178, 178, 180), "bridge_railings": (77, 77, 82),
            "piers": (140, 140, 146), "pylons": (204, 204, 209), "cables": (51, 51, 56),
            "superstructure": (153, 153, 158)}
@@ -197,6 +197,10 @@ def write(geo: Any, path: Path, label: str, kinds: list[str], building_kind: Any
             stats["mesh_buildings"] += b["roof"] != "lod2"
     for i, t in enumerate(geo.trees):
         mesh("trees", f"tree_{i + 1}", *tree_mesh(t), {"Id": t["id"], "Height": round(t["height"], 2)})
+    for i, line in enumerate(geo.lane_lines):
+        polyline("lane_lines", f"lane_line_{i + 1}", line)
+    for i, ring in enumerate(geo.crossing_rings):
+        polyline("crossings", f"crossing_stripe_{i + 1}", ring)
     for i, line in enumerate(geo.parcel_lines):
         polyline("plot", f"plot_{i + 1}", line)
     for i, line in enumerate(geo.land_lines):

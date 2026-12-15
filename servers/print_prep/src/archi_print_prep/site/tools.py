@@ -388,6 +388,8 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                 warnings.append(tr("site.orthophoto_undated"))
         except ArchiError as exc:
             warnings.append(tr("site.no_orthophoto", error=str(exc)))
+    if "lanes" in layers:  # after the orthophoto: where there is one, it corrects the calculated lines
+        _fetch_lanes(area, roads, buildings, gis, dl, sources, warnings, now)
     zoning_dir = gis / ZONING_DIR
     zoning_meta = keep(f"{ZONING_DIR}/zoning.json", None)
     if "zoning" in layers:
@@ -460,6 +462,36 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                + zoning_sentence(data["zoning"])
                + (tr("fetch.warnings", n=len(warnings)) if warnings else ""))
     return ToolOutput(data, summary, job_id=job_id)
+
+
+LANES_FILE = "lanes.json"
+
+
+def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, Any]],
+                 buildings: list[dict[str, Any]], gis: Path, dl: Deadline, sources: dict[str, Any],
+                 warnings: list[str], now: str) -> None:
+    """Lane lines and zebra crossings from OpenStreetMap's lane tags into 00-gis/lanes.json, keeping the entries
+    a person edited."""
+    from . import lanes
+
+    try:
+        elements = lanes.fetch(area, dl)
+    except ArchiError as exc:
+        warnings.append(tr("site.no_lanes", error=str(exc)))
+        return
+    ways = lanes.match_ways(elements, roads)
+    lines, crossings = lanes.build(roads, ways, lanes.crossings_of(elements))
+    path = gis / LANES_FILE
+    old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    lines, crossings = lanes.merge(old, lines, crossings)
+    path.write_text(json.dumps({
+        "note": "Lane lines and zebra crossings. Generated from OpenStreetMap lane tags (source osm, guessed true) "
+                "and, after detect_lanes, from the orthophoto. Edit freely: an entry with \"edited\": true is kept "
+                "by a new fetch and used by every rebuild.",
+        "ways": ways, "lines": lines, "crossings": crossings}, indent=1, ensure_ascii=False), encoding="utf-8")
+    sources["lanes"] = {**services.SOURCES["lanes"], "fetched": now, "lines": len(lines), "crossings": len(crossings)}
+    if not ways:
+        warnings.append(tr("site.no_lane_tags"))
 
 
 def _add_roofs(area: tuple[float, float, float, float], buildings: list[dict[str, Any]], cache: Path, dl: Deadline,
@@ -572,6 +604,7 @@ def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
         tree_crowns=crowns,
         slopes=read("slopes.json", []),
         deck_heights=read("deck_heights.json", []),
+        lanes=read("lanes.json", None),
     )
 
 

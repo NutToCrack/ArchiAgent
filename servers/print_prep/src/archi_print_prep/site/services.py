@@ -67,6 +67,9 @@ SOURCES = {
                        "url": BUILDINGS_BASE, "licence": "Free for any use; see GUGiK_Licencja_na_Budynki3D.pdf"},
     "orthophoto": {"source": "GUGiK orthophoto (WMS), as the newest sheet over the area", "url": ORTHO_WMS,
                    "licence": "Free for any use (Polish open geodata)"},
+    "lanes": {"source": "OpenStreetMap lane tags and crossings (Overpass API); lines are calculated from them and "
+                        "marked guessed",
+              "url": "https://overpass-api.de", "licence": "(c) OpenStreetMap contributors, ODbL"},
     "roads": {"source": "OpenStreetMap roads and paths (OpenFreeMap vector tiles), widths measured in GUGiK "
                         "BDOT10k carriageways (OT_SKJZ_L) where they match",
               "url": "https://openfreemap.org; https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",

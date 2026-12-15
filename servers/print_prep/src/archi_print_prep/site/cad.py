@@ -123,14 +123,15 @@ LAYERS_3D = {"terrain": (8, None), "roads": (250, None), "tracks": (8, None), "c
              "green_low": (83, None), "trees": (94, None), "buildings": (7, None), "buildings_estimated": (30, None),
              "plot_buildings": (7, None), "bridges": (252, None), "abutments": (253, None), "bridge_sidewalks": (9, None),
              "bridge_railings": (7, None), "piers": (253, None), "pylons": (254, None), "cables": (7, None),
-             "superstructure": (252, None), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13)}
+             "superstructure": (252, None), "lane_lines": (7, 0.13), "crossings": (7, 0.13), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13)}
 LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.35), "tracks": (7, 0.35),
              "kerbs": (7, 0.25), "bridges": (7, 0.25), "sidewalk_edges": (8, 0.18), "squares": (8, 0.18),
              "water": (5, 0.18), "trees": (94, 0.18), "woods": (94, 0.18), "contours_major": (34, 0.18),
              "parcels": (8, 0.13), "footpaths": (8, 0.13), "cycleways": (12, 0.13), "parking": (8, 0.13),
              "recreation": (72, 0.13), "green_medium": (3, 0.13), "green_low": (83, 0.13),
              "contours": (32, 0.13), "slopes": (33, 0.13), "waterways": (5, 0.13), "trails": (8, 0.13),
-             "spot_heights": (7, 0.13), "parcel_numbers": (8, 0.13), "study_area": (8, 0.13)}
+             "spot_heights": (7, 0.13), "parcel_numbers": (8, 0.13), "study_area": (8, 0.13),
+             "lane_lines": (7, 0.13), "crossings": (7, 0.13)}
 DASHED = ("trails", "study_area")
 
 
@@ -398,6 +399,9 @@ class SiteGeometry:
         self.study_area = self._drape(np.asarray(self.inside.exterior.coords))
         self.spot_heights = self._spot_heights()
         self.plan = self._plan(site, roads, local)
+        self.lane_lines, self.lane_dashed, self.crossing_rings = self._markings(site)
+        self.plan["lane_lines"] = [line[:, :2] for line in self.lane_lines]
+        self.plan["crossings"] = [ring[:, :2] for ring in self.crossing_rings]
         # parcel numbers stand on the ground in the IFC
         self.parcel_number_z = [float(self.ground([[at[1], at[0]]])[0]) + 0.05 for at, _ in self.plan["parcel_numbers"]]
         self.texture, self.texture_name = texture, ORTHOPHOTO_NAME
@@ -450,6 +454,8 @@ class SiteGeometry:
             t["crown"] = (xy(t["crown"][0]), t["crown"][1])
             t["trunk"] = (xy(t["trunk"][0]), t["trunk"][1])
         self.parcel_lines = [xy(line) for line in self.parcel_lines]
+        self.lane_lines = [xy(line) for line in self.lane_lines]
+        self.crossing_rings = [xy(ring) for ring in self.crossing_rings]
         self.land_lines = [xy(line) for line in self.land_lines]
         self.study_area = xy(self.study_area)
         self.spot_heights = [(xy(p), z) for p, z in self.spot_heights]
@@ -541,6 +547,27 @@ class SiteGeometry:
         dense = np.array(dense)
         z = self.ground(np.column_stack([dense[:, 1], dense[:, 0]])) + lift
         return np.column_stack([dense, z])
+
+    def _markings(self, site: SiteInput) -> tuple[list[np.ndarray], list[bool], list[np.ndarray]]:
+        """Lane lines and the stripes of zebra crossings from lanes.json, 2 cm above the ground and cut to the area:
+        (lines, whether each is dashed, closed rings)."""
+        data = site.lanes or {}
+        lines, dashed, rings = [], [], []
+        for x in data.get("lines", []):
+            pts = self.local(np.asarray(x["line"], dtype=np.float64))
+            if len(pts) < 2:
+                continue
+            cut = LineString(pts).intersection(self.inside)
+            for g in getattr(cut, "geoms", [cut]):
+                if g.geom_type == "LineString" and g.length >= 0.5:
+                    lines.append(self._drape(np.asarray(g.coords), 0.02))
+                    dashed.append(x.get("type") != "continuous")
+        for c in data.get("crossings", []):
+            for ring in c.get("stripes", []):
+                pts = self.local(np.asarray(ring, dtype=np.float64))
+                if self.inside.contains(Polygon(pts)):
+                    rings.append(self._drape(pts, 0.02))
+        return lines, dashed, rings
 
     def _plot_shape(self, site: SiteInput) -> Any:
         polys = []
@@ -1109,6 +1136,10 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
     if geo.spot_heights:
         annotation("spot_heights", "Spot heights",
                    [text([*xy, z - geo.zero_height], f"{z:.2f}") for xy, z in geo.spot_heights], "Text")
+    if geo.lane_lines:
+        annotation("lane_lines", "Lane lines", [polyline(line) for line in geo.lane_lines], "Curve3D")
+    if geo.crossing_rings:
+        annotation("crossings", "Zebra crossings", [polyline(ring) for ring in geo.crossing_rings], "Curve3D")
     annotation("study_area", "Study area", [polyline(geo.study_area)], "Curve3D")
     for kind, items in reps.items():
         layer_api.assign_layer(f, items=items, layer=layer_api.add_layer(f, name=layer_name(kind)))
@@ -1134,6 +1165,7 @@ def write_dxf(geo: SiteGeometry, path: Path) -> None:
     3D polylines on the ground."""
     d = Dxf()
     name = _layers(d, LAYERS_3D, d.linetype("ARCHI_DASH", "Dashed __ __ __", [1.0, -0.6]))
+    d.linetype("ARCHI_LANE", "Lane line __   __", [2.0, -4.0])
     d.mesh(name("terrain"), geo.terrain_vertices, geo.terrain_faces)
     for kind in SURFACES:
         if len(geo.surfaces[kind]):
@@ -1150,6 +1182,10 @@ def write_dxf(geo: SiteGeometry, path: Path) -> None:
     for t in geo.trees:
         for v, fc in (t["trunk"], t["crown"]):
             d.mesh(name("trees"), v, fc, feature_edges(v, fc, 30.0))
+    for line, dashed in zip(geo.lane_lines, geo.lane_dashed):
+        d.polyline(name("lane_lines"), line, linetype="ARCHI_LANE" if dashed else "Continuous")
+    for ring in geo.crossing_rings:
+        d.polyline(name("crossings"), ring, closed=True)
     for line in geo.parcel_lines:
         d.polyline(name("plot"), line, closed=len(line) > 2 and np.allclose(line[0], line[-1]))
     for line in geo.land_lines:
@@ -1167,12 +1203,17 @@ def write_plan_dxf(geo: SiteGeometry, path: Path) -> None:
     """The 2D site plan: outlines on layers with the lineweights of a site plan (see LAYERS_2D)."""
     d = Dxf()
     name = _layers(d, LAYERS_2D, d.linetype("ARCHI_DASH", "Dashed __ __ __", [1.0, -0.6]))
+    d.linetype("ARCHI_LANE", "Lane line __   __", [2.0, -4.0])
     plan = geo.plan
     for kind in PLAN_LINES:
         for line in plan[kind]:
             if kind in ("contours", "contours_major"):
                 line = line[0]
             d.polyline(name(kind), line, closed=len(line) > 2 and np.allclose(line[0], line[-1]))
+    for line, dashed in zip(plan["lane_lines"], geo.lane_dashed):
+        d.polyline(name("lane_lines"), line, linetype="ARCHI_LANE" if dashed else "Continuous")
+    for ring in plan["crossings"]:
+        d.polyline(name("crossings"), ring, closed=True)
     if plan["hatch"]:
         d.hatch(name("green_medium"), plan["hatch"], spacing=1.0)
     for _, centre, r in plan["trees"]:
@@ -1194,7 +1235,7 @@ OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks":
                "bridge_railings": "0.30 0.30 0.32", "piers": "0.55 0.55 0.57", "pylons": "0.80 0.80 0.82",
                "cables": "0.20 0.20 0.22", "superstructure": "0.60 0.60 0.62",
                "buildings": "0.92 0.91 0.88", "buildings_estimated": "0.94 0.84 0.69", "plot_buildings": "0.95 0.86 0.78", "plot": "0.85 0.20 0.20",
-               "parcels": "0.45 0.45 0.45", "study_area": "0.45 0.45 0.45"}
+               "lane_lines": "1.0 1.0 1.0", "crossings": "1.0 1.0 1.0", "parcels": "0.45 0.45 0.45", "study_area": "0.45 0.45 0.45"}
 
 
 def write_obj(geo: SiteGeometry, path: Path) -> None:
@@ -1253,6 +1294,10 @@ def write_obj(geo: SiteGeometry, path: Path) -> None:
         polyline(f"plot_{i + 1}", "plot", line)
     for i, line in enumerate(geo.land_lines):
         polyline(f"parcel_{i + 1}", "parcels", line)
+    for i, line in enumerate(geo.lane_lines):
+        polyline(f"lane_line_{i + 1}", "lane_lines", line)
+    for i, ring in enumerate(geo.crossing_rings):
+        polyline(f"crossing_stripe_{i + 1}", "crossings", ring)
     polyline("study_area", "study_area", geo.study_area)
     path.write_text("\n".join(lines) + "\n", encoding="ascii")
 
@@ -1294,6 +1339,7 @@ def model_layers(geo: SiteGeometry) -> list[str]:
     used |= {"abutments" for b in geo.bridges if b["abutments"]}
     used |= {k for b in geo.bridges for k in bridge_detail.KINDS if b["parts"][k]}
     used |= {k for k, items in (("bridges", geo.bridges), ("trees", geo.trees), ("plot", geo.parcel_lines),
+                                ("lane_lines", geo.lane_lines), ("crossings", geo.crossing_rings),
                                 ("parcels", geo.land_lines)) if items}
     return [k for k in LAYERS_3D if k in used]
 

@@ -91,13 +91,16 @@ class Dxf:
         self.lo = np.minimum(self.lo, p.min(axis=0))
         self.hi = np.maximum(self.hi, p.max(axis=0))
 
-    def _head(self, kind: str, layer: str, owner: str = MODEL_SPACE) -> str:
+    def _head(self, kind: str, layer: str, owner: str = MODEL_SPACE, linetype: str | None = None) -> str:
         h = self._next()
         self.body += ["0", kind, "5", h, "330", owner, "100", "AcDbEntity", "8", layer]
+        if linetype:
+            self.body += ["6", linetype]
         return h
 
-    def polyline(self, layer: str, pts: np.ndarray, closed: bool = False) -> None:
-        """A 2D polyline (LWPOLYLINE) from (n, 2) points, or a 3D polyline from (n, 3)."""
+    def polyline(self, layer: str, pts: np.ndarray, closed: bool = False, linetype: str | None = None) -> None:
+        """A 2D polyline (LWPOLYLINE) from (n, 2) points, or a 3D polyline from (n, 3), optionally with a linetype
+        of its own (declared with linetype()) in place of its layer's."""
         pts = np.asarray(pts, dtype=np.float64)
         if closed and len(pts) > 2 and np.allclose(pts[0], pts[-1]):
             pts = pts[:-1]
@@ -105,12 +108,12 @@ class Dxf:
             return
         self._extent(pts)
         if pts.shape[1] == 2:
-            self._head("LWPOLYLINE", layer)
+            self._head("LWPOLYLINE", layer, linetype=linetype)
             self.body += ["100", "AcDbPolyline", "90", str(len(pts)), "70", "1" if closed else "0", "43", "0"]
             for x, y in pts:
                 self.body += ["10", _num(x), "20", _num(y)]
             return
-        h = self._head("POLYLINE", layer)
+        h = self._head("POLYLINE", layer, linetype=linetype)
         self.body += ["100", "AcDb3dPolyline", "66", "1", "10", "0", "20", "0", "30", "0",
                       "70", "9" if closed else "8"]
         for x, y, z in pts:
