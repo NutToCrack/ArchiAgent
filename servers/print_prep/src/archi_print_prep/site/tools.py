@@ -152,7 +152,10 @@ def _site_fit(width_m: float, height_m: float, bed: list[float]) -> dict[str, An
 
 def fetch_site_data(parcel_id: str | None = None, address: str | None = None, point: list[float] | None = None,
                     bbox: list[float] | None = None, size_m: float | None = None, margin_m: float = 40.0,
-                    layers: list[str] | None = None, printer_profile_id: str | None = None) -> ToolOutput:
+                    layers: list[str] | None = None, printer_profile_id: str | None = None,
+                    roofs: str = "flat") -> ToolOutput:
+    if roofs not in ("flat", "lod2"):
+        raise ArchiError("roofs must be 'flat' or 'lod2'.")
     given = [x is not None for x in (parcel_id, address, point, bbox)]
     if sum(given) != 1:
         raise ArchiError("Give exactly one of parcel_id, address, point [easting, northing] or bbox "
@@ -278,6 +281,9 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
         if big:
             warnings.append(tr("site.big_guessed", n=len(big), list=", ".join(
                 f"{b['id']} ({b['area_m2']} m², {b['height_m']:g} m)" for b in big[:5])))
+        sources.pop("buildings_lod2", None)
+        if roofs == "lod2":
+            _add_roofs(area, buildings, cache, dl, sources, warnings, now)
     (gis / "buildings.json").write_text(json.dumps(buildings), encoding="utf-8")
 
     roads: list[dict[str, Any]] = keep("roads.json", [])
@@ -439,6 +445,27 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                + zoning_sentence(data["zoning"])
                + (tr("fetch.warnings", n=len(warnings)) if warnings else ""))
     return ToolOutput(data, summary, job_id=job_id)
+
+
+def _add_roofs(area: tuple[float, float, float, float], buildings: list[dict[str, Any]], cache: Path, dl: Deadline,
+               sources: dict[str, Any], warnings: list[str], now: str) -> None:
+    """Roof surfaces from GUGiK's LoD2 models onto the buildings that have them (LoD2 and LoD1 share ids); the
+    others keep their flat roof."""
+    pkgs = services.building_packages(area, "lod2")
+    if not pkgs:
+        warnings.append(tr("site.no_lod2"))
+        return
+    wanted = {b["id"] for b in buildings}
+    found, _ = services.roofs_in(area, cache / "budynki3d", dl, wanted, pkgs)
+    for b in buildings:
+        if b["id"] in found:
+            b["roofs"] = found[b["id"]]
+    sources["buildings_lod2"] = {**services.SOURCES["buildings_lod2"], "fetched": now,
+                                 "packages": [p["county"] for p in pkgs], "roofs": len(found)}
+    lod1 = [b for b in buildings if b["id"] in wanted and not b["id"].startswith(("egib-", "osm-"))]
+    flat = len(lod1) - sum(1 for b in lod1 if "roofs" in b)
+    if flat > 0:
+        warnings.append(tr("site.lod2_partial", n=flat, total=len(lod1)))
 
 
 def _fill_buildings(area: tuple[float, float, float, float], known: list[dict[str, Any]],

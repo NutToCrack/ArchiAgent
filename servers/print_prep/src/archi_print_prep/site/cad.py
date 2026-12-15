@@ -583,6 +583,36 @@ class SiteGeometry:
         z = self.ground(np.column_stack([xy[:, 1], xy[:, 0]]))
         return [(p, round(float(h), 2)) for p, h in zip(xy, z)]
 
+    def _roof_solid(self, roofs: list[dict[str, Any]], base: float) -> Any | None:
+        """A building with its LoD2 roof as one closed solid: each roof polygon stands as a vertical prism from `base`
+        and is cut by its own roof plane, so the walls stand wherever a roof polygon ends, at the eaves and at every
+        step between roofs. None when no roof polygon gives a solid (the building then keeps its flat roof)."""
+        pieces = []
+        top = max(max(p[2] for p in r["ring"]) for r in roofs)
+        for r in roofs:
+            ring = np.asarray(r["ring"], dtype=np.float64)
+            xy = self.local(ring[:, :2])
+            if abs(grids.ring_area(xy)) < 0.5:
+                continue  # a wall-like sliver
+            # the plane z = a x + b y + c through the roof polygon, in the local frame
+            a, b, c = np.linalg.lstsq(np.column_stack([xy, np.ones(len(xy))]), ring[:, 2], rcond=None)[0]
+            holes = [self.local(np.asarray(h, dtype=np.float64)[:, :2]) for h in r.get("holes", [])]
+            prism = mfx.extrude(mfx.even_odd([xy, *holes]), top + 1.0 - base)
+            if prism.is_empty():
+                continue
+            norm = float(np.sqrt(a * a + b * b + 1.0))
+            kept = prism.translate([0.0, 0.0, base]).trim_by_plane((a / norm, b / norm, -1.0 / norm), -c / norm)
+            if not kept.is_empty():
+                pieces.append(kept)
+        if not pieces:
+            return None
+        solid = mf.Manifold.batch_boolean(pieces, mf.OpType.Add) if len(pieces) > 1 else pieces[0]
+        if self.clip is not None and not solid.is_empty():
+            cut = mfx.extrude(mfx.even_odd([np.asarray(r.coords)[:-1] for p in _polys(self.clip)
+                                            for r in [p.exterior, *p.interiors]]), top + 2.0 - base)
+            solid = solid ^ cut.translate([0.0, 0.0, base])
+        return None if solid.is_empty() or solid.volume() <= 0 else solid
+
     def _buildings(self, site: SiteInput) -> list[dict[str, Any]]:
         out = []
         for b in site.buildings:
@@ -600,14 +630,18 @@ class SiteGeometry:
             pts = np.vstack(rings)
             ground = float(np.min(self.ground(np.column_stack([pts[:, 1], pts[:, 0]]))))
             base = min(ground, b["base_h"]) - BUILDING_SINK_M
-            solid = mfx.extrude(cs, b["top_h"] - base)
-            if solid.is_empty():
-                continue
-            mesh = solid.translate([0.0, 0.0, base]).to_mesh()
+            roof = self._roof_solid(b["roofs"], base) if b.get("roofs") else None
+            if roof is not None:
+                mesh = roof.to_mesh()
+            else:
+                solid = mfx.extrude(cs, b["top_h"] - base)
+                if solid.is_empty():
+                    continue
+                mesh = solid.translate([0.0, 0.0, base]).to_mesh()
             area = sum(p.area for p in polys)
             on_plot = not self.plot.is_empty and sum(p.intersection(self.plot).area for p in polys) >= PLOT_SHARE * area
             out.append({"id": b["id"], "height_m": round(b["top_h"] - b["base_h"], 2), "source": b.get("source", ""),
-                        "estimated": bool(b.get("estimated")), "on_plot": bool(on_plot), "outline": polys, "base": base, "top": float(b["top_h"]),
+                        "estimated": bool(b.get("estimated")), "roof": "lod2" if roof is not None else "flat", "on_plot": bool(on_plot), "outline": polys, "base": base, "top": float(b["top_h"]),
                         "vertices": np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3],
                         "faces": np.asarray(mesh.tri_verts, dtype=np.int64)})
         return out
@@ -1035,6 +1069,13 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
                 element(kind, "IfcCivilElement", f"{a['name']} (bridge {i + 1})", a["vertices"], a["faces"],
                         object_type=PART_TYPES[kind])
     for b in geo.buildings:
+        if b["roof"] == "lod2":  # a roof shape is a mesh: it has no outline to extrude
+            el = element(building_kind(b), "IfcBuildingElementProxy", f"Context building {b['id'][-12:]}",
+                         b["vertices"], b["faces"], object_type="ContextBuilding")
+            ps = pset.add_pset(f, product=el, name="Archi_ContextBuilding")
+            pset.edit_pset(f, pset=ps, properties={"Height": b["height_m"], "HeightEstimated": b["estimated"],
+                                                   "OnPlot": b["on_plot"], "Source": b["source"] + ", roof LoD2"})
+            continue
         if b["on_plot"]:
             kind, name, object_type = "plot_buildings", "Existing building on the plot", "ExistingOnPlot"
         else:
@@ -1290,6 +1331,7 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
         "bridge_decks": len(geo.bridges),
         "buildings": len(geo.buildings),
         "buildings_on_plot": sum(b["on_plot"] for b in geo.buildings),
+        "buildings_lod2_roofs": sum(b["roof"] == "lod2" for b in geo.buildings),
         "buildings_estimated": sum(b["estimated"] for b in geo.buildings),  # added from EGiB or OpenStreetMap
         "trees": len(geo.trees),
         "plot_outlines": len(geo.parcel_lines),

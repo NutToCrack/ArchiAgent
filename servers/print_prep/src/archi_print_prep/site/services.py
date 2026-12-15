@@ -61,6 +61,8 @@ SOURCES = {
                 "licence": "Free for any use (Polish open geodata)"},
     "buildings": {"source": "GUGiK 3D building models, LoD1 (footprints from BDOT10k, heights from laser scanning)",
                   "url": BUILDINGS_BASE, "licence": "Free for any use; see GUGiK_Licencja_na_Budynki3D.pdf"},
+    "buildings_lod2": {"source": "GUGiK 3D building models, LoD2 (roof shapes generated from laser scanning)",
+                       "url": BUILDINGS_BASE, "licence": "Free for any use; see GUGiK_Licencja_na_Budynki3D.pdf"},
     "roads": {"source": "OpenStreetMap roads and paths (OpenFreeMap vector tiles), widths measured in GUGiK "
                         "BDOT10k carriageways (OT_SKJZ_L) where they match",
               "url": "https://openfreemap.org; https://opendata.geoportal.gov.pl/bdot10k/schemat2021/",
@@ -579,13 +581,14 @@ class Building:
     holes: list[np.ndarray] = None  # courtyards
 
 
-def building_packages(bbox: tuple[float, float, float, float]) -> list[dict[str, str]]:
-    """Which county LoD1 packages cover the area, asked at the corners and the centre."""
+def building_packages(bbox: tuple[float, float, float, float], layer: str = "lod1") -> list[dict[str, str]]:
+    """Which county packages of a layer ("lod1", or "lod2" where roofs are modelled: about 63% of Poland) cover the
+    area, asked at the corners and the centre."""
     e0, n0, e1, n1 = bbox
     found: dict[str, dict[str, str]] = {}
     for e, n in ((e0, n0), (e1, n0), (e0, n1), (e1, n1), ((e0 + e1) / 2, (n0 + n1) / 2)):
-        q = {"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetFeatureInfo", "LAYERS": "lod1",
-             "QUERY_LAYERS": "lod1", "STYLES": "", "FORMAT": "image/png", "CRS": "EPSG:2180",
+        q = {"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetFeatureInfo", "LAYERS": layer,
+             "QUERY_LAYERS": layer, "STYLES": "", "FORMAT": "image/png", "CRS": "EPSG:2180",
              "BBOX": f"{n - 50},{e - 50},{n + 50},{e + 50}", "WIDTH": "101", "HEIGHT": "101", "I": "50", "J": "50",
              "INFO_FORMAT": "text/plain"}
         text = _request(BUILDINGS_WMS + "?" + urllib.parse.urlencode(q)).decode("utf-8", "replace")
@@ -598,9 +601,9 @@ def building_packages(bbox: tuple[float, float, float, float]) -> list[dict[str,
     return list(found.values())
 
 
-def _package(cache: Path, pkg: dict[str, str], deadline: Deadline) -> Path:
+def _package(cache: Path, pkg: dict[str, str], deadline: Deadline, kind: str = "lod1") -> Path:
     cache.mkdir(parents=True, exist_ok=True)
-    path = cache / f"lod1_{pkg['teryt']}.zip"
+    path = cache / f"{kind}_{pkg['teryt']}.zip"
     fresh = path.is_file() and (time.time() - path.stat().st_mtime) < CACHE_DAYS * 86400
     if not fresh:
         deadline.check()
@@ -683,6 +686,76 @@ def buildings_in(bbox: tuple[float, float, float, float], cache: Path, deadline:
             seen.add(b.id)
             unique.append(b)
     return unique, pkgs
+
+
+# ----------------------------------------------------------------------------- LoD2 roofs
+
+ROOF_MIN_AREA_M2 = 0.5  # a roof polygon smaller than this (a sliver of the generated model) is left out
+
+
+def _coords(ring: Any) -> np.ndarray | None:
+    """The points of a gml:LinearRing, as (n, 3) with the closing point dropped; the LoD2 files write gml:pos."""
+    pts = [np.array(p.text.split(), dtype=np.float64) for p in ring.iter(GML + "pos")]
+    if pts:
+        v = np.vstack(pts)
+    else:
+        lst = ring.find(GML + "posList")
+        if lst is None or not lst.text:
+            return None
+        v = np.array(lst.text.split(), dtype=np.float64).reshape(-1, 3)
+    if len(v) > 1 and np.allclose(v[0], v[-1]):
+        v = v[:-1]
+    return v if len(v) >= 3 and v.shape[1] == 3 else None
+
+
+def _roofs(el: Any) -> list[dict[str, Any]]:
+    """The roof surfaces of a bldg:Building: [{"ring": [[e, n, h], ...], "holes": [[...]]}], in EPSG:2180."""
+    out = []
+    for roof in el.iter(BLDG + "RoofSurface"):
+        for poly in roof.iter(GML + "Polygon"):
+            ext = poly.find(GML + "exterior")
+            ring = _coords(ext) if ext is not None else None
+            if ring is None or abs(ring_area(ring[:, :2])) < ROOF_MIN_AREA_M2:
+                continue
+            holes = [h for h in (_coords(i) for i in poly.findall(GML + "interior")) if h is not None]
+            out.append({"ring": ring.round(2).tolist(), "holes": [h.round(2).tolist() for h in holes]})
+    return out
+
+
+def _parse_roofs(stream: Any, wanted: set[str]) -> dict[str, list[dict[str, Any]]]:
+    found: dict[str, list[dict[str, Any]]] = {}
+    for _, el in ET.iterparse(stream, events=("end",)):
+        if el.tag != BLDG + "Building":
+            continue
+        bid = el.get(GML + "id") or ""
+        if bid in wanted:
+            roofs = _roofs(el)
+            if roofs:
+                found[bid] = roofs
+        el.clear()
+    return found
+
+
+def roofs_in(bbox: tuple[float, float, float, float], cache: Path, deadline: Deadline, wanted: set[str],
+             pkgs: list[dict[str, str]] | None = None) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
+    """The LoD2 roof surfaces of the buildings with these ids (those of the LoD1 buildings, which share ids with
+    LoD2), and the county packages they came from. A building LoD2 lacks is simply not in the answer."""
+    pkgs = building_packages(bbox, "lod2") if pkgs is None else pkgs
+    found: dict[str, list[dict[str, Any]]] = {}
+    e0, n0, e1, n1 = bbox
+    for pkg in pkgs:
+        path = _package(cache, pkg, deadline, "lod2")
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                if not info.filename.lower().endswith(".gml"):
+                    continue
+                sb = _sheet_bbox(z, info)
+                if sb is None or sb[2] < e0 or sb[0] > e1 or sb[3] < n0 or sb[1] > n1:
+                    continue
+                deadline.check()
+                with z.open(info) as f:
+                    found.update(_parse_roofs(io.BufferedReader(f), wanted))
+    return found, pkgs
 
 
 # ----------------------------------------------------------------------------- roads

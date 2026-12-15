@@ -520,6 +520,10 @@ async def fetch_site_data(
                                         "fetch saved. trees reads GUGiK's 3D tree models, large files: the first "
                                         "fetch in a county can take a few minutes")] = None,
     printer_profile: Profile = None,
+    roofs: Annotated[Literal["flat", "lod2"], Field(description=(
+        "flat (default): every building a flat-topped block (LoD1). lod2: also download GUGiK's LoD2 models "
+        "(about 63% of Poland; a county package can be over 100 MB) and give the CAD export the roof shapes of "
+        "the buildings that have them; the others, and the print model, keep flat roofs"))] = "flat",
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, FetchSiteOut]:
     """Downloads a site in Poland into a job's 00-gis folder: terrain heights (GUGiK 1 m elevation model),
@@ -532,7 +536,7 @@ async def fetch_site_data(
     count at 1:200, 1:500 and 1:1000, scale_fit (the largest scale on one tile), and the plans and zone limits
     on the plot."""
     args = {"parcel_id": parcel_id, "address": address, "point": point, "bbox": bbox, "size_m": size_m,
-            "margin_m": margin_m, "layers": layers, "printer_profile_id": printer_profile}
+            "margin_m": margin_m, "layers": layers, "printer_profile_id": printer_profile, "roofs": roofs}
     from .site.tools import fetch_site_data as fn
 
     return await _run("fetch_site_data", args, fn, FetchSiteOut, ctx)

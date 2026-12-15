@@ -143,7 +143,7 @@ Poproś Claude o model terenu, otoczenia albo mapę działki, adresu lub obszaru
 
 - wysokości terenu z numerycznego modelu terenu GUGiK (siatka 1 m);
 - budynki z wysokościami ze skaningu laserowego (GUGiK LoD1, obrysy z BDOT10k), a nowsze budynki, których brakuje
-  w LoD1, z ewidencji gruntów i budynków (EGiB) lub OpenStreetMap, z wysokością szacowaną z liczby kondygnacji;
+  w LoD1, z ewidencji gruntów i budynków (EGiB) lub OpenStreetMap, z wysokością szacowaną z liczby kondygnacji; z opcją `roofs: "lod2"` także kształty dachów z modeli LoD2 GUGiK tam, gdzie istnieją (ok. 63% kraju; pakiet powiatu może mieć ponad 100 MB): eksport CAD buduje je jako zamknięte bryły ze szczytami, model do druku zostaje z płaskimi dachami;
 - drogi i ciągi piesze z OpenStreetMap, z szerokościami pomierzonymi w BDOT10k tam, gdzie pasuje jezdnia;
 - granicę działki (ULDK) i wszystkie działki wokół z numerami i użytkami (EGiB, GUGiK);
 - zieleń w trzech poziomach: wysoką (lasy), średnią (krzewy, żywopłoty) i niską (trawniki, parki) z BDOT10k i

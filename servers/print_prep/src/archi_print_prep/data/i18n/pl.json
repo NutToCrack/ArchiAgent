@@ -93,6 +93,8 @@
   "site.label.area": "obszar",
   "site.no_parcel": "Brak działki w tym punkcie: {error}",
   "site.no_lod1": "GUGiK nie ma pakietu budynków 3D dla tego obszaru.",
+  "site.no_lod2": "GUGiK nie ma modeli budynków LoD2 (kształtów dachów) dla tego obszaru: budynki zostają z płaskimi dachami.",
+  "site.lod2_partial": {"one": "{n} z {total} budynków nie ma modelu LoD2 i zostaje z płaskim dachem.", "few": "{n} z {total} budynków nie ma modelu LoD2 i zostaje z płaskimi dachami.", "many": "{n} z {total} budynków nie ma modelu LoD2 i zostaje z płaskimi dachami."},
   "fetch.summary": "{label}: {w:.0f} x {h:.0f} m, teren {min}–{max} m n.p.m., budynki: {n_buildings}, drogi: {n_roads}{parcel}.",
   "fetch.parcel": ", działka {number}{precinct}",
   "fetch.warnings": {"one": " Ostrzeżenia: {n}.", "few": " Ostrzeżenia: {n}.", "many": " Ostrzeżenia: {n}."},
@@ -333,6 +335,7 @@
   "layer.slopes": "skarpy i budowle ziemne",
   "layer.buildings_egib": "budynki brakujące w modelach 3D (ewidencja gruntów i budynków)",
   "layer.buildings_osm": "budynki brakujące w modelach 3D (OpenStreetMap)",
+  "layer.buildings_lod2": "dachy budynków (LoD2)",
   "site.egib_buildings_failed": "Nie udało się pobrać budynków z ewidencji ({error}); budynki brakujące w modelach 3D pochodzą z OpenStreetMap.",
   "fetch.buildings_added_egib": {"one": " W modelach 3D GUGiK brakuje {n} budynku: dodano go z ewidencji (EGiB), z wysokością szacowaną z liczby kondygnacji.", "few": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z ewidencji (EGiB), z wysokościami szacowanymi z liczby kondygnacji.", "many": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z ewidencji (EGiB), z wysokościami szacowanymi z liczby kondygnacji."},
   "fetch.buildings_added_osm": {"one": " W modelach 3D GUGiK brakuje {n} budynku: dodano go z OpenStreetMap, z szacowaną wysokością.", "few": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z OpenStreetMap, z szacowanymi wysokościami.", "many": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z OpenStreetMap, z szacowanymi wysokościami."}

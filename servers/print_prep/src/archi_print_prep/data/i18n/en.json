@@ -86,6 +86,8 @@
   "site.label.area": "area",
   "site.no_parcel": "No parcel at the point: {error}",
   "site.no_lod1": "GUGiK has no 3D building package for this area.",
+  "site.no_lod2": "GUGiK has no LoD2 building models (roof shapes) for this area: the buildings keep flat roofs.",
+  "site.lod2_partial": {"one": "{n} of {total} buildings has no LoD2 model and keeps a flat roof.", "other": "{n} of {total} buildings have no LoD2 model and keep flat roofs."},
   "fetch.summary": "{label}: {w:.0f} x {h:.0f} m, terrain {min}–{max} m, {buildings}, {roads}{parcel}.",
   "fetch.parcel": ", parcel {number}{precinct}",
   "fetch.warnings": {"one": " {n} warning.", "other": " {n} warnings."},
@@ -322,6 +324,7 @@
   "layer.slopes": "slopes and earthworks",
   "layer.buildings_egib": "buildings missing from the 3D models (land register)",
   "layer.buildings_osm": "buildings missing from the 3D models (OpenStreetMap)",
+  "layer.buildings_lod2": "building roofs (LoD2)",
   "site.egib_buildings_failed": "Buildings of the land register could not be fetched ({error}); buildings missing from the 3D models come from OpenStreetMap.",
   "fetch.buildings_added_egib": {"one": " {n} building is missing from GUGiK's 3D models: it was added from the land register (EGiB), with its height estimated from the number of floors.", "other": " {n} buildings are missing from GUGiK's 3D models: they were added from the land register (EGiB), with heights estimated from the number of floors."},
   "fetch.buildings_added_osm": {"one": " {n} building is missing from GUGiK's 3D models: it was added from OpenStreetMap, with an estimated height.", "other": " {n} buildings are missing from GUGiK's 3D models: they were added from OpenStreetMap, with estimated heights."}

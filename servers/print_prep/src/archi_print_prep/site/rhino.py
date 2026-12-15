@@ -135,7 +135,7 @@ def write(geo: Any, path: Path, label: str, kinds: list[str], building_kind: Any
 
     def extrusion(b: dict[str, Any]) -> Any | None:
         """The building as one closed extrusion, or None where the outline cannot make one."""
-        if len(b["outline"]) != 1:
+        if len(b["outline"]) != 1 or b["roof"] == "lod2":  # a roof shape is a mesh
             return None
         poly = orient(b["outline"][0], 1.0)  # outer counter-clockwise, courtyards clockwise
         outer = _ring(poly.exterior.coords)
@@ -180,8 +180,8 @@ def write(geo: Any, path: Path, label: str, kinds: list[str], building_kind: Any
             stats["objects"] += 1
             stats["extrusions"] += 1
         else:
-            mesh(kind, name, b["vertices"], b["faces"], strings)
-            stats["mesh_buildings"] += 1
+            mesh(kind, name, b["vertices"], b["faces"], {**strings, "Roof": b["roof"]})
+            stats["mesh_buildings"] += b["roof"] != "lod2"
     for i, t in enumerate(geo.trees):
         mesh("trees", f"tree_{i + 1}", *tree_mesh(t), {"Id": t["id"], "Height": round(t["height"], 2)})
     for i, line in enumerate(geo.parcel_lines):

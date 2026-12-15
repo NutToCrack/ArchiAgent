@@ -42,7 +42,8 @@ and the binding text is the plan resolution.
    tiles, terrain relief per scale).
    - `buildings.added`: buildings GUGiK's 3D models lack (they lag years behind), added from the land register
      (`from: egib`) or OpenStreetMap (`osm`). Their heights are estimated from the number of floors or the
-     buildings around them; say so. A job fetched before this needs `layers=["buildings"]` to get them.
+     buildings around them; say so. For roof shapes in a CAD export, fetch with `roofs="lod2"` (large first download; flat where GUGiK has no LoD2).
+     A job fetched before this needs `layers=["buildings"]` to get them.
    - Zoning, when `zoning` has it: the local plans over the area (name, resolution, date, link to the text) and
      the general plan, adopted or draft. For the plot, give the zone, its basic profile when `plot_zones` has
      one, and its limits: height, above-ground intensity, site coverage share, biologically active share. A

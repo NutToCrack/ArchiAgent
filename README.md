@@ -31,6 +31,7 @@ tools do the work:
   - terrain heights from GUGiK's 1 m elevation model;
   - buildings with laser-scanned heights (GUGiK LoD1, BDOT10k footprints), and the newer buildings LoD1 lacks
     from the land register (EGiB) or OpenStreetMap, with heights taken from OpenStreetMap's `render_height` where it covers the building, else estimated from their floors (guessed heights over 5000 m² are flagged);
+  - with `roofs: "lod2"`, GUGiK's LoD2 roof shapes for the buildings that have them (about 63% of Poland; a county package can be over 100 MB, cached): the CAD export builds them as closed solids with the gables, the print model keeps flat roofs;
   - roads and paths from OpenStreetMap, with widths measured in BDOT10k where a carriageway matches;
   - the plot outline (ULDK), and every parcel around it with its number and land use (GUGiK land register);
   - greenery in three levels: woods, shrubs and lawns (BDOT10k and OpenStreetMap), and water (OpenStreetMap);
