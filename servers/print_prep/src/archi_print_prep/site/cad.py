@@ -67,7 +67,8 @@ from . import geo as grids
 from .build import SiteInput
 from .dxf import Dxf, feature_edges
 
-FORMATS = ("ifc", "dxf", "obj", "csv")
+FORMATS = ("ifc", "dxf", "obj", "csv", "3dm")
+DEFAULT_FORMATS = ("ifc", "dxf", "obj", "csv")  # what an export writes when formats is not given
 BUILDING_SINK_M = 0.3  # buildings start a little below the lowest ground under them, so none float
 SMOOTHING_M = 0.7
 DECK_CLEARANCE_M = 1.0  # a bridge whose deck nowhere clears the ground by this much is left to the terrain
@@ -117,8 +118,8 @@ SURFACE_NAMES = {"roads": "Carriageways", "tracks": "Track beds", "cycleways": "
 LAYERS_3D = {"terrain": (8, None), "roads": (250, None), "tracks": (8, None), "cycleways": (12, None),
              "parking": (251, None), "squares": (254, None), "footpaths": (31, None), "sidewalks": (9, None),
              "water": (150, None), "recreation": (72, None), "green_medium": (3, None), "woods": (94, None),
-             "green_low": (83, None), "trees": (94, None), "buildings": (7, None), "plot_buildings": (7, None),
-             "bridges": (252, None), "abutments": (253, None), "bridge_sidewalks": (9, None),
+             "green_low": (83, None), "trees": (94, None), "buildings": (7, None), "buildings_estimated": (30, None),
+             "plot_buildings": (7, None), "bridges": (252, None), "abutments": (253, None), "bridge_sidewalks": (9, None),
              "bridge_railings": (7, None), "piers": (253, None), "pylons": (254, None), "cables": (7, None),
              "superstructure": (252, None), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13)}
 LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.35), "tracks": (7, 0.35),
@@ -182,6 +183,11 @@ def _check_in_grid(crs: str, pts: Any, what: str) -> None:
 def _number(v: float) -> str:
     """A coordinate for the README and the summary: whole metres without decimals, else to the millimetre."""
     return f"{v:.0f}" if float(v).is_integer() else f"{v:.3f}".rstrip("0").rstrip(".")
+
+
+def building_kind(b: dict[str, Any]) -> str:
+    """The layer of a building: on the plot, else with a guessed height (so it can be told apart), else context."""
+    return "plot_buildings" if b["on_plot"] else "buildings_estimated" if b["estimated"] else "buildings"
 
 
 def layer_name(kind: str) -> str:
@@ -1032,7 +1038,7 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
         if b["on_plot"]:
             kind, name, object_type = "plot_buildings", "Existing building on the plot", "ExistingOnPlot"
         else:
-            kind, name, object_type = "buildings", "Context building", "ContextBuilding"
+            kind, name, object_type = building_kind(b), "Context building", "ContextBuilding"
         el = extrusion(kind, f"{name} {b['id'][-12:]}", b["outline"], b["base"], b["top"], object_type)
         ps = pset.add_pset(f, product=el, name="Archi_ContextBuilding")
         pset.edit_pset(f, pset=ps, properties={"Height": b["height_m"], "HeightEstimated": b["estimated"],
@@ -1091,7 +1097,7 @@ def write_dxf(geo: SiteGeometry, path: Path) -> None:
             for a in b["parts"][kind]:
                 d.mesh(name(kind), a["vertices"], a["faces"])
     for b in geo.buildings:
-        d.mesh(name("plot_buildings" if b["on_plot"] else "buildings"), b["vertices"], b["faces"])
+        d.mesh(name(building_kind(b)), b["vertices"], b["faces"])
     for t in geo.trees:
         for v, fc in (t["trunk"], t["crown"]):
             d.mesh(name("trees"), v, fc, feature_edges(v, fc, 30.0))
@@ -1130,6 +1136,7 @@ def write_plan_dxf(geo: SiteGeometry, path: Path) -> None:
     d.write(path)
 
 
+_OBJ_BUILDING = {"buildings": "building", "plot_buildings": "plot_building", "buildings_estimated": "building_estimated"}
 OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks": "0.55 0.50 0.45",
                "cycleways": "0.70 0.45 0.42", "parking": "0.55 0.55 0.57", "squares": "0.82 0.80 0.76",
                "footpaths": "0.80 0.76 0.68", "sidewalks": "0.78 0.77 0.74", "water": "0.45 0.62 0.80",
@@ -1137,7 +1144,7 @@ OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks":
                "green_low": "0.60 0.74 0.45", "trees": "0.33 0.50 0.28", "bridges": "0.62 0.62 0.64", "abutments": "0.50 0.50 0.52", "bridge_sidewalks": "0.70 0.70 0.70",
                "bridge_railings": "0.30 0.30 0.32", "piers": "0.55 0.55 0.57", "pylons": "0.80 0.80 0.82",
                "cables": "0.20 0.20 0.22", "superstructure": "0.60 0.60 0.62",
-               "buildings": "0.92 0.91 0.88", "plot_buildings": "0.95 0.86 0.78", "plot": "0.85 0.20 0.20",
+               "buildings": "0.92 0.91 0.88", "buildings_estimated": "0.94 0.84 0.69", "plot_buildings": "0.95 0.86 0.78", "plot": "0.85 0.20 0.20",
                "parcels": "0.45 0.45 0.45", "study_area": "0.45 0.45 0.45"}
 
 
@@ -1179,8 +1186,8 @@ def write_obj(geo: SiteGeometry, path: Path) -> None:
             for j, a in enumerate(b["parts"][kind]):
                 block(f"{OBJ_PART[kind]}_{i + 1}_{j + 1}", kind, a["vertices"], a["faces"])
     for i, b in enumerate(geo.buildings):
-        kind = "plot_buildings" if b["on_plot"] else "buildings"
-        block(f"{kind[:-1]}_{i + 1}", kind, b["vertices"], b["faces"])
+        kind = building_kind(b)
+        block(f"{_OBJ_BUILDING[kind]}_{i + 1}", kind, b["vertices"], b["faces"])
     for i, t in enumerate(geo.trees):
         block(f"tree_{i + 1}", "trees", *_tree_mesh(t))
     for i, line in enumerate(geo.parcel_lines):
@@ -1224,7 +1231,7 @@ def write_readme(geo: SiteGeometry, path: Path, label: str, files: list[str], so
 def model_layers(geo: SiteGeometry) -> list[str]:
     """The kinds with something on them in the 3D model, in the order of LAYERS_3D."""
     used = {"terrain", "study_area"} | {k for k in SURFACES if len(geo.surfaces[k])}
-    used |= {"plot_buildings" if b["on_plot"] else "buildings" for b in geo.buildings}
+    used |= {building_kind(b) for b in geo.buildings}
     used |= {"abutments" for b in geo.bridges if b["abutments"]}
     used |= {k for b in geo.bridges for k in bridge_detail.KINDS if b["parts"][k]}
     used |= {k for k, items in (("bridges", geo.bridges), ("trees", geo.trees), ("plot", geo.parcel_lines),
@@ -1253,6 +1260,12 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
     if "csv" in formats:
         write_csv(geo, out_dir / "terrain-points.csv")
         files.append("terrain-points.csv")
+    rhino_stats = None
+    if "3dm" in formats:
+        from . import rhino
+        rhino_stats = rhino.write(geo, out_dir / "site.3dm", label, model_layers(geo), building_kind, _tree_mesh,
+                                  layer_name)
+        files.append("site.3dm")
     write_readme(geo, out_dir / "README.txt", label, files, sources)
     origin_2180 = list(geo.origin_2180())
     (out_dir / "export.json").write_text(json.dumps({
@@ -1286,4 +1299,6 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
                    "plan": {layer_name(k): w for k, (_, w) in LAYERS_2D.items() if geo.plan.get(k)}},
         "files": files + ["README.txt"],
         **({"ifc_elements": counts} if counts else {}),
+        **({"rhino_objects": rhino_stats["objects"], "rhino_mesh_buildings": rhino_stats["mesh_buildings"]}
+           if rhino_stats else {}),
     }

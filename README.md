@@ -87,6 +87,7 @@ tools do the work:
   | `site-plan.dxf` | 2D site plan with drawing line weights (below) | Archicad, Revit, AutoCAD |
   | `site.obj` | Grouped meshes | Blender, Rhino, SketchUp |
   | `terrain-points.csv` | Terrain points | Revit Toposolid from points |
+  | `site.3dm` | Only when asked for (`formats`): Rhino layers with the colours of the map, buildings as closed extrusions (courtyards as inner profiles), meshes for the ground, decks and trees, polylines for parcels and the crop frame, user strings with id, source and height (and whether it is guessed) | Rhino 8 |
 
   Every kind of element is on its own layer, with the same name in every file: presentation layers in the IFC
   (Archicad imports them as its layers), DXF layers, OBJ groups. Revit doesn't read IFC layers; it sorts by IFC
@@ -101,7 +102,7 @@ tools do the work:
   | Paved areas | `SIDEWALKS` / `CHODNIKI` (edges on `SIDEWALK_EDGES` / `KRAWEDZIE_CHODNIKOW`, 0.18); squares and pedestrian areas `SQUARES` / `PLACE` (0.18); footpaths away from the street `FOOTPATHS` / `CIAGI_PIESZE`; cycleways `CYCLEWAYS` / `DROGI_ROWEROWE`; car parks `PARKING` / `PARKINGI` | 0.13 mm |
   | Greenery | trees `TREES` / `ZIELEN_WYSOKA` (0.18); woods `WOODS` / `LASY` (0.18); shrubs, hatched, `GREEN_MEDIUM` / `ZIELEN_SREDNIA`; lawns `GREEN_LOW` / `ZIELEN_NISKA`; pitches and playgrounds `RECREATION` / `TERENY_REKREACYJNE` | 0.13 mm |
   | Water | `WATER` / `WODY` (0.18); streams and ditches `WATERWAYS` / `CIEKI` | 0.13 mm |
-  | Buildings | `BUILDINGS` / `BUDYNKI`; on the plot `PLOT_BUILDINGS` / `BUDYNKI_NA_DZIALCE` | 0.35 mm |
+  | Buildings | `BUILDINGS` / `BUDYNKI`; with a guessed height `BUILDINGS_ESTIMATED_HEIGHT` / `BUDYNKI_WYSOKOSC_SZACOWANA` (in the 3D files); on the plot `PLOT_BUILDINGS` / `BUDYNKI_NA_DZIALCE` | 0.35 mm |
   | Boundaries | plot `PLOT` / `DZIALKA_PROJEKTOWANA` (0.50); parcels `PARCELS` / `DZIALKI`; numbers `PARCEL_NUMBERS` / `NUMERY_DZIALEK`; the fetched area `STUDY_AREA` / `OBSZAR_OPRACOWANIA` (dashed) | 0.13 mm |
 
   Car parks are only those BDOT10k draws (the bigger ones); slopes come from BDOT10k at 1:10 000. Footpaths,

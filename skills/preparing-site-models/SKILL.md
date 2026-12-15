@@ -139,6 +139,7 @@ result's `clip_past_area` says when the frame reaches past it: offer a bigger fe
   its own layer with its line weight. Areas are closed outlines. Straight edges stay single straight lines. Use
   it for setbacks: some programs skip IFC annotations.
 - `site.obj`: Blender, Rhino, SketchUp, FreeCAD (z up).
+- `site.3dm` (only when asked for in `formats`): Rhino 8, a parent layer named after the job with the same layer names as the DXF, buildings as closed extrusions (a few as closed meshes: `rhino_mesh_buildings`), user strings with id, source and height. Needs the rhino3dm package; where it is missing the call says so and the other formats still work. Buildings with a guessed height are on their own layer (`BUILDINGS_ESTIMATED_HEIGHT` / `BUDYNKI_WYSOKOSC_SZACOWANA`) in every 3D file.
 - `terrain-points.csv`: x, y, z points for terrain tools that build from survey points (Revit Toposolid).
 Tell the user the grid, origin and zero height from the result (`crs`, `origin`, `zero_height`), and that
 `README.txt` in the folder repeats them. The result's

@@ -675,8 +675,9 @@ class ExportSiteOut(BaseModel):
 async def export_site_model(
     job_id: Annotated[str | None, Field(description=(
         "Job id returned by fetch_site_data, or of a joined job to export again"))] = None,
-    formats: Annotated[list[Literal["ifc", "dxf", "obj", "csv"]] | None, Field(
-        description="Files to write. Default: all four")] = None,
+    formats: Annotated[list[Literal["ifc", "dxf", "obj", "csv", "3dm"]] | None, Field(
+        description=("Files to write. Default: ifc, dxf, obj and csv. 3dm is a Rhino file (layers, closed extrusions "
+                     "for buildings, user strings), written only when asked for"))] = None,
     crs: Annotated[Literal["EPSG:2180", "EPSG:2176", "EPSG:2177", "EPSG:2178", "EPSG:2179"], Field(description=(
         "Grid of the coordinates written: EPSG:2180 (PUWG 1992), or PUWG 2000 zone 5 to 8 (EPSG:2176 to 2179; "
         "Warsaw is zone 7, EPSG:2178). Use the grid of the user's own model"))] = "EPSG:2180",

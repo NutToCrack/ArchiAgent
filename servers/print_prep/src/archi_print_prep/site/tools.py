@@ -828,7 +828,7 @@ def export_site_model(job_id: str | None = None, formats: list[str] | None = Non
     stored.update(_read_bridges(_bridge_file(job_id, joined)))
     if any(bridge_parts.deck_shapes.is_bridge(r) for r in site.roads):
         sources = {**sources, "bridge_details": services.SOURCES["bridge_details"]}
-    result = cad.export(site, out, label, list(formats or cad.FORMATS), sources, frame, stored)
+    result = cad.export(site, out, label, list(formats or cad.DEFAULT_FORMATS), sources, frame, stored)
     found = result.pop("bridge_params")
     if found:  # new bridges with defaults added, edited entries kept as they are
         path = _bridge_file(job_id, joined)
