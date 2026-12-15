@@ -172,6 +172,11 @@ GROUND_M = 110.4
 CUT_HALF_M, CUT_DEPTH_M, CUT_SLOPE_M = 30.0, 6.3, 6.0
 
 
+def cutting_ground(n: np.ndarray) -> np.ndarray:
+    """The ground of the bridge site at northings n: flat, and the motorway's cutting along N0."""
+    return GROUND_M - CUT_DEPTH_M * np.clip((CUT_HALF_M + CUT_SLOPE_M - np.abs(n - N0)) / CUT_SLOPE_M, 0.0, 1.0)
+
+
 def write_bridge_site(job_dir: Path, side: float = 160.0) -> Path:
     """Flat ground at 110.4 m with a motorway in a cutting 6.3 m deep along N0, and a road crossing it on a bridge.
 
@@ -181,8 +186,7 @@ def write_bridge_site(job_dir: Path, side: float = 160.0) -> Path:
     gis = write_site(job_dir, side=side)
     t = np.load(gis / "terrain.npz")
     nn = np.meshgrid(t["es"], t["ns"])[1]
-    depth = CUT_DEPTH_M * np.clip((CUT_HALF_M + CUT_SLOPE_M - np.abs(nn - N0)) / CUT_SLOPE_M, 0.0, 1.0)
-    np.savez_compressed(gis / "terrain.npz", es=t["es"], ns=t["ns"], heights=(GROUND_M - depth).astype(np.float32))
+    np.savez_compressed(gis / "terrain.npz", es=t["es"], ns=t["ns"], heights=cutting_ground(nn).astype(np.float32))
     (gis / "buildings.json").write_text("[]", encoding="utf-8")
     e0, n0, e1, n1 = E0 - side / 2, N0 - side / 2, E0 + side / 2, N0 + side / 2
     abut = CUT_HALF_M + CUT_SLOPE_M
@@ -200,3 +204,79 @@ def write_bridge_site(job_dir: Path, side: float = 160.0) -> Path:
     ]
     (gis / "roads.json").write_text(json.dumps(roads), encoding="utf-8")
     return gis
+
+
+SEAM_N = N0 + 10.0  # where two neighbouring jobs of the bridge site meet: across the bridge
+PAIR_SIDE = 160.0
+SHARED_BUILDING = _box(E0 - 50, N0 + 5, 10, 10)  # across the seam, from the 3D models: the same id in both jobs
+GUESSED_BUILDING = _box(E0 - 70, N0 + 6, 8, 8)  # across the seam, height guessed: numbered per job
+SEAM_TREE = (E0 - 20.0, SEAM_N)  # on the seam: both jobs have it
+SEAM_LOT = _box(E0 + 25, N0, 10, 20)  # a parcel across the seam
+
+
+def write_bridge_pair(jobs: Path, shift: float = 0.5) -> tuple[str, str]:
+    """The bridge site as two neighbouring jobs meeting at SEAM_N, the way a grid of jobs is fetched: each keeps
+    whole what reaches into it (buildings, roads and parcels across the edge), polygons a margin beyond it, and
+    its own terrain grid; the north job's grid lies `shift` metres off the south one's. A building, a building
+    with a guessed height, a tree, a parcel and a lawn lie across the seam, and so does the bridge."""
+    import shapely
+    from shapely.geometry import LineString, Polygon, box
+
+    whole = write_bridge_site(jobs / "site-bridge-pair-whole", side=PAIR_SIDE)
+    half = PAIR_SIDE / 2
+    floor = float(cutting_ground(np.array(SEAM_N)))
+    buildings = [{"id": "PL.PZGiK.994.BDOT10k.shared", "footprint": SHARED_BUILDING, "holes": [], "base_h": floor,
+                  "top_h": floor + 12.0, "source": "synthetic"}]
+    roads = json.loads((whole / "roads.json").read_text(encoding="utf-8"))
+    land = json.loads((whole / "parcels.json").read_text(encoding="utf-8"))
+    land.append({"id": "146510_8.0000.9", "number": "9", "precinct": "0000", "commune": "test", "uses": ["B"],
+                 "area_m2": None, "polygons": [[SEAM_LOT + [SEAM_LOT[0]]]]})
+    cover = json.loads((whole / "osm.json").read_text(encoding="utf-8"))
+    sources = json.loads((whole / "sources.json").read_text(encoding="utf-8"))
+    site = json.loads((whole / "site.json").read_text(encoding="utf-8"))
+    ids = []
+    for k, (name, (n0, n1), off) in enumerate((("south", (N0 - half, SEAM_N), 0.0),
+                                                ("north", (SEAM_N, N0 + half), shift))):
+        job = f"site-bridge-pair-{name}"
+        ids.append(job)
+        gis = jobs / job / "00-gis"
+        gis.mkdir(parents=True, exist_ok=True)
+        bbox = (E0 - half, n0, E0 + half, n1)
+        area, near = box(*bbox), box(bbox[0] - 30, n0 - 30, bbox[2] + 30, n1 + 30)
+        es, ns = np.arange(bbox[0] + off, bbox[2] + 0.5, 1.0), np.arange(n0 + off, n1 + 0.5, 1.0)
+        es, ns = es[es <= bbox[2]], ns[ns <= n1]
+        nn = np.meshgrid(es, ns)[1]
+        np.savez_compressed(gis / "terrain.npz", es=es, ns=ns, heights=cutting_ground(nn).astype(np.float32))
+        guessed = {"id": f"osm-{k + 1}", "footprint": GUESSED_BUILDING, "holes": [], "base_h": floor,
+                   "top_h": floor + 6.5, "source": "OpenStreetMap, height estimated (2 floors assumed)",
+                   "estimated": True}
+        (gis / "buildings.json").write_text(json.dumps(buildings + [guessed]), encoding="utf-8")
+        mine = [r for r in roads if LineString(r["line"]).intersects(near)]
+        if k:  # OpenStreetMap pieces are numbered per job
+            mine = [{**r, "id": f"osm-{i}"} for i, r in enumerate(reversed(mine))]
+        (gis / "roads.json").write_text(json.dumps(mine), encoding="utf-8")
+        (gis / "parcels.json").write_text(json.dumps([q for q in land if Polygon(q["polygons"][0][0]).intersects(area)]),
+                                          encoding="utf-8")
+        (gis / "parcel.json").write_text((whole / "parcel.json").read_text(encoding="utf-8") if not k else "null",
+                                         encoding="utf-8")
+        areas = []
+        for a in cover["areas"]:
+            cut = shapely.make_valid(Polygon(a["rings"][0], a["rings"][1:])).intersection(near)
+            for g in getattr(cut, "geoms", [cut]):
+                if g.geom_type == "Polygon" and g.area > 0:
+                    areas.append({**a, "rings": [np.asarray(g.exterior.coords).tolist()]
+                                  + [np.asarray(r.coords).tolist() for r in g.interiors]})
+        (gis / "osm.json").write_text(json.dumps({"areas": areas, "waterways": cover["waterways"]}), encoding="utf-8")
+        e, n = SEAM_TREE
+        v, f = _crown(e, n, floor)
+        (gis / "trees.json").write_text(json.dumps([{
+            "id": "1465-N-34-139-A-c-1-3-2-9", "e": e, "n": n, "ground": floor, "height": TREE_H, "trunk_d": 0.3,
+            "crown_e": e, "crown_n": n, "crown_r": TREE_R, "crown_base": floor + TREE_BASE,
+            "crown_top": floor + TREE_H, "scanned": "2023-05-01"}]), encoding="utf-8")
+        np.savez_compressed(gis / "trees.npz", crown_at=np.array([0, len(v)]), face_at=np.array([0, len(f)]),
+                            crown_v=v, crown_f=f)
+        (gis / "sources.json").write_text(json.dumps(sources), encoding="utf-8")
+        (gis / "site.json").write_text(json.dumps({**site, "job_id": job, "label": f"bridge site {name}",
+                                                   "bbox": list(bbox), "size_m": [PAIR_SIDE, n1 - n0],
+                                                   "layers": site["layers"] + ["trees"]}), encoding="utf-8")
+    return ids[0], ids[1]

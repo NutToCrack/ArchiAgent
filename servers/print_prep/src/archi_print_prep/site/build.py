@@ -84,6 +84,7 @@ class SiteInput:
     trees: list[dict[str, Any]] = field(default_factory=list)  # GUGiK's trees (trees.json, see greenery.trees_in)
     tree_crowns: dict[str, np.ndarray] | None = None  # their crowns as scanned (trees.npz)
     slopes: list[dict[str, Any]] = field(default_factory=list)  # BDOT10k slopes and earthworks (slopes.json)
+    outline: list[list[float]] | None = None  # the area, when jobs joined leave part of bbox empty (site/join.py)
 
 
 @dataclass

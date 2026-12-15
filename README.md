@@ -384,6 +384,7 @@ Export this site for Archicad.
 `export_site_model` writes `cad/site.ifc`, `site.dxf`, `site-plan.dxf`, `site.obj` and `terrain-points.csv` at
 real size in metres, without the print model's cheated levels, every kind of element on its own layer (the
 same names in every file). `site-plan.dxf` is the 2D plan in the line weights above. `README.txt` next to them gives the origin offset.
+For an area fetched as a grid of jobs, name them all and `export_site_model` joins them into one model in a new job (`job_ids`): each building, tree and parcel once, roads and land cover dissolved, a bridge across a seam as one deck.
 If your model has its own coordinates, say so, and the files fit it:
 
 ```text
@@ -505,7 +506,7 @@ the user's printer is marked `"default": true`), `archi://scales` (defaults per 
 Limits, set in the server's environment: `ARCHI_MAX_IFC_MB` (300), `ARCHI_MAX_TRIANGLES` (3,000,000, also the
 most building triangles `build_site` joins onto the terrain), `ARCHI_MAX_SECONDS` (900), `ARCHI_MAX_TILES` (36
 tiles per site model), `ARCHI_MAX_SIDE_M` (1500 m per side of a fetched area; a bigger one gets a coarser
-terrain raster in the model), `ARCHI_MAX_PARALLEL` (2 calls at work at once; more wait their turn). Paths outside
+terrain raster in the model), `ARCHI_MAX_TERRAIN_POINTS` (250,000 terrain points in a CAD export; a bigger grid is written coarser and the result says so), `ARCHI_MAX_PARALLEL` (2 calls at work at once; more wait their turn). Paths outside
 `ARCHI_JOBS_DIR` are refused. Each call runs in its own process, so a long build doesn't hold up the server or
 other calls, and a call stops for good: one Claude cancels stops at its next check, and one still busy 10 s past
 `ARCHI_MAX_SECONDS` inside a step that can't check (a large 3D union) is ended. A call that runs long sends a

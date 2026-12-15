@@ -48,6 +48,7 @@ class Limits:
     worker: str = "process"  # "process": each call in its own process (see worker.py); "thread": in the server
     max_tiles: int = 36  # tiles one build_site call makes
     max_side_m: float = 1500.0  # longest side of a site; larger sites draw the terrain with coarser pixels
+    max_terrain_points: int = 250_000  # terrain points of a CAD export; a bigger grid is written coarser
 
 
 def _env(name: str, default: str) -> str:
@@ -65,6 +66,7 @@ def env_limits() -> Limits:
         worker=worker if worker in ("process", "thread") else "process",
         max_tiles=max(1, int(_env("ARCHI_MAX_TILES", "36"))),
         max_side_m=max(20.0, float(_env("ARCHI_MAX_SIDE_M", "1500"))),
+        max_terrain_points=max(1000, int(_env("ARCHI_MAX_TERRAIN_POINTS", "250000"))),
     )
 
 

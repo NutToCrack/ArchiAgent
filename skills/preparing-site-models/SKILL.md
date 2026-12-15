@@ -108,7 +108,8 @@ an overview from open data, not a map for design purposes (mapa do celów projek
 When the user wants the site to model on, not to print, call `archi-print-prep:export_site_model` after step 1
 (no build needed). Unlike the print model, nothing is stylised: real heights, no raised green or sunken streets,
 trees at their scanned size. It writes the job's `cad/` folder at real size in metres, local origin at the area
-centre in EPSG:2180, true heights. When the user models in their own coordinates, pass them, never guessed:
+centre in EPSG:2180, true heights. For an area fetched as a grid of jobs, pass every job as `job_ids`: they are joined into a new job (its id re-exports it) with each building, tree and parcel once and bridges across seams as one deck. Check `issues` for resampled or coarser terrain (ARCHI_MAX_TERRAIN_POINTS).
+When the user models in their own coordinates, pass them, never guessed:
 `crs` (their grid: EPSG:2180, or PUWG 2000 zone 5-8 as EPSG:2176-2179; Warsaw is zone 7, EPSG:2178), `origin`
 (their model's 0,0 as [easting, northing] in that grid, e.g. the survey point), `zero_height` (the true height
 of their 0.00, PL-KRON86-NH) and `clip` (their frame as [[easting, northing], ...] in that grid; it may be turned

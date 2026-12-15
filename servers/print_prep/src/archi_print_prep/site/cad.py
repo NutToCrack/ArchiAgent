@@ -57,7 +57,7 @@ from shapely.geometry import LineString, Polygon, box
 from shapely.ops import polylabel
 
 from .. import mfx
-from ..config import ArchiError
+from ..config import ArchiError, env_limits
 from ..i18n import tr
 from . import bridges as bridge_shapes
 from . import greenery as green_shapes
@@ -67,7 +67,6 @@ from .build import SiteInput
 from .dxf import Dxf, feature_edges
 
 FORMATS = ("ifc", "dxf", "obj", "csv")
-MAX_TERRAIN_POINTS = 250_000
 BUILDING_SINK_M = 0.3  # buildings start a little below the lowest ground under them, so none float
 SMOOTHING_M = 0.7
 DECK_CLEARANCE_M = 1.0  # a bridge whose deck nowhere clears the ground by this much is left to the terrain
@@ -183,6 +182,19 @@ def _straight(shape: Any, tolerance: float = STRAIGHT_M) -> Any:
     return shape.simplify(tolerance, preserve_topology=True) if not shape.is_empty else shape
 
 
+def _step(values: np.ndarray) -> float:
+    return float(values[1] - values[0]) if len(values) > 1 else 1.0
+
+
+def _one_piece(shape: Any) -> Polygon:
+    parts = sorted(_polys(shape), key=lambda g: -g.area)
+    if not parts or parts[0].area < 1.0:
+        raise ArchiError("clip does not overlap the jobs' area.")
+    if len(parts) > 1 and parts[1].area >= 1.0:
+        raise ArchiError("clip cuts the jobs' area into several pieces: give an outline that leaves one.")
+    return parts[0]
+
+
 def _polys(shape: Any) -> list[Polygon]:
     return [g for g in getattr(shape, "geoms", [shape]) if g.geom_type == "Polygon" and not g.is_empty]
 
@@ -274,16 +286,20 @@ class SiteGeometry:
         self.crs, self.origin, self.zero_height = "EPSG:2180", (self.E0, self.N0), 0.0
         self.clip_past_area = False  # the clip reaches past the fetched area, so the files stop short of it
         self.clip = self._local_clip(site) if self.frame.clip is not None else None
+        if site.outline is not None:  # jobs joined that leave part of the box empty
+            own = shapely.make_valid(Polygon(self.local(np.asarray(site.outline))))
+            self.clip = own if self.clip is None else _one_piece(self.clip.intersection(own))
         stride = 1
-        while (len(site.es) // stride) * (len(site.ns) // stride) > MAX_TERRAIN_POINTS:
+        while (len(site.es) // stride) * (len(site.ns) // stride) > env_limits().max_terrain_points:
             stride += 1
+        self.fetched_resolution = _step(site.es)
         self.stride = stride
         # the height service rounds to 0.1 m, which turns flat fields into 10 cm stairs; a 0.7 m Gaussian
         # removes the rounding and keeps ditches, banks and slopes
-        cell = float(site.es[1] - site.es[0]) if len(site.es) > 1 else 1.0
+        cell = self.fetched_resolution
         smooth = ndimage.gaussian_filter(site.heights, sigma=SMOOTHING_M / cell, mode="nearest")
         es, ns, h = site.es[::stride], site.ns[::stride], smooth[::stride, ::stride]
-        self.resolution = float(site.es[1] - site.es[0]) * stride
+        self.resolution = cell * stride
         xs, ys = es - self.E0, ns - self.N0
         self.xs, self.ys = xs, ys
         X, Y = np.meshgrid(xs, ys)
@@ -1086,7 +1102,7 @@ def write_readme(geo: SiteGeometry, path: Path, label: str, files: list[str], so
     frame = tr("cad.frame", e=e, n=n, crs=geo.crs, crs_name=crs_name,
                heights=tr("cad.heights_zero", h=h) if h else tr("cad.heights_true"),
                real=tr("cad.real_z", e=e, n=n, h=h) if h else tr("cad.real", e=e, n=n))
-    if geo.clip is not None:
+    if geo.frame.clip is not None:
         frame += "\n" + tr("cad.clipped")
     path.write_text(tr("cad.readme", label=label, written=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                       frame=frame, res=float(geo.resolution), smooth=float(SMOOTHING_M),
@@ -1131,13 +1147,14 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
     (out_dir / "export.json").write_text(json.dumps({
         "origin_2180": origin_2180, "units": "m", "up": "z", "height_datum": "PL-KRON86-NH",
         "terrain_resolution_m": geo.resolution, "files": files, "crs": geo.crs, "origin": list(geo.origin),
-        "zero_height": geo.zero_height, "clipped": geo.clip is not None}, indent=2), encoding="utf-8")
+        "zero_height": geo.zero_height, "clipped": geo.frame.clip is not None}, indent=2), encoding="utf-8")
     return {
         "origin_2180": origin_2180,
         "crs": geo.crs,
         "origin": list(geo.origin),
         "zero_height": geo.zero_height,
-        "clipped": geo.clip is not None,
+        "clipped": geo.frame.clip is not None,
+        "fetched_resolution_m": geo.fetched_resolution,
         "clip_past_area": geo.clip_past_area,
         "terrain_resolution_m": geo.resolution,
         "terrain_triangles": int(len(geo.terrain_faces)),

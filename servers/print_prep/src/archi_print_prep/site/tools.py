@@ -723,33 +723,84 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
 CAD_DIR = "cad"
 
 
-def export_site_model(job_id: str, formats: list[str] | None = None, crs: str = "EPSG:2180",
+PARTS_FILE = "parts.json"  # in a job joined from others: which
+
+
+def _joined(job_ids: list[str]) -> tuple[str, str, SiteInput, dict[str, Any], list[str]]:
+    """The jobs joined into one site, in a job of its own that records its parts (site/join.py): its id, label,
+    site, sources and the issues joining raised."""
+    from . import join
+
+    metas, sites, sources, issues = [], [], [], []
+    for jid in job_ids:
+        gis = _gis(jid)
+        meta, site = _load(gis)
+        metas.append(meta)
+        sites.append(site)
+        sources.append(json.loads((gis / "sources.json").read_text(encoding="utf-8")))
+        stale = terrain_stale(gis)
+        if stale:
+            issues.append(f"{jid}: {stale}")
+    site, resampled = join.join_sites(sites)
+    if resampled:
+        issues.append(tr("export_site.resampled", jobs=", ".join(job_ids[i] for i in resampled),
+                         res=float(site.es[1] - site.es[0])))
+    label = tr("export_site.joined_label", label=metas[0]["label"], n=len(job_ids) - 1)
+    digest = hashlib.sha256(json.dumps(sorted(job_ids)).encode()).hexdigest()[:8]
+    joined_id = f"site-{_slug(metas[0]['label']) or 'area'}-joined-{digest}"
+    folder = jobs_dir() / joined_id
+    folder.mkdir(exist_ok=True)
+    (folder / PARTS_FILE).write_text(json.dumps({"parts": job_ids, "label": label, "bbox": list(site.bbox),
+                                                 "written": services.stamp()}, ensure_ascii=False, indent=2),
+                                     encoding="utf-8")
+    return joined_id, label, site, join.join_sources(sources), issues
+
+
+def export_site_model(job_id: str | None = None, formats: list[str] | None = None, crs: str = "EPSG:2180",
                       origin: list[float] | None = None, zero_height: float = 0.0,
-                      clip: list[list[float]] | None = None) -> ToolOutput:
+                      clip: list[list[float]] | None = None, job_ids: list[str] | None = None) -> ToolOutput:
     from . import cad
 
     frame = cad.OutputFrame(crs, origin, zero_height, clip)  # checked before anything is loaded
-    gis = _gis(job_id)
-    site_meta, site = _load(gis)
-    sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
+    parts = list(dict.fromkeys(job_ids or []))
+    if job_id and not parts and (jobs_dir() / job_id / PARTS_FILE).is_file():  # a joined job: join it again
+        job_dir(job_id)
+        parts = json.loads((jobs_dir() / job_id / PARTS_FILE).read_text(encoding="utf-8"))["parts"]
+    if job_id and parts and job_id not in parts and not (jobs_dir() / job_id / PARTS_FILE).is_file():
+        parts.insert(0, job_id)
+    if len(parts) == 1:
+        job_id, parts = parts[0], []
+    if not job_id and not parts:
+        raise ArchiError("Give job_id, or job_ids for jobs of a grid to join.")
+    if parts:
+        job_id, label, site, sources, issues = _joined(parts)
+    else:
+        gis = _gis(job_id)
+        site_meta, site = _load(gis)
+        label = site_meta["label"]
+        sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
+        stale = terrain_stale(gis)
+        issues = [stale] if stale else []
     out = job_dir(job_id) / CAD_DIR
-    result = cad.export(site, out, site_meta["label"], list(formats or cad.FORMATS), sources, frame)
-    stale = terrain_stale(gis)
-    data = {"job_id": job_id, "folder": _rel(out),
-            "paths": [_rel(out / name) for name in result.pop("files")], **result, "issues": [stale] if stale else []}
+    result = cad.export(site, out, label, list(formats or cad.FORMATS), sources, frame)
+    fetched = result.pop("fetched_resolution_m")
+    if result["clip_past_area"]:
+        issues.insert(0, tr("export_site.clip_past"))
+    if result["terrain_resolution_m"] > fetched + 1e-9:
+        issues.append(tr("export_site.coarser", res=float(result["terrain_resolution_m"]), fetched=float(fetched),
+                         n=env_limits().max_terrain_points))
+    data = {"job_id": job_id, "folder": _rel(out), "paths": [_rel(out / name) for name in result.pop("files")],
+            **result, "parts": parts, "issues": issues}
     e0, n0 = result["origin"]
-    summary = tr("export_site.summary", label=site_meta["label"], out=str(out),
+    summary = tr("export_site.summary", label=label, out=str(out),
                 buildings=tr("n.buildings", n=result["buildings"]), n_buildings=result["buildings"],
                 res=float(result["terrain_resolution_m"]), e=cad._number(e0), n=cad._number(n0), crs=result["crs"])
     if result["zero_height"]:
         summary += tr("export_site.zero", h=float(result["zero_height"]))
     if result["clipped"]:
         summary += tr("export_site.clipped")
-    if result["clip_past_area"]:
-        data["issues"].insert(0, tr("export_site.clip_past"))
-        summary += " " + tr("export_site.clip_past")
     if result["trees"]:
         summary += tr("export_site.trees", n=result["trees"])
-    if stale:
-        summary += " " + stale
+    for issue in issues:
+        summary += " " + issue
     return ToolOutput(data, summary, job_id=job_id)

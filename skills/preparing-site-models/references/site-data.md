@@ -77,6 +77,7 @@ and asks the service for the zone's limits.
 export_site_model is the model to design on, so nothing in it is cheated: real heights, no raised green or
 sunken streets, no piers, no minimum walls.
 
+- `job_ids` joins jobs of a grid (site/join.py): terrain on one grid (resampled where grids don't line up), 3D-model buildings by id, guessed ones by footprint overlap, trees and parcels by id, roads by geometry, land cover dissolved; bridges are worked out after joining. The new job's parts.json lists them.
 - Coordinates are local metres from an origin: by default the area centre in EPSG:2180, rounded to whole
   metres, with true heights. `crs` picks PUWG 2000 (EPSG:2176-2179) instead, `origin` the point that becomes
   0,0 in that grid, `zero_height` the true height that becomes z = 0, and `clip` an outline in that grid that

@@ -292,6 +292,7 @@ Wyeksportuj ten teren do Archicada.
 `export_site_model` zapisuje `cad/site.ifc`, `site.dxf`, `site-plan.dxf`, `site.obj` i `terrain-points.csv` w
 rzeczywistej wielkości, w metrach, bez stylizacji makiety do druku, każdy rodzaj elementu na osobnej warstwie
 (te same nazwy we wszystkich plikach). `site-plan.dxf` to plan 2D w grubościach linii z tabeli wyżej. `README.txt` obok nich podaje przesunięcie początku układu.
+Dla obszaru pobranego jako siatka zadań podaj je wszystkie, a `export_site_model` połączy je w jeden model w nowym zadaniu (`job_ids`): każdy budynek, drzewo i działka raz, drogi i pokrycie terenu scalone, most przez styk jako jedno przęsło.
 Jeśli Twój model ma własne współrzędne, powiedz to, a pliki do niego pasują:
 
 ```text

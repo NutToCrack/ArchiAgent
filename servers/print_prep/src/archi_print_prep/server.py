@@ -655,6 +655,7 @@ class ExportSiteOut(BaseModel):
     clipped: bool = Field(False, description="True when everything is cut to the clip outline")
     clip_past_area: bool = Field(False, description="True when the clip reaches past the job's area: the files stop "
                                                     "at the area's edge")
+    parts: list[str] = Field(default_factory=list, description="The jobs joined into this one, if any")
     terrain_resolution_m: float
     terrain_triangles: int
     road_triangles: int
@@ -670,7 +671,8 @@ class ExportSiteOut(BaseModel):
 
 @mcp.tool(name="export_site_model", title="Export a site for Revit, Archicad and others", annotations=WRITES_NEW)
 async def export_site_model(
-    job_id: Annotated[str, Field(description="Job id returned by fetch_site_data")],
+    job_id: Annotated[str | None, Field(description=(
+        "Job id returned by fetch_site_data, or of a joined job to export again"))] = None,
     formats: Annotated[list[Literal["ifc", "dxf", "obj", "csv"]] | None, Field(
         description="Files to write. Default: all four")] = None,
     crs: Annotated[Literal["EPSG:2180", "EPSG:2176", "EPSG:2177", "EPSG:2178", "EPSG:2179"], Field(description=(
@@ -685,6 +687,9 @@ async def export_site_model(
     clip: Annotated[list[list[float]] | None, Field(description=(
         "Outline everything is cut to: [[easting, northing], ...] in crs, such as the user's frame, which may be "
         "turned against the area. Default: the job's whole area"))] = None,
+    job_ids: Annotated[list[str] | None, Field(description=(
+        "Jobs of a grid to join into one export, instead of job_id: the jobs fetched side by side for an area too "
+        "big for one. Writes into a new job that records its parts"))] = None,
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, ExportSiteOut]:
     """Writes the site at real size, in metres, for design software: terrain with carriageways, sidewalks and
@@ -696,11 +701,15 @@ async def export_site_model(
     in EPSG:2180 with true heights, unless crs, origin and zero_height say otherwise: to fit the user's own model,
     pass its grid (PUWG 2000 zones are EPSG:2176-2179), its origin and the height of its z = 0, and its frame as
     clip. The grid, the origin and the zero height are in the IFC and in README.txt. Writes into the job's cad/
-    folder. Runs offline from 00-gis."""
+    folder. Runs offline from 00-gis. For an area fetched as a grid of jobs, pass them all as job_ids: they are
+    joined into one model (each building, tree and parcel once, roads and land cover dissolved, bridges across
+    the jobs' edges as one deck) in a new job, whose id exports it again. Terrain bigger than
+    ARCHI_MAX_TERRAIN_POINTS is written on a coarser grid; terrain_resolution_m says which."""
     from .site.tools import export_site_model as fn
 
     return await _run("export_site_model", {"job_id": job_id, "formats": formats, "crs": crs, "origin": origin,
-                                            "zero_height": zero_height, "clip": clip}, fn, ExportSiteOut, ctx)
+                                            "zero_height": zero_height, "clip": clip, "job_ids": job_ids},
+                      fn, ExportSiteOut, ctx)
 
 
 # ----------------------------------------------------------------------------- resources
