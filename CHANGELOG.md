@@ -1,0 +1,128 @@
+# Changelog
+
+What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
+`servers/print_prep/pyproject.toml`; to get a new one, run `/archi:update`.
+
+## 0.8.1 (2026-12-16)
+
+- Adds the **settings app**: `Archi-settings.cmd` (or `archi-settings`) opens a local page for the jobs folder,
+  printer, language and printer address. It needs no model, so it costs no tokens. Choices go to
+  `~/Archi/settings.json`, which the server reads on every call, so a change applies at once.
+- Adds the `/archi:update` command and `scripts/update-archi.ps1`: pull the newest Archi and restart the Claude
+  desktop app so the new server loads.
+
+## 0.8.0 (2026-12-16)
+
+Site models and CAD exports.
+
+- Adds a **diagram** map style: a light olive concept map for boards and presentations.
+- Adds a **CAD frame** to the export: your own grid (`crs`, such as PUWG 2000), `origin`, `zero_height` and a
+  `clip` outline, so the files fit a model with its own survey point.
+- Adds **joining of jobs from a grid** into one CAD export, with each building, tree and parcel once.
+- Adds **bridge heights**: crests over water and level railway decks, with deck heights measured from GUGiK's
+  surface model.
+- Adds **terrain at bridge ends and banks**: flat water with a clean bank edge, terrain diagonals that follow
+  slopes, and abutments under the ends of decks.
+- Adds **parametric bridges** (sidewalks, railings, piers, pylons, cables, arches) from an editable
+  `bridges.json` that marks every guessed parameter.
+- Adds a **Rhino 3dm export** with layers, closed building extrusions and user strings, and a separate layer for
+  buildings with a guessed height in every 3D format.
+- Adds **better guessed heights**: OpenStreetMap `render_height` for register buildings without one, and a
+  warning for guessed heights on footprints over 5000 m².
+- Adds optional **LoD2 roofs** (`roofs=lod2`) for the CAD export. Buildings GUGiK has no LoD2 model for keep flat
+  roofs.
+- Adds the GUGiK **orthophoto** as an optional layer and as a texture (`texture=true`) on the terrain and road
+  surfaces of the OBJ and 3dm exports.
+- Adds **lane markings** as an optional layer: lane lines and zebra crossings from OpenStreetMap lane tags,
+  corrected by what the orthophoto shows where it is sharp enough. Stretches the photo hides are kept from
+  OpenStreetMap and marked guessed. Edited entries survive a refetch.
+- Adds **landmarks** rebuilt from GUGiK's surface model (optional `surface` layer): stepped or meshed roofs,
+  spires and open space, in the CAD export.
+- Not in 0.8.0: the print model keeps flat roofs, and there is no LiDAR point-cloud input.
+
+## 0.7.2 (2026-12-15)
+
+- Fixes site builds and the CAD export failing on manifold3d 4.0 by keeping it below 4, with a test that every
+  manifold3d name Archi uses exists.
+- Changes the geometry code to run on manifold3d 4 as well as 3.5.
+
+## 0.7.1 (2026-12-12)
+
+- Fixes buildings missing from site models where GUGiK's 3D models lag behind: they are added from the land
+  register, or from OpenStreetMap where it has none, with estimated heights marked as such.
+
+## 0.7.0 (2026-12-12)
+
+- Adds a layer per kind of element to the CAD export: sidewalks split into squares, footpaths and cycleways, and
+  car parks, water, slopes, spot heights and buildings on the plot on layers of their own.
+- Changes site models to build on flat terrain unless a relief is asked for.
+
+## 0.6.0 (2026-12-12)
+
+- Adds sidewalks, greenery in three levels and scanned trees to site models, maps and CAD exports, with a 2D
+  site plan DXF in drawing line weights.
+- Fixes print tiles left with open edges or tiny closed pockets where solids touch.
+
+## 0.5.2 (2026-12-09)
+
+- Adds bridges and viaducts to site models, maps and CAD exports; crests over the ways beneath bridge decks,
+  placeholder decks for bridges with both ends outside the area, and fills under low decks.
+- Adds `datum_h` so jobs of a grid meet flush, and settings for the tile and area limits.
+- Fixes slow and runaway site builds by running each tool call in its own process, with a hard stop and a limit
+  on parallel calls, and removes empty bodies from site tiles.
+- Fixes terrain heights the elevation service skipped past 1000 points per request, dual carriageways merging
+  into one, and road edges stepping along the terrain grid in the CAD export.
+- Fixes the printability check of site tiles failing on walls near a cut side.
+
+## 0.5.1 (2026-12-03)
+
+- Fixes the viewer in the Claude desktop app by sending its models and map pages with the tool result, and
+  offering file paths to copy where it can't open files.
+- Adds plates shown on their beds.
+- Changes Polish output to architects' vocabulary and names the precinct in parcel labels.
+
+## 0.5.0 (2026-12-03)
+
+- Adds the **Archi viewer**, an MCP App that shows models in 3D, thickness checks, previews, map pages and plates
+  in the chat, with buttons that open the files.
+
+## 0.4.1 (2026-12-03)
+
+- Fixes thin building slivers at the site model's edge, site check advice, the plot missing after partial
+  refetches, and map sheets overwriting each other.
+
+## 0.4.0 (2026-12-03)
+
+- Adds **site maps** with parcels and zoning, streets from OpenStreetMap and road parcels in site models, and a
+  README tutorial.
+- Fixes site tiles that broke apart after saving where a groove crossed a seam.
+
+## 0.3.3 (2026-12-02)
+
+- Fixes thin wedges and edges at tile seams by squaring off walls that cross a seam at an angle.
+
+## 0.3.2 (2026-12-02)
+
+- Fixes thin strips along tile seams by trimming buildings and terrain that a cut would leave narrower than a
+  wall.
+
+## 0.3.1 (2026-12-02)
+
+- Fixes site builds stalling on dense areas by nesting building prisms only within groups of touching buildings.
+- Adds progress updates and cancellation, so long tool calls keep Claude waiting and stop when cancelled.
+
+## 0.3.0 (2026-12-02)
+
+- Adds **language support**: checked Polish translations of reports, previews and messages, and answers in any
+  language.
+
+## 0.2.0 (2026-12-01)
+
+- Adds a printer question to the setup prompt and saves the answer as the default printer.
+- Adds **dynamic scaling**: prints take any scale from 1:20 to 1:5000, or one picked to fit the bed or a target
+  size.
+
+## 0.1.0 (2026-12-01)
+
+- First version: the print-prep MCP server and printing skill that turn Archicad and Revit IFC exports into
+  printable parts, site models of places in Poland from GUGiK open data, and the Claude Code plugin packaging.

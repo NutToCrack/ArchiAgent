@@ -290,6 +290,8 @@ Installs older than 0.8.1 don't have the command yet. Update them once by hand:
 `claude plugin marketplace update archi-tools`, then `claude plugin update archi@archi-tools`, then restart
 Claude.
 
+[Changelog](CHANGELOG.md) lists what each version adds or changes.
+
 ## Settings app (no tokens)
 
 Jobs folder, printer, language and printer address can be set without asking Claude, so changing them costs
