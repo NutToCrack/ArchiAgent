@@ -154,7 +154,8 @@ roads: for a job fetched before they existed, refetch `layers=["terrain", "roads
 - Never fetch without a location the user gave or confirmed.
 - This skill can be newer than the running tools: the app loads a plugin update into its tool server only on
   restart. If `make_site_map` is missing, or `fetch_site_data` returns no `parcels` and no `zoning` keys, say the
-  app still runs the previous Archi and offer a restart before promising maps, parcels or zoning.
+  app still runs the previous Archi and offer a restart (the `/archi:update` command does it) before promising
+  maps, parcels or zoning.
 - Reuse the job: `build_site` and `make_site_map` run offline from `00-gis/` and are cheap to repeat with other
   options. To refresh one layer, call `fetch_site_data` again with the same location and `layers=["roads"]` (for
   example). Jobs fetched before parcels and zoning existed need `layers=["roads", "parcels", "landcover",

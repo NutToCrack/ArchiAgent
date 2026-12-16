@@ -13,6 +13,7 @@ step that can't be undone. It runs on a Claude Pro plan through local MCP server
 |---|---|
 | Skill `printing-architectural-models` | Done |
 | Skill `preparing-site-models` | Prototype |
+| Command `/archi:update` | Windows: updates, says what is new and restarts the desktop app. macOS and Linux: updates, and you restart Claude yourself |
 | MCP server `archi-print-prep`: 6 building tools, 4 site tools, 4 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
 | Archi viewer (results in the chat) | Shows in the Claude desktop app; since 0.5.1 it needs no calls back to the server, tested against a mock host that refuses them as the app does |
 | MCP server `archi-slicer` | Not built. Until then, slice the plate files in Creality Print |
@@ -277,6 +278,26 @@ limits follow from the nozzle are in
 To try the plugin without installing it, start Claude Code with it loaded from this folder for one session:
 `claude --plugin-dir <path to this repo>`. It runs the current code: uv rebuilds the server whenever a source
 file changes.
+
+### Update
+
+Type `/archi:update` in Claude Code, or ask Claude to update Archi. Claude updates the plugin from GitHub and
+tells you what the new version brings. A session keeps the version it started with, so Claude then restarts:
+- in the desktop app on Windows, Claude closes the app and opens it again; send a message afterwards to carry on;
+- in VS Code or the terminal, Claude asks you to start a new conversation or restart Claude Code.
+
+Installs older than 0.8.1 don't have the command yet. Update them once by hand:
+`claude plugin marketplace update archi-tools`, then `claude plugin update archi@archi-tools`, then restart
+Claude.
+
+## Settings app (no tokens)
+
+Jobs folder, printer, language and printer address can be set without asking Claude, so changing them costs
+no tokens. Run `Archi-settings.cmd` in this folder (needs uv), or `archi-settings` from the server's
+environment. It opens a page in your browser, served from your own computer only (127.0.0.1, a one-time
+token in the address). You can pick a printer, add your own (name, bed size, nozzle) and change the language.
+Choices go to `~/Archi/settings.json`, win over the plugin settings (which stay as the fallback) and apply
+from the next tool call, with no restart. Printers you add go to `printers.json` in the jobs folder.
 
 ## Use in the Claude desktop app (chat)
 
@@ -561,6 +582,8 @@ instead, as before 0.5.2.
 - Bridges and viaducts come from OpenStreetMap, over terrain from the elevation model, which is bare ground. The
   spec names only the elevation model for terrain, and without the bridges a road over a motorway ended at a
   gap.
+- Settings live in a local app (`archi-settings`), not in chat: it needs no model, so no tokens. It writes
+  `~/Archi/settings.json`, which wins over the plugin settings.
 - Results show in the chat through an MCP App (the `io.modelcontextprotocol/ui` extension), not A2UI. A2UI
   reaches Claude only through MCP Apps anyway, and there it would need a renderer bundle and the model to write
   the interface as JSON (more output tokens); the viewer is a fixed page the server ships.

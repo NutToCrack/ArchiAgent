@@ -17,6 +17,7 @@ specyfikacji, praca nad kodem) są w angielskim [README.md](README.md).
 |---|---|
 | Skill `printing-architectural-models` (druk budynków) | Gotowy |
 | Skill `preparing-site-models` (modele terenu) | Prototyp |
+| Komenda `/archi:update` (aktualizacja) | Windows: aktualizuje, mówi, co nowego, i restartuje aplikację desktopową. macOS i Linux: aktualizuje, a Claude restartujesz sam |
 | Serwer MCP `archi-print-prep` | Narzędzia do budynków sprawdzone na wygenerowanych modelach IFC; narzędzia terenowe na danych syntetycznych, dwóch miejscach w Warszawie i jednym w Markach |
 | Przeglądarka Archi (wyniki w czacie) | Działa w aplikacji desktopowej Claude; od 0.5.1 nie potrzebuje wywołań do serwera, sprawdzona z atrapą aplikacji, która ich odmawia tak jak aplikacja |
 | Serwer MCP `archi-slicer` | Jeszcze nie ma. Do tego czasu pliki płyt druku kroi się w Creality Print |
@@ -78,6 +79,27 @@ wynikają minimalne grubości ścianek i szczelin, opisuje
    raportów (`pl`). Można to zmienić później przez `/plugin configure archi@archi-tools`.
 4. Uruchom `/mcp` i sprawdź, czy `plugin:archi:archi-print-prep` jest połączony. Pierwsze uruchomienie pobiera
    pakiety Pythona, około minuty.
+
+### Aktualizacja
+
+Wpisz `/archi:update` w Claude Code albo poproś Claude o aktualizację Archi. Claude pobierze nową wersję z GitHuba
+i powie, co w niej nowego. Rozmowa działa na wersji, z którą wystartowała, więc potem Claude się restartuje:
+- w aplikacji desktopowej na Windows Claude zamknie aplikację i otworzy ją ponownie; potem napisz wiadomość, żeby
+  kontynuować;
+- w VS Code lub terminalu Claude poprosi o nową rozmowę albo ponowne uruchomienie Claude Code.
+
+Instalacje starsze niż 0.8.1 nie mają jeszcze tej komendy. Zaktualizuj je raz ręcznie:
+`claude plugin marketplace update archi-tools`, potem `claude plugin update archi@archi-tools`, potem uruchom
+Claude ponownie.
+
+## Aplikacja z ustawieniami (bez tokenów)
+
+Folder zadań, drukarkę, język i adres drukarki ustawisz bez pytania Claude, więc zmiana nie kosztuje tokenów.
+Uruchom `Archi-settings.cmd` w tym folderze (wymaga uv) albo `archi-settings` ze środowiska serwera. Otworzy
+się strona w przeglądarce, obsługiwana tylko z Twojego komputera (127.0.0.1, jednorazowy token w adresie).
+Możesz wybrać drukarkę, dodać własną (nazwa, rozmiar stołu, dysza) i zmienić język. Wybory trafiają do
+`~/Archi/settings.json`, mają pierwszeństwo przed ustawieniami wtyczki (zostają jako zapasowe) i działają od
+następnego wywołania narzędzia, bez restartu. Własne drukarki trafiają do `printers.json` w folderze zadań.
 
 ## Aplikacja desktopowa Claude (czat)
 

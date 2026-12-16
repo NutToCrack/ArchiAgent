@@ -13,3 +13,6 @@ reference-models/
 
 # local Claude settings
 .claude/settings.local.json
+
+# raster-to-CAD vectorizer experiment (datasets and checkpoints, several GB)
+vectorizer/

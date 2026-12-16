@@ -1,13 +1,19 @@
 """The plugin manifest, marketplace, MCP server config and skills follow the rules in the spec."""
 
 import json
+import os
 import re
+import shutil
+import subprocess
 
 import pytest
 
 from conftest import REPO
 
 SKILLS = sorted(d for d in (REPO / "skills").iterdir() if d.is_dir())
+COMMANDS = sorted((REPO / "commands").glob("*.md"))
+UPDATE_SCRIPT = REPO / "scripts" / "update-archi.ps1"
+needs_powershell = pytest.mark.skipif(shutil.which("powershell") is None, reason="needs Windows PowerShell")
 
 
 def _frontmatter(text: str) -> dict[str, str]:
@@ -73,6 +79,53 @@ def test_skill_names_only_existing_print_prep_tools(skill):
     text = (skill / "SKILL.md").read_text(encoding="utf-8")
     used = set(re.findall(r"archi-print-prep:([a-z_]+)", text))
     assert used and used <= names, used - names
+
+
+def test_update_command_present():
+    assert [c.stem for c in COMMANDS] == ["update"]
+
+
+@pytest.mark.parametrize("command", COMMANDS, ids=lambda p: p.stem)
+def test_command_rules(command):
+    text = command.read_text(encoding="utf-8")
+    fm = _frontmatter(text)
+    assert 0 < len(fm["description"]) <= 200 and "<" not in fm["description"]
+    # the files it runs ship with the plugin
+    shipped = re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+)", text)
+    assert shipped
+    for rel in shipped:
+        assert (REPO / rel).is_file(), rel
+
+
+def test_update_script_is_ascii():
+    # Windows PowerShell reads a script without a BOM in the ANSI code page
+    UPDATE_SCRIPT.read_bytes().decode("ascii")
+
+
+def _run_update(tmp_path, *args, installed=True):
+    plugins = tmp_path / "plugins"
+    plugins.mkdir(exist_ok=True)
+    entries = {"archi@archi-tools": [{"scope": "user", "version": "0.6.0", "gitCommitSha": "abc"}]} if installed else {}
+    (plugins / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": entries}), encoding="utf-8")
+    env = {**os.environ, "CLAUDE_CONFIG_DIR": str(tmp_path), "CLAUDE_CODE_ENTRYPOINT": "claude-vscode"}
+    return subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(UPDATE_SCRIPT), *args],
+                          capture_output=True, text=True, env=env, timeout=120)
+
+
+@needs_powershell
+def test_update_script_reports_and_restarts_only_the_desktop_app(tmp_path):
+    out = _run_update(tmp_path, "-SkipUpdate", "-PluginRoot", str(REPO), "-Restart", "-Force")
+    assert out.returncode == 0, out.stderr
+    assert "Installed now:     0.6.0" in out.stdout and "UPDATED:           no (update skipped)" in out.stdout
+    assert "Host:              claude-vscode" in out.stdout
+    assert "a development folder" in out.stdout
+    assert "RESTART:           skipped (this session runs in claude-vscode" in out.stdout
+
+
+@needs_powershell
+def test_update_script_stops_when_not_installed(tmp_path):
+    out = _run_update(tmp_path, "-SkipUpdate", installed=False)
+    assert out.returncode != 0 and "is not installed from its marketplace" in out.stderr
 
 
 def test_no_secrets_in_repo():
