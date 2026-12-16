@@ -1,6 +1,6 @@
 [project]
 name = "archi-print-prep"
-version = "0.8.0"
+version = "0.8.1"
 description = "MCP server that turns Archicad and Revit IFC exports into printable scale-model parts"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
@@ -24,6 +24,7 @@ dependencies = [
 
 [project.scripts]
 archi-print-prep = "archi_print_prep.server:main"
+archi-settings = "archi_print_prep.settings_app:main"
 
 [build-system]
 requires = ["hatchling"]

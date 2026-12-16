@@ -99,15 +99,46 @@ class Deadline:
 
 DEFAULT_JOBS_DIR = Path.home() / "Archi" / "jobs"
 
+# Settings made in the Archi settings app (archi-settings). They live in a file at a fixed place, since the jobs
+# folder is itself a setting, and win over the plugin's settings, which stay as the fallback. The server reads the
+# file on every call, so a change applies at once, with no restart.
+SETTINGS_KEYS = {"jobs_dir": "ARCHI_JOBS_DIR", "printer": "ARCHI_PRINTER", "language": "ARCHI_LANGUAGE",
+                 "printer_url": "ARCHI_PRINTER_URL", "printer_api_key": "ARCHI_PRINTER_API_KEY"}
+
+
+def settings_file() -> Path:
+    raw = os.environ.get("ARCHI_SETTINGS_FILE", "").strip()
+    return Path(raw).expanduser() if raw else Path.home() / "Archi" / "settings.json"
+
+
+def read_settings() -> dict[str, str]:
+    """The settings app's file: known keys with non-empty text. A missing or broken file means no settings."""
+    try:
+        raw = json.loads(settings_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v.strip() for k, v in raw.items() if k in SETTINGS_KEYS and isinstance(v, str) and v.strip()}
+
+
+def write_settings(values: dict[str, str]) -> None:
+    clean = {k: str(v).strip() for k, v in values.items() if k in SETTINGS_KEYS and str(v).strip()}
+    path = settings_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(clean, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
 
 def jobs_dir() -> Path:
-    """The jobs folder from the plugin setting, or ~/Archi/jobs when the setting is empty.
+    """The jobs folder: the settings app's choice, else the plugin setting, else ~/Archi/jobs.
 
     A plugin loaded with `claude --plugin-dir` may never be asked for its settings; Claude Code then passes the
     `${user_config.jobs_dir}` placeholder through unexpanded, or an empty string.
     """
-    raw = os.environ.get("ARCHI_JOBS_DIR", "").strip()
-    path = (DEFAULT_JOBS_DIR if not raw or raw.startswith("${") else Path(raw).expanduser()).resolve()
+    raw = _setting("ARCHI_JOBS_DIR")
+    path = (Path(raw).expanduser() if raw else DEFAULT_JOBS_DIR).resolve()
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -148,7 +179,11 @@ def _own_profile(profile_id: str, raw: Any, source: Path) -> dict[str, Any]:
 
 
 def _setting(name: str) -> str:
-    """A plugin setting from the environment; empty when unset or passed through as a ${...} placeholder."""
+    """A setting: from the settings app's file, else the plugin's environment; empty when unset or passed through
+    as a ${...} placeholder."""
+    for key, env in SETTINGS_KEYS.items():
+        if env == name and key in (own := read_settings()):
+            return own[key]
     raw = os.environ.get(name, "").strip()
     return "" if raw.startswith("${") else raw
 

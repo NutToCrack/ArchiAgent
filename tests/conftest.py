@@ -12,6 +12,12 @@ from fixtures.make_models import build_house, build_massing, build_tower
 REPO = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _own_settings_file(tmp_path, monkeypatch):
+    """Never read the developer's real ~/Archi/settings.json."""
+    monkeypatch.setenv("ARCHI_SETTINGS_FILE", str(tmp_path / "settings.json"))
+
+
 @pytest.fixture(scope="session")
 def jobs(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("jobs")

@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archi settings</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f5f1; --card: #fff; --fg: #1f1e1b; --fg2: #6b6860; --line: #dcd9d2;
+    --accent: #c25a2c; --ok: #2f8f4e; --bad: #d23c3d; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1b1b1a; --card: #262624; --fg: #ecebe6; --fg2: #a5a29a; --line: #3b3a37; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 2px; }
+  .sub { color: var(--fg2); margin: 0 0 20px; font-size: 13px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  label { display: block; font-size: 13px; color: var(--fg2); margin: 8px 0 3px; }
+  input, select, button { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; }
+  input, select { width: 100%; }
+  input.n { width: 80px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row > .grow { flex: 1; min-width: 160px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--fg2); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; padding: 8px 18px; }
+  .hint { color: var(--fg2); font-size: 12px; margin: 4px 0 0; }
+  .now { color: var(--fg2); font-size: 12px; margin-top: 6px; }
+  #msg { position: sticky; bottom: 12px; margin-top: 12px; padding: 8px 12px; border-radius: 8px; display: none; color: #fff; }
+  #msg.ok { background: var(--ok); display: block; } #msg.err { background: var(--bad); display: block; }
+  ul { list-style: none; margin: 6px 0; padding: 0; }
+  li { display: flex; gap: 8px; align-items: center; padding: 4px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  li:first-child { border-top: 0; } li .grow { flex: 1; } li small { color: var(--fg2); }
+  .tag { font-size: 11px; background: var(--accent); color: #fff; border-radius: 9px; padding: 0 7px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Archi</h1>
+  <p class="sub"><span id="t_sub"></span> · v__ARCHI_VERSION__</p>
+
+  <section>
+    <h2 id="t_language"></h2>
+    <select id="language"></select>
+    <p class="hint" id="t_language_hint"></p>
+  </section>
+
+  <section>
+    <h2 id="t_printer"></h2>
+    <select id="printer"></select>
+    <p class="now" id="printer_now"></p>
+    <h2 style="margin-top:14px" id="t_own"></h2>
+    <ul id="own"></ul>
+    <label id="t_add"></label>
+    <div class="row">
+      <div class="grow"><input id="p_name" placeholder="Ender 3 V3"></div>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <input class="n" id="bx" inputmode="decimal" placeholder="X"> ×
+      <input class="n" id="by" inputmode="decimal" placeholder="Y"> ×
+      <input class="n" id="bz" inputmode="decimal" placeholder="Z"> mm
+      <span style="width:12px"></span>
+      <span id="t_nozzle"></span> <input class="n" id="nozzle" inputmode="decimal" value="0.4"> mm
+      <button id="addp"></button>
+    </div>
+    <p class="hint" id="t_add_hint"></p>
+  </section>
+
+  <section>
+    <h2 id="t_jobs"></h2>
+    <div class="row"><div class="grow"><input id="jobs_dir"></div><button id="openf"></button></div>
+    <p class="hint" id="t_jobs_hint"></p>
+  </section>
+
+  <section>
+    <h2 id="t_moon"></h2>
+    <label id="t_url"></label><input id="printer_url" placeholder="http://192.168.1.50:7125" autocomplete="off">
+    <label id="t_key"></label><input id="printer_api_key" type="password" autocomplete="off">
+    <p class="hint" id="t_moon_hint"></p>
+  </section>
+
+  <button class="primary" id="save"></button>
+  <p class="hint" id="where"></p>
+  <div id="msg"></div>
+</main>
+<script>
+"use strict";
+const TOKEN = "__TOKEN__";
+const S = {
+  en: {
+    sub: "Settings on this computer. Changing them costs no Claude tokens.", language: "Language", language_hint:
+    "Language of reports, previews and files Archi writes. Languages without a translation get English files.",
+    printer: "Printer", own: "Your printers", add: "Add a printer", nozzle: "Nozzle", add_btn: "Add", remove: "Remove",
+    add_hint: "Bed size and nozzle are all Archi needs; wall and gap limits follow from the nozzle.",
+    jobs: "Jobs folder", open: "Open folder", jobs_hint: "Where exports, prepared parts and plates are kept. Empty means",
+    moon: "Printer on the network (Moonraker)", url: "Address", key: "API key",
+    moon_hint: "Not used yet: Archi can't send prints to the printer so far. Leave empty if Moonraker has no auth.",
+    save: "Save", saved: "Saved. Archi uses this from the next call; no restart needed.", where: "Saved in",
+    in_use: "In use now", default_tag: "in use", builtin: "built-in", bed: "bed", empty: "none yet",
+    use_default: "(default)", other_lang: "Other code…", lang_code: "Language code, for example de",
+  },
+  pl: {
+    sub: "Ustawienia na tym komputerze. Zmiana nie kosztuje tokenów Claude.", language: "Język", language_hint:
+    "Język raportów, podglądów i plików, które pisze Archi. Języki bez tłumaczenia dostają pliki po angielsku.",
+    printer: "Drukarka", own: "Twoje drukarki", add: "Dodaj drukarkę", nozzle: "Dysza", add_btn: "Dodaj", remove: "Usuń",
+    add_hint: "Archi potrzebuje tylko rozmiaru stołu i dyszy; minimalne ściany i szczeliny wynikają z dyszy.",
+    jobs: "Folder zadań", open: "Otwórz folder", jobs_hint: "Gdzie leżą eksporty, części i płyty. Puste oznacza",
+    moon: "Drukarka w sieci (Moonraker)", url: "Adres", key: "Klucz API",
+    moon_hint: "Jeszcze nieużywane: Archi nie wysyła na razie wydruków do drukarki. Zostaw puste, jeśli Moonraker nie ma hasła.",
+    save: "Zapisz", saved: "Zapisano. Archi użyje tego od następnego wywołania; restart niepotrzebny.", where: "Zapisane w",
+    in_use: "Teraz używane", default_tag: "używana", builtin: "wbudowana", bed: "stół", empty: "brak",
+    use_default: "(domyślna)", other_lang: "Inny kod…", lang_code: "Kod języka, np. de",
+  },
+};
+let st = null, tx = S.en;
+const $ = (id) => document.getElementById(id);
+const NAMES = { en: "English", pl: "Polski" };
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? { headers: { "X-Token": TOKEN } }
+    : { method: "POST", headers: { "X-Token": TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+function say(text, ok) { const m = $("msg"); m.textContent = text; m.className = ok ? "ok" : "err"; if (ok) setTimeout(() => { m.className = ""; }, 4000); }
+const guard = (fn) => async () => { try { await fn(); } catch (e) { say(e.message, false); } };
+
+function labels() {
+  const map = { t_sub: "sub", t_language: "language", t_language_hint: "language_hint", t_printer: "printer", t_own: "own",
+    t_add: "add", t_nozzle: "nozzle", t_add_hint: "add_hint", t_jobs: "jobs", t_moon: "moon", t_url: "url", t_key: "key",
+    t_moon_hint: "moon_hint" };
+  for (const [id, k] of Object.entries(map)) $(id).textContent = tx[k];
+  $("addp").textContent = tx.add_btn; $("openf").textContent = tx.open; $("save").textContent = tx.save;
+}
+
+function fill(state) {
+  st = state;
+  tx = S[state.effective.language] || S.en;
+  document.documentElement.lang = state.effective.language;
+  labels();
+  const lang = $("language");
+  lang.replaceChildren();
+  const known = [...new Set(["en", "pl", ...state.languages])];
+  for (const c of known) lang.append(new Option(NAMES[c] || c, c));
+  lang.append(new Option(tx.other_lang, "__other"));
+  const want = state.saved.language || "";
+  if (want && !known.includes(want)) { lang.append(new Option(want, want)); }
+  lang.value = want || state.effective.language;
+  $("printer").replaceChildren();
+  const ids = Object.keys(state.printers);
+  for (const id of ids) {
+    const p = state.printers[id];
+    $("printer").append(new Option(p.name + (p.own ? "" : " · " + tx.builtin), id));
+  }
+  $("printer").value = state.effective.printer;
+  const cur = state.printers[state.effective.printer];
+  $("printer_now").textContent = cur ? tx.in_use + ": " + cur.name + " · " + tx.bed + " " + cur.bed_mm.join(" × ") + " mm · " + cur.nozzle_mm + " mm" : "";
+  const own = $("own");
+  own.replaceChildren();
+  const mine = ids.filter((id) => state.printers[id].own);
+  if (!mine.length) own.append(Object.assign(document.createElement("li"), { textContent: tx.empty, className: "hint" }));
+  for (const id of mine) {
+    const p = state.printers[id], li = document.createElement("li");
+    const name = document.createElement("span"); name.className = "grow";
+    name.textContent = p.name + " ";
+    const small = document.createElement("small"); small.textContent = p.bed_mm.join(" × ") + " mm · " + p.nozzle_mm + " mm";
+    name.append(small);
+    li.append(name);
+    if (state.effective.printer === id) { const t = document.createElement("span"); t.className = "tag"; t.textContent = tx.default_tag; li.append(t); }
+    const rm = document.createElement("button"); rm.textContent = tx.remove;
+    rm.onclick = guard(async () => { fill(await api("/api/printer/delete", { id })); });
+    li.append(rm);
+    own.append(li);
+  }
+  $("jobs_dir").value = state.saved.jobs_dir || "";
+  $("jobs_dir").placeholder = state.effective.jobs_dir;
+  $("t_jobs_hint").textContent = tx.jobs_hint + " " + state.default_jobs_dir + ".";
+  $("printer_url").value = state.saved.printer_url || "";
+  $("printer_api_key").value = state.saved.printer_api_key || "";
+  $("where").textContent = tx.where + ": " + state.settings_file;
+  if (state.problem) say(state.problem, false);
+}
+
+$("language").addEventListener("change", () => {
+  if ($("language").value !== "__other") return;
+  const code = prompt(tx.lang_code, "");
+  if (code && code.trim()) { const o = new Option(code.trim(), code.trim()); $("language").insertBefore(o, $("language").lastChild); $("language").value = code.trim(); }
+  else $("language").value = st.saved.language || st.effective.language;
+});
+$("save").onclick = guard(async () => {
+  const lang = $("language").value;
+  const state = await api("/api/save", {
+    jobs_dir: $("jobs_dir").value, printer: $("printer").value, language: lang === "__other" ? "" : lang,
+    printer_url: $("printer_url").value, printer_api_key: $("printer_api_key").value });
+  fill(state);
+  say(tx.saved, true);
+});
+$("addp").onclick = guard(async () => {
+  const state = await api("/api/printer", { name: $("p_name").value,
+    bed_mm: [$("bx").value, $("by").value, $("bz").value].map((v) => String(v).replace(",", ".")),
+    nozzle_mm: String($("nozzle").value).replace(",", ".") });
+  for (const id of ["p_name", "bx", "by", "bz"]) $(id).value = "";
+  fill(state);
+  const added = Object.keys(state.printers).filter((k) => state.printers[k].own).pop();
+  if (added) $("printer").value = added;
+  say(tx.add_btn + " ✓", true);
+});
+$("openf").onclick = guard(async () => { await api("/api/open", {}); });
+
+api("/api/state").then(fill).catch((e) => say(e.message, false));
+</script>
+</body>
+</html>
