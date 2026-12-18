@@ -91,3 +91,23 @@ def test_save_and_printers(app, tmp_path):
 def test_post_without_token_refused(app):
     base, token = app
     assert call(base, "wrong", "/api/save", {})[0] == 403
+
+
+def test_the_page_lists_projects_and_assets(app, tmp_path):
+    from archi.projects import open_project
+
+    base, token = app
+    code, st = call(base, token, "/api/state")
+    assert code == 200 and st["projects"] == [] and st["assets"] == []
+    open_project("Mokotów house")
+    code, st = call(base, token, "/api/state")
+    assert [p["id"] for p in st["projects"]] == ["mokotow-house"]
+    assert st["projects"][0]["glance"] is True
+    # the page itself must know how to show them
+    html = urllib.request.urlopen(f"{base}/?t={token}").read().decode()
+    assert 'id="projects"' in html and 'id="assets"' in html
+
+
+def test_opening_an_unknown_project_is_refused(app):
+    base, token = app
+    assert call(base, token, "/api/open", {"what": "project", "id": "nope"})[0] == 400

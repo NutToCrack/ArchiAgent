@@ -38,6 +38,15 @@ and the binding text is the plan resolution.
   step per contour interval: "warstwicowy", "layered", "stepped"), `exact` (the real smooth surface: "real",
   "rzeczywisty", "dokładny") or `minimal` (2-3 broad steps).
 
+## The project, when there is one
+If the user names a project of theirs ("the Mokotów house", "wróćmy do Marek") or says "carry on with", call
+`archi:open_project` with that name **before anything else**: it finds the site job, the model, the limits and
+the notes already recorded, so you don't ask again, and it says what the next step is. It starts one when
+there is none. After each milestone — the site fetched, the model placed, the scale agreed, a limit the plan
+sets — call `archi:update_project` with one line, so the next session starts where this one stopped. The
+project holds no geometry and reads everything from the job folders as it runs; it is a thread, not a copy.
+`archi://projects` lists them.
+
 ## Steps
 1. Call `archi:fetch_site_data`. Before the first call in a conversation, say that it sends the
    location to GUGiK's public services and to OpenFreeMap (OpenStreetMap map tiles). Show: area and parcel,

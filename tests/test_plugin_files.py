@@ -82,7 +82,7 @@ def test_skill_names_only_existing_tools(skill):
 
 
 def test_update_command_present():
-    assert [c.stem for c in COMMANDS] == ["update"]
+    assert [c.stem for c in COMMANDS] == ["context", "model", "print", "project", "update"]
 
 
 @pytest.mark.parametrize("command", COMMANDS, ids=lambda p: p.stem)
@@ -92,7 +92,6 @@ def test_command_rules(command):
     assert 0 < len(fm["description"]) <= 200 and "<" not in fm["description"]
     # the files it runs ship with the plugin
     shipped = re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+)", text)
-    assert shipped
     for rel in shipped:
         assert (REPO / rel).is_file(), rel
 

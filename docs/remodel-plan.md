@@ -223,6 +223,18 @@ What turns a set of tools into a helper, mostly already planned as A2 and C0:
 Done when: "continue with the Mokotów project" in a fresh session finds the project, its site, its limits and
 its last checks without the user naming a path.
 
+**Done (18 Dec).** `open_project` finds a project by its name or a word of it and reports where the work
+stands, reading the job folders as it runs; `update_project` records the site job, the model, the limits and
+notes. Each project has a glance page in its folder that Archi writes itself, and the settings app lists the
+projects, opens them, and shows the asset library. The commands are `/archi:context`, `/archi:print`,
+`/archi:model` and `/archi:project`.
+
+Two things differ from the sketch above. There is **no watcher**: the glance page is written whenever a
+project tool runs, not by a process in the background, because a background process that watches a folder is a
+thing to install and keep alive, and the page is only worth as much as the folders it reads. And a project
+keeps **its own inbox out of it**: exports still go to the Archi folder's inbox and the jobs are named after
+their contents, so one model used in two projects is not copied twice.
+
 ## What waits
 
 Phase B (local models), phase C (massing, interiors, elevations, daylight, quick visuals) and D4 (the
@@ -241,7 +253,7 @@ architect has.
 | R4b | `archi-image` server, drawings → IFC | L | R0, R4a |
 | R4c | Sketch route | S | R4b |
 | ~~R5~~ | ~~Asset library~~ | M | done, less library trees |
-| R6 | Projects, glance, commands | M | R0 |
+| ~~R6~~ | ~~Projects, glance, commands~~ | M | done |
 | R3b | Slicer adapters | M | R3a |
 | R3c | Printer adapters, print pack | M | R3b |
 

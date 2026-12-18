@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -129,6 +130,21 @@ def write_settings(values: dict[str, str]) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(clean, indent=2, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)
+
+
+# Polish letters first, because the people using Archi name their projects in Polish and "Mokotów" must not
+# become "mokot-w"; anything else accented is stripped to its base letter by the normal form.
+TRANSLITERATE = str.maketrans({"ą": "a", "ć": "c", "ę": "e", "ł": "l", "ń": "n", "ó": "o", "ś": "s",
+                               "ź": "z", "ż": "z", "ß": "ss"})
+
+
+def slugify(text: str, fallback: str = "x", limit: int = 60) -> str:
+    """A file-name-safe id that still reads as the name it came from, accents and all."""
+    import unicodedata
+
+    folded = unicodedata.normalize("NFKD", text.strip().lower().translate(TRANSLITERATE))
+    plain = "".join(c for c in folded if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:limit] or fallback
 
 
 def jobs_dir() -> Path:

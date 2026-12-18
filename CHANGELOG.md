@@ -3,6 +3,25 @@
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
 `servers/archi/pyproject.toml`; to get a new one, run `/archi:update`.
 
+## 0.9.4 (2026-12-18)
+
+The helper layer: Archi remembers which work belongs to which building.
+
+- Adds **projects**. A job is one piece of work on one thing, and nothing joined the site, the model and the
+  print of the same building, so every new session had to be told all of it again. `open_project` opens the
+  project an architect names — by its name or a word of it — or starts one; `update_project` records what it
+  now has: the site job, the model, what the plan allows, a line worth keeping. A project holds no geometry
+  and copies nothing: everything it reports is read from the job folders as the call runs, so a job you
+  deleted is reported gone rather than remembered. The list is the `archi://projects` resource.
+- Each project gets a **glance page** in its folder: where the work stands and the one thing to do next, on a
+  page Archi writes itself, so looking at a project costs no tokens. The settings app lists the projects and
+  opens them, and now shows the asset library too.
+- Adds the commands **`/archi:context`** (surroundings for a place), **`/archi:print`** (a building as a scale
+  model), **`/archi:model`** (your model on its real site) and **`/archi:project`** (open or continue one),
+  beside `/archi:update`.
+- Names with Polish letters now become sensible ids: a project called *Mokotów house* is `mokotow-house`, not
+  `mokot-w-house`. Assets too.
+
 ## 0.9.3 (2026-12-18)
 
 An asset library: the things that make a site read as a place.

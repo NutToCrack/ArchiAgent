@@ -18,8 +18,9 @@ geometry from drawings, sketches and photos, then printing on any printer rather
 | Skill `building-site-context` | Prototype |
 | Skill `printing-architectural-models` | Done |
 | Command `/archi:update` | Windows: updates, says what is new and restarts the desktop app. macOS and Linux: updates, and you restart Claude yourself |
-| MCP server `archi`: 7 site tools, 6 building tools, 5 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
+| MCP server `archi`: 7 site tools, 6 building tools, 2 project tools, 6 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
 | Archi viewer (results in the chat) | Shows in the Claude desktop app; since 0.5.1 it needs no calls back to the server, tested against a mock host that refuses them as the app does |
+| Projects (`/archi:project`) | Works: a project ties a site, a model and a print together, with a glance page the settings app opens |
 | Asset library | Works: your own meshes at real size, instanced on a site. Archi ships no assets |
 | Printer profiles | 12 built in: 9 filament, 3 resin. Bed sizes from the makers' figures, none calibrated; add your own in the settings app |
 | MCP server `archi-slicer` | Not built. Until then, slice the plate files in your own slicer |
@@ -556,6 +557,8 @@ Approved. Export the plates.
 | `build_site` | Builds a printable site model at 1:100 to 1:5000, in tiles when it's bigger than the bed | new files only |
 | `export_site_model` | Writes the site at real size for design software: IFC, DXF, OBJ, terrain points, and `site.glb` for Blender, Twinmotion and Enscape; `3dm` on request | new files only |
 | `make_site_map` | Draws the site plan and zoning pages to scale, as a PDF and PNG previews | new files only |
+| `open_project` | Opens the project the architect names, or starts one; says where the work stands and the next step | new files only |
+| `update_project` | Records the site job, the model, the limits or a note on a project | new files only |
 | `add_asset` | Puts a mesh of your own into the asset library at its real size, with where it came from and whether it could be printed | copies the file, never changes it |
 | `place_assets` | Puts copies of a library asset on a site, standing on the ground; one line each, instanced by the exports | new files only |
 
@@ -563,7 +566,8 @@ Resources: `archi://printers` (built-in profiles plus the user's own from `print
 the user's printer is marked `"default": true`), `archi://scales` (defaults per scale), `archi://settings`
 (language of the files, printer, jobs folder), `archi://jobs/{job_id}/report`, `archi://assets`
 (the asset library: id, category, real size in metres, triangles, whether it is printable, where it came
-from).
+from), `archi://projects` (the architect's projects: name, the site job and model recorded on each, limits,
+notes, when it last changed).
 
 Limits, set in the server's environment: `ARCHI_MAX_IFC_MB` (300), `ARCHI_MAX_TRIANGLES` (3,000,000, also the
 most building triangles `build_site` joins onto the terrain), `ARCHI_MAX_SECONDS` (900), `ARCHI_MAX_TILES` (36

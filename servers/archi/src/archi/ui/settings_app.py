@@ -30,7 +30,7 @@ MAX_BODY = 64 * 1024
 
 
 def _slug(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "printer"
+    return config.slugify(name, "printer")
 
 
 def state() -> dict[str, Any]:
@@ -44,7 +44,38 @@ def state() -> dict[str, Any]:
         profiles, problem = {k: dict(v, default=False) for k, v in config._load_json("printers.json").items()}, str(exc)
     return {"version": __version__, "saved": saved, "effective": effective, "printers": profiles,
             "languages": list(i18n.available()), "ui_lang": i18n.current(), "settings_file": str(config.settings_file()),
-            "default_jobs_dir": str(config.DEFAULT_JOBS_DIR), "problem": problem}
+            "default_jobs_dir": str(config.DEFAULT_JOBS_DIR), "problem": problem,
+            "projects": _projects(), "assets": _assets()}
+
+
+def _projects() -> list[dict[str, Any]]:
+    """The projects, as the page shows them: enough to recognise one, nothing that needs a model to work out."""
+    from .. import projects
+
+    try:
+        out = []
+        for meta in projects.listing():
+            folder = projects.folder() / meta["id"]
+            out.append({"id": meta["id"], "name": meta.get("name", meta["id"]),
+                        "updated": (meta.get("updated") or "")[:10], "site": meta.get("site_job", ""),
+                        "model": Path(meta["model"]).name if meta.get("model") else "",
+                        "notes": len(meta.get("notes", [])),
+                        "glance": (folder / projects.GLANCE_FILE).is_file()})
+        return out
+    except (OSError, ValueError):  # the page must open even when a project file is broken
+        return []
+
+
+def _assets() -> list[dict[str, Any]]:
+    """The asset library, as the page shows it."""
+    from .. import assets
+
+    try:
+        return [{"id": a.get("id", ""), "category": a.get("category", ""), "name": a.get("name", a.get("id", "")),
+                 "size_m": a.get("size_m"), "licence": a.get("licence", ""),
+                 "print_ready": bool(a.get("print_ready"))} for a in assets.catalogue()]
+    except (OSError, ValueError):
+        return []
 
 
 def save(body: dict[str, Any]) -> dict[str, Any]:
@@ -120,8 +151,17 @@ def delete_printer(body: dict[str, Any]) -> dict[str, Any]:
     return state()
 
 
-def open_folder(_: dict[str, Any]) -> dict[str, Any]:
+def open_folder(body: dict[str, Any]) -> dict[str, Any]:
+    """Open the jobs folder, or a project's glance page, in whatever the computer opens such things with."""
+    from .. import projects
+
     folder = config.jobs_dir()
+    if body.get("what") == "project" and body.get("id"):
+        base = projects.folder() / str(body["id"])
+        if not base.is_dir():
+            raise ArchiError(f"No project '{body['id']}'.")
+        page_path = base / projects.GLANCE_FILE
+        folder = page_path if page_path.is_file() else base
     if sys.platform == "win32":
         os.startfile(str(folder))  # noqa: S606 - the user's own jobs folder
     elif sys.platform == "darwin":

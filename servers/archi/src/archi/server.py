@@ -38,6 +38,9 @@ Buildings from Archicad or Revit (IFC): inspect_model -> plan_print -> (user app
 prepare_model -> check_printability and render_preview -> (user approves) -> export_job.
 A site print: fetch_site_data -> (user picks scale and terrain) -> build_site -> render_preview and
 check_printability -> (user approves) -> export_job.
+A project ties them together: open_project finds the one the architect names (its site job, model, limits and
+notes) or starts one, and update_project records each milestone, so a new session needs no path; archi://projects
+lists them. Reusable objects an architect puts on a site live in archi://assets (add_asset, place_assets).
 Files live in ARCHI_HOME/<job_id>/. Source exports are never changed. fetch_site_data is the only tool
 that goes online. Printer profiles: resource archi://printers; the user's own printer is marked "default": true.
 Any scale from 1:20 to 1:5000 works (sites 1:100 to 1:5000); plan_print without a scale picks the largest that fits
@@ -894,6 +897,66 @@ async def place_assets(
                       fn, PlaceAssetsOut, ctx)
 
 
+class ProjectOut(BaseModel):
+    id: str
+    name: str
+    created: str | None = None
+    updated: str | None = None
+    site: dict[str, Any] | None = Field(default=None, description="The site job as it is on disk now")
+    model: dict[str, Any] | None = Field(default=None, description="The architect's own model, as it is now")
+    limits: dict[str, Any] = Field(default_factory=dict, description="What the plan allows, as recorded")
+    notes: list[dict[str, Any]] = Field(default_factory=list)
+    next: str = Field(description="One thing to do next, from what is missing")
+    glance: str = Field(description="A page to open without a model running")
+    folder: str
+    created_now: bool = False
+
+
+@mcp.tool(name="open_project", title="Open or start a project", annotations=WRITES_NEW)
+async def open_project(
+    name: Annotated[str, Field(description=(
+        "What the architect calls it: 'Mokotów house'. An existing project is found by this name, a word of "
+        "it, or its id"))],
+    site_job: Annotated[str | None, Field(description="Record this site job on the project as you open it")] = None,
+    model: Annotated[str | None, Field(description="Record this IFC on the project as you open it")] = None,
+    ctx: Context | None = None,
+) -> Annotated[CallToolResult, ProjectOut]:
+    """Open the project an architect names, or start one, and say where the work stands.
+
+    A job is one piece of work on one thing; nothing joins the site, the model and the print of the same
+    building, so every new session has to be told all of it again. A project is that thread: a name and a few
+    links into the Archi folder. It holds no geometry and copies nothing, and every number it reports is read
+    from the job folders as the call runs, so a job that was deleted is reported gone rather than remembered."""
+    from .projects import open_project as fn
+
+    return await _run("open_project", {"name": name, "site_job": site_job, "model": model},
+                      fn, ProjectOut, ctx)
+
+
+@mcp.tool(name="update_project", title="Record something on a project", annotations=WRITES_NEW)
+async def update_project(
+    project: Annotated[str, Field(description="The project's name or id")],
+    name: Annotated[str | None, Field(description="Rename it")] = None,
+    site_job: Annotated[str | None, Field(description="The job id fetch_site_data returned")] = None,
+    model: Annotated[str | None, Field(description="The architect's IFC, inside the Archi folder")] = None,
+    note: Annotated[str | None, Field(description=(
+        "One line worth keeping: a decision, a constraint, what the client asked for"))] = None,
+    limits: Annotated[dict[str, Any] | None, Field(description=(
+        "What the plan allows, as the architect states it: height, intensity, coverage, biologically active "
+        "share. Merged into what is there"))] = None,
+    ctx: Context | None = None,
+) -> Annotated[CallToolResult, ProjectOut]:
+    """Record on a project what it now has: its site, its model, its limits, a note.
+
+    Call it after a milestone — the site fetched, the model placed, the scale agreed — so the next session
+    starts where this one stopped instead of asking again."""
+    from .projects import update_project as fn
+
+    return await _run("update_project", {"project": project, "name": name, "site_job": site_job,
+                                         "model": model, "note": note, "limits": limits},
+                      fn, ProjectOut, ctx)
+
+
 # ----------------------------------------------------------------------------- resources
 
 
@@ -912,6 +975,16 @@ def printers_resource() -> str:
 def settings_resource() -> str:
     return json.dumps({"language": i18n.status(), "printer": config.default_printer_id(),
                        "jobs_dir": str(config.jobs_dir()), "version": __version__}, indent=2, ensure_ascii=False)
+
+
+@mcp.resource("archi://projects", name="projects", title="Projects", mime_type="application/json",
+              description="The architect's projects in the Archi folder: name, id, the site job and model "
+                          "recorded on each, limits, notes and when it last changed. Empty until open_project "
+                          "starts one")
+def projects_resource() -> str:
+    from .projects import listing
+
+    return json.dumps({"projects": listing()}, ensure_ascii=False)
 
 
 @mcp.resource("archi://assets", name="assets", title="Asset library", mime_type="application/json",

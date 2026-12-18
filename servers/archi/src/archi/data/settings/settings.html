@@ -68,6 +68,18 @@
   </section>
 
   <section>
+    <h2 id="t_projects"></h2>
+    <ul id="projects"></ul>
+    <p class="hint" id="t_projects_hint"></p>
+  </section>
+
+  <section>
+    <h2 id="t_assets"></h2>
+    <ul id="assets"></ul>
+    <p class="hint" id="t_assets_hint"></p>
+  </section>
+
+  <section>
     <h2 id="t_jobs"></h2>
     <div class="row"><div class="grow"><input id="jobs_dir"></div><button id="openf"></button></div>
     <p class="hint" id="t_jobs_hint"></p>
@@ -100,6 +112,10 @@ const S = {
     save: "Save", saved: "Saved. Archi uses this from the next call; no restart needed.", where: "Saved in",
     in_use: "In use now", default_tag: "in use", builtin: "built-in", bed: "bed", empty: "none yet",
     use_default: "(default)", other_lang: "Other code…", lang_code: "Language code, for example de",
+    projects: "Projects", projects_hint: "Started with Claude (open_project). Open one to see where it stands: "
+      + "its site, its model, what was exported and what to do next. The page is written by Archi, so reading it costs nothing.",
+    assets: "Asset library", assets_hint: "Your own meshes, at their real size, for Claude to put on a site "
+      + "(add_asset). Archi ships none.", no_licence: "no licence", not_print_ready: "not printable",
   },
   pl: {
     sub: "Ustawienia na tym komputerze. Zmiana nie kosztuje tokenów Claude.", language: "Język", language_hint:
@@ -113,6 +129,10 @@ const S = {
     save: "Zapisz", saved: "Zapisano. Archi użyje tego od następnego wywołania; restart niepotrzebny.", where: "Zapisane w",
     in_use: "Teraz używane", default_tag: "używana", builtin: "wbudowana", bed: "stół", empty: "brak",
     use_default: "(domyślna)", other_lang: "Inny kod…", lang_code: "Kod języka, np. de",
+    projects: "Projekty", projects_hint: "Zakładane przez Claude (open_project). Otwórz projekt, żeby zobaczyć, "
+      + "na czym stoi: teren, model, co wyeksportowano i co dalej. Stronę pisze Archi, więc czytanie nic nie kosztuje.",
+    assets: "Biblioteka elementów", assets_hint: "Twoje własne siatki w prawdziwej skali, które Claude wstawia "
+      + "na teren (add_asset). Archi nie dostarcza żadnych.", no_licence: "bez licencji", not_print_ready: "nie do druku",
   },
 };
 let st = null, tx = S.en;
@@ -133,6 +153,7 @@ function labels() {
   const detail = (p) => (p.technology === "sla" ? (p.pixel_mm ? p.pixel_mm + " mm " + tx.pixel : tx.resin)
                                                 : (p.nozzle_mm ? p.nozzle_mm + " mm " + tx.nozzle_short : ""));
 const map = { t_sub: "sub", t_language: "language", t_language_hint: "language_hint", t_printer: "printer", t_own: "own",
+  t_projects: "projects", t_projects_hint: "projects_hint", t_assets: "assets", t_assets_hint: "assets_hint",
     t_add: "add", t_nozzle: "nozzle", t_add_hint: "add_hint", t_jobs: "jobs", t_moon: "moon", t_url: "url", t_key: "key",
     t_moon_hint: "moon_hint" };
   for (const [id, k] of Object.entries(map)) $(id).textContent = tx[k];
@@ -177,6 +198,37 @@ function fill(state) {
     rm.onclick = guard(async () => { fill(await api("/api/printer/delete", { id })); });
     li.append(rm);
     own.append(li);
+  }
+  const projects = $("projects");
+  projects.replaceChildren();
+  if (!state.projects.length) projects.append(Object.assign(document.createElement("li"), { textContent: tx.empty, className: "hint" }));
+  for (const p of state.projects) {
+    const li = document.createElement("li");
+    const name = document.createElement("span"); name.className = "grow";
+    name.textContent = p.name + " ";
+    const small = document.createElement("small");
+    small.textContent = [p.updated, p.site, p.model].filter(Boolean).join(" · ");
+    name.append(small);
+    li.append(name);
+    const open = document.createElement("button"); open.textContent = tx.open;
+    open.onclick = guard(async () => { await api("/api/open", { what: "project", id: p.id }); });
+    li.append(open);
+    projects.append(li);
+  }
+  const assets = $("assets");
+  assets.replaceChildren();
+  if (!state.assets.length) assets.append(Object.assign(document.createElement("li"), { textContent: tx.empty, className: "hint" }));
+  for (const a of state.assets) {
+    const li = document.createElement("li");
+    const name = document.createElement("span"); name.className = "grow";
+    name.textContent = a.name + " ";
+    const small = document.createElement("small");
+    const size = (a.size_m || []).map((v) => Number(v).toFixed(1)).join(" × ");
+    small.textContent = [a.category, size ? size + " m" : "", a.licence || tx.no_licence,
+                         a.print_ready ? "" : tx.not_print_ready].filter(Boolean).join(" · ");
+    name.append(small);
+    li.append(name);
+    assets.append(li);
   }
   $("jobs_dir").value = state.saved.jobs_dir || "";
   $("jobs_dir").placeholder = state.effective.jobs_dir;

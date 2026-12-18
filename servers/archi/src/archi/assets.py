@@ -20,7 +20,6 @@ thumbnail. Nothing in it is ever rewritten by a site build; placements live in t
 from __future__ import annotations
 
 import json
-import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -28,7 +27,7 @@ from typing import Any
 import numpy as np
 import trimesh
 
-from .config import ArchiError, jobs_dir
+from .config import ArchiError, jobs_dir, slugify
 
 ASSETS_DIR = "assets"
 META_FILE = "asset.json"
@@ -47,8 +46,7 @@ def library() -> Path:
 
 
 def _slug(text: str) -> str:
-    out = re.sub(r"[^a-z0-9]+", "-", text.strip().lower()).strip("-")
-    return out or "asset"
+    return slugify(text, "asset")
 
 
 def _check_category(category: str) -> str:
