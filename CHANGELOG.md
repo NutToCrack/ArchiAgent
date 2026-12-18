@@ -24,6 +24,29 @@ Under the hood the Python package is `archi`, with `model/`, `printing/`, `ui/` 
 server folder is `servers/archi/`. Poland stays the only coverage; other countries are deferred, and a site
 outside Poland is still turned down with a reason.
 
+## 0.9.1 (2026-12-18)
+
+Context first: the surroundings of a particular project, not a patch of city.
+
+- Adds **`place_model_on_site`**: the architect's own IFC on a fetched site. It reads the model's own survey
+  point (`IfcMapConversion`) when there is one, or takes a point and a rotation, or puts the model in the
+  middle of the plot and says that this is a guess. It reports how far the building stands above the ground
+  around it, the cut and the fill its base would need, how much of the footprint lies on the plot, and which
+  existing buildings it covers — usually the one being replaced, which stays in the site data until you delete
+  it from `00-gis/buildings.json`. The source export is never changed, and deleting `00-gis/project.json`
+  takes the model out again.
+- The placed model goes into the OBJ, the glb, the 3dm and the DXF on its own layer (`PROJECT_BUILDING`), with
+  **the ground under it flat at the building's base** — the floor of the cut, with the terrain around it
+  keeping its relief. It is left out of `site.ifc`: the architect already has the building, and it is the site
+  that goes into their model. A printed site model does not include it either, and now says so.
+- Adds a **glTF export** (`site.glb`), written by default: one object per layer, Y up as Blender, Twinmotion,
+  Enscape, Unreal and web viewers expect, and with `texture=true` the orthophoto baked into the file, so
+  nothing has to travel beside it.
+- Every site export now ends with **one line on what is measured and what is guessed**: where the ground came
+  from, and how many building heights are estimates.
+- The `building-site-context` skill leads with the design-software route and the map, with the print as one
+  more thing the same data can become.
+
 ## 0.8.1 (2026-12-16)
 
 - Adds the **settings app**: `Archi-settings.cmd` (or `archi-settings`) opens a local page for the jobs folder,

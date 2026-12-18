@@ -30,8 +30,10 @@ INSTRUCTIONS = """\
 An architect's helper: the surroundings of a project, models from what the architect has, and output as CAD,
 maps or a print.
 Sites in Poland (terrain, buildings, parcels and zoning from GUGiK, roads from OpenStreetMap), the main use:
-fetch_site_data -> export_site_model for the architect's own software, or make_site_map for a map to scale
-(site plan with parcels, zoning pages) as PDF and PNG, or build_site for a printable model.
+fetch_site_data -> (place_model_on_site, when the architect has a model of their own; the user confirms the
+placement) -> export_site_model for their software (IFC, DXF, OBJ, 3dm and site.glb for Blender, Twinmotion and
+Enscape), or make_site_map for a map to scale (site plan with parcels, zoning pages) as PDF and PNG, or
+build_site for a printable model.
 Buildings from Archicad or Revit (IFC): inspect_model -> plan_print -> (user approves scale and fixes) ->
 prepare_model -> check_printability and render_preview -> (user approves) -> export_job.
 A site print: fetch_site_data -> (user picks scale and terrain) -> build_site -> render_preview and
@@ -693,9 +695,11 @@ class ExportSiteOut(BaseModel):
 async def export_site_model(
     job_id: Annotated[str | None, Field(description=(
         "Job id returned by fetch_site_data, or of a joined job to export again"))] = None,
-    formats: Annotated[list[Literal["ifc", "dxf", "obj", "csv", "3dm"]] | None, Field(
-        description=("Files to write. Default: ifc, dxf, obj and csv. 3dm is a Rhino file (layers, closed extrusions "
-                     "for buildings, user strings), written only when asked for"))] = None,
+    formats: Annotated[list[Literal["ifc", "dxf", "obj", "csv", "3dm", "gltf"]] | None, Field(
+        description=("Files to write. Default: ifc, dxf, obj, csv and gltf. gltf is site.glb, one object per layer "
+                     "with the orthophoto baked in, for Blender, Twinmotion, Enscape and web viewers. 3dm is a "
+                     "Rhino file (layers, closed extrusions for buildings, user strings), written only when "
+                     "asked for"))] = None,
     crs: Annotated[Literal["EPSG:2180", "EPSG:2176", "EPSG:2177", "EPSG:2178", "EPSG:2179"], Field(description=(
         "Grid of the coordinates written: EPSG:2180 (PUWG 1992), or PUWG 2000 zone 5 to 8 (EPSG:2176 to 2179; "
         "Warsaw is zone 7, EPSG:2178). Use the grid of the user's own model"))] = "EPSG:2180",
@@ -747,6 +751,66 @@ async def export_site_model(
                                             "zero_height": zero_height, "clip": clip, "job_ids": job_ids,
                                             "texture": texture, "landmarks": landmarks},
                       fn, ExportSiteOut, ctx)
+
+
+class PlaceModelOut(BaseModel):
+    job_id: str
+    model: str = Field(description="The IFC that was placed; it is never changed")
+    name: str
+    placed_at: list[float] = Field(description="Easting and northing in EPSG:2180")
+    placed_from: Literal["survey_point", "given", "parcel_centre"] = Field(description=(
+        "survey_point: the model's own georeference (IfcMapConversion). parcel_centre: a guess, the middle of the plot"))
+    rotation_deg: float
+    zero_height_m: float = Field(description="The real height (PL-KRON86-NH) of the model's z = 0")
+    height_from: Literal["survey_point", "given", "ground_median"]
+    footprint_m2: float
+    height_above_ground_m: float
+    base_height_m: float
+    cut_m3: float = Field(description="Ground standing above the building's base inside its footprint")
+    fill_m3: float = Field(description="Ground below it, which would have to be filled")
+    ground_min_m: float
+    ground_max_m: float
+    ground_median_m: float
+    on_plot_share: float = Field(description="Share of the footprint lying on the plot, 0 to 1")
+    covers_buildings: list[dict[str, Any]] = Field(default_factory=list, description=(
+        "Buildings already on the site that the footprint covers: probably the ones being replaced"))
+    placement_file: str
+    issues: list[str] = Field(default_factory=list)
+
+
+@mcp.tool(name="place_model_on_site", title="Place the architect's model on a site", annotations=WRITES_NEW)
+async def place_model_on_site(
+    job_id: Annotated[str, Field(description="Job id returned by fetch_site_data")],
+    path: Annotated[str | None, Field(description=(
+        "IFC file inside ARCHI_HOME. Leave out to use the newest export"))] = None,
+    at: Annotated[list[float] | None, Field(description=(
+        "[easting, northing] in EPSG:2180 for the middle of the model's plan. Leave out to use the model's own "
+        "survey point, or the middle of the plot when it has none"))] = None,
+    rotation: Annotated[float | None, Field(description=(
+        "Degrees anticlockwise seen from above. Leave out to keep the model's own north"))] = None,
+    zero_height: Annotated[float | None, Field(description=(
+        "The real height (PL-KRON86-NH) of the model's z = 0. Leave out to sit the building in the slope, at the "
+        "median ground under its footprint"))] = None,
+    name: Annotated[str | None, Field(description="Name for the model's layer. Default: the file's name")] = None,
+    ctx: Context | None = None,
+) -> Annotated[CallToolResult, PlaceModelOut]:
+    """Put the architect's own model on a fetched site and report how it meets the ground.
+
+    This is the gate between a patch of city and the context of a particular project: it reports where the
+    building landed, whether the placement was read from the model or guessed, how far it stands above the
+    ground around it, the cut and the fill its base would need, how much of the footprint lies on the plot, and
+    which existing buildings it covers (usually the one being replaced, which is still in the site data until
+    you delete it from 00-gis/buildings.json). Let the user confirm the placement before exporting.
+
+    Writes 00-gis/project.json and project.npz into the job; export_site_model then carries the building on its
+    own layer in the OBJ, the glb, the 3dm and the DXF, with the ground under it flat at the building's base.
+    The IFC export leaves it out: the architect already has the building, and the site is what goes into their
+    model. Delete project.json to take it out again. The source export is never changed."""
+    from .site.tools import place_model_on_site as fn
+
+    return await _run("place_model_on_site", {"job_id": job_id, "path": path, "at": at, "rotation": rotation,
+                                              "zero_height": zero_height, "name": name},
+                      fn, PlaceModelOut, ctx)
 
 
 # ----------------------------------------------------------------------------- resources

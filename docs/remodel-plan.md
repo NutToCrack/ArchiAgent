@@ -75,7 +75,7 @@ editable install still pointed at the pre-reorg `3d_tools` path, so the suite co
 all until it was reinstalled; and with the server named `archi`, the tests' tool-name patterns began matching
 the `/archi:update` slash command, which they now exclude. A fresh marketplace install is still unverified.
 
-## R1. Context first · M
+## R1. Context first · M · **built 18 Dec 2026, not yet verified on real data**
 
 The site stack becomes the main flow, which means finishing the two things that make it usable as context
 rather than as a print:
@@ -94,6 +94,27 @@ rather than as a print:
 
 Done when: a context model of a real parcel, with the user's own building placed on it, opens in Archicad,
 Rhino and Blender at the right place and height, and the site plan matches Geoportal.
+
+**Built 18 Dec 2026** (0.9.1), with tests on synthetic sites and generated IFC models:
+
+- `place_model_on_site`, with the model's own `IfcMapConversion` as the first choice, a given point second, the
+  middle of the plot last and reported as a guess; it reports cut, fill, the share on the plot and the existing
+  buildings the footprint covers.
+- The placed model on its own layer in the OBJ, the glb, the 3dm and the DXF, with the ground under it flat at
+  the building's base — built like the water surface, so the terrain just outside keeps its real height and the
+  outline is the face of the cut.
+- `site.glb`, written by default, Y up, one object per layer, orthophoto baked in.
+- One line in every export result saying where the ground came from and how many heights are guesses.
+- The skill leads with the design-software route and the map; the print is one more thing the data can become.
+
+**Not done, and why:**
+
+- *The acceptance test itself.* Nothing here has been opened in Archicad, Rhino or Blender, and no site has been
+  checked against Geoportal — both need software and real data this machine does not have. Until then R1 is
+  built, not verified, and the README keeps saying prototype.
+- *The project model in a printed site.* A raw IFC is not printable until `prepare_model` has been over it, and
+  joining prepared parts to a site plinth is its own piece of work. `build_site` now says so rather than
+  letting the user assume their building is in the print. Worth doing next to R3.
 
 ## R2. Beyond Poland · deferred
 
@@ -196,7 +217,7 @@ architect has.
 | # | Item | Size | Needs |
 |---|---|---|---|
 | ~~R0~~ | ~~Rename and repackage~~ | S | done |
-| R1 | Context first: place the model, glTF, defaults, verification | M | R0 |
+| ~~R1~~ | ~~Context first: place the model, glTF, defaults~~ | M | built; verification waits on real data |
 | R3a | `technology` field, resin rules, printer catalogue | M | R0 |
 | R4a | ArchiVectorizer packaged (other repo) | S | — |
 | R4b | `archi-image` server, drawings → IFC | L | R0, R4a |

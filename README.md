@@ -18,7 +18,7 @@ geometry from drawings, sketches and photos, then printing on any printer rather
 | Skill `building-site-context` | Prototype |
 | Skill `printing-architectural-models` | Done |
 | Command `/archi:update` | Windows: updates, says what is new and restarts the desktop app. macOS and Linux: updates, and you restart Claude yourself |
-| MCP server `archi`: 4 site tools, 6 building tools, 4 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
+| MCP server `archi`: 5 site tools, 6 building tools, 4 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
 | Archi viewer (results in the chat) | Shows in the Claude desktop app; since 0.5.1 it needs no calls back to the server, tested against a mock host that refuses them as the app does |
 | MCP server `archi-slicer` | Not built. Until then, slice the plate files in your own slicer |
 | MCP server `archi-printer` | Not built. Printer settings in the plugin are unused until then |
@@ -550,8 +550,9 @@ Approved. Export the plates.
 | `render_preview` | Axonometric, top, front, vertical section, exploded storeys, plan cuts | read-only |
 | `export_job` | Packs parts onto the bed, one 3MF per plate | new files only |
 | `fetch_site_data` | Downloads a site in Poland: terrain, buildings, roads, the plot and every parcel around it, green areas and water, zoning | online, new files only |
+| `place_model_on_site` | Puts the architect's own IFC on a fetched site, from the model's survey point, a given point or the middle of the plot; reports the cut, the fill, the share on the plot and the buildings it covers | new files only, the export is never changed |
 | `build_site` | Builds a printable site model at 1:100 to 1:5000, in tiles when it's bigger than the bed | new files only |
-| `export_site_model` | Writes the site at real size for design software: IFC, DXF, OBJ, terrain points | new files only |
+| `export_site_model` | Writes the site at real size for design software: IFC, DXF, OBJ, terrain points, and `site.glb` for Blender, Twinmotion and Enscape; `3dm` on request | new files only |
 | `make_site_map` | Draws the site plan and zoning pages to scale, as a PDF and PNG previews | new files only |
 
 Resources: `archi://printers` (built-in profiles plus the user's own from `printers.json` in the jobs folder;

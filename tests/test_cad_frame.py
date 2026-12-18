@@ -163,3 +163,16 @@ def test_a_clip_past_the_area_is_reported(exports):
     out = export_site_model(job, ["csv"], crs=CRS, clip=wide)
     assert out.data["clip_past_area"] and "reaches past the fetched area" in out.data["issues"][0]
     assert "reaches past" in out.summary
+
+
+def test_every_export_says_what_is_measured_and_what_is_guessed(jobs):
+    """One line, not a table: where the ground came from, and how many building heights are guesses."""
+    from fixtures.make_site import write_site
+
+    job = "site-synthetic-honest-0000"
+    write_site(jobs / job)
+    out = export_site_model(job, formats=["csv"])
+    sources = json.loads((jobs / job / "00-gis" / "sources.json").read_text(encoding="utf-8"))
+    assert f"Ground: {sources['terrain']['source']}" in out.summary
+    assert "building heights guessed" in out.summary
+    assert out.data["buildings_guessed_height"] <= out.data["buildings"]

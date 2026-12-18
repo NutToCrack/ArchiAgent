@@ -358,5 +358,22 @@
   "layer.buildings_lod2": "dachy budynków (LoD2)",
   "site.egib_buildings_failed": "Nie udało się pobrać budynków z ewidencji ({error}); budynki brakujące w modelach 3D pochodzą z OpenStreetMap.",
   "fetch.buildings_added_egib": {"one": " W modelach 3D GUGiK brakuje {n} budynku: dodano go z ewidencji (EGiB), z wysokością szacowaną z liczby kondygnacji.", "few": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z ewidencji (EGiB), z wysokościami szacowanymi z liczby kondygnacji.", "many": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z ewidencji (EGiB), z wysokościami szacowanymi z liczby kondygnacji."},
-  "fetch.buildings_added_osm": {"one": " W modelach 3D GUGiK brakuje {n} budynku: dodano go z OpenStreetMap, z szacowaną wysokością.", "few": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z OpenStreetMap, z szacowanymi wysokościami.", "many": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z OpenStreetMap, z szacowanymi wysokościami."}
+  "fetch.buildings_added_osm": {"one": " W modelach 3D GUGiK brakuje {n} budynku: dodano go z OpenStreetMap, z szacowaną wysokością.", "few": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z OpenStreetMap, z szacowanymi wysokościami.", "many": " W modelach 3D GUGiK brakuje {n} budynków: dodano je z OpenStreetMap, z szacowanymi wysokościami."},
+  "place.no_export": "Nie ma modelu do wstawienia. Umieść eksport IFC w {inbox} albo podaj ścieżkę do pliku.",
+  "place.no_geometry": "{file} nie zawiera geometrii, którą da się wstawić.",
+  "place.no_plot": "Ten teren nie ma obrysu działki, więc nie ma środka, na którym można postawić model. Podaj at: [wschód, północ] w EPSG:2180 albo pobierz teren po numerze działki.",
+  "place.outside_area": "Obrys modelu wypada poza pobranym obszarem ({label}), więc nie ma pod nim terenu. Podaj at: [wschód, północ] wewnątrz obszaru.",
+  "place.past_area": "Obrys wychodzi poza pobrany obszar, więc część budynku nie ma pod sobą terenu.",
+  "place.off_plot": "Tylko {share}% obrysu leży na działce.",
+  "place.covers_buildings": {"one": "{n} budynek już na terenie ({list}) stoi tam, gdzie model, więc pewnie to on jest wymieniany; usuń go z 00-gis/buildings.json, żeby nie trafił do eksportów.", "few": "{n} budynki już na terenie ({list}) stoją tam, gdzie model, więc pewnie to one są wymieniane; usuń je z 00-gis/buildings.json, żeby nie trafiły do eksportów.", "many": "{n} budynków już na terenie ({list}) stoi tam, gdzie model, więc pewnie to one są wymieniane; usuń je z 00-gis/buildings.json, żeby nie trafiły do eksportów."},
+  "place.summary": "Wstawiono {name} na terenie: {label}, w punkcie E {e} N {n}, obrót {turn:g} stopni, {placed}. Obrys {area:g} m2, {height:g} m ponad otaczającym terenem ({heights}, mediana terenu {ground:g} m). Wykop {cut:g} m3, nasyp {fill:g} m3.",
+  "place.from.survey_point": "z punktu geodezyjnego samego modelu",
+  "place.from.given": "w podanym punkcie",
+  "place.from.parcel_centre": "na środku działki, czyli na oko",
+  "place.height.survey_point": "wysokość z punktu geodezyjnego modelu",
+  "place.height.given": "podana wysokość",
+  "place.height.ground_median": "posadowiony w zboczu, na medianie terenu pod obrysem",
+  "dxf.project": "BUDYNEK_PROJEKTOWANY",
+  "export_site.honest": " Teren: {terrain}; wysokości {guessed} z {buildings} budynków są szacowane.",
+  "place.not_printed": "Model wstawiony na tym terenie jest w plikach CAD i prezentacyjnych, a nie w tym wydruku: żeby go wydrukować, uruchom prepare_model na samym budynku."
 }

@@ -27,7 +27,8 @@ from ..i18n import precinct, tr
 from ..config import (ArchiError, Deadline, check_scale, env_limits, jobs_dir, printer_profile,
                       standard_scale_at_most)
 from ..core import ToolOutput, _rel
-from ..jobs import JOB_ID_RE, PREP_DIR, job_dir
+from ..jobs import JOB_ID_RE, PREP_DIR, find_exports, job_dir, require_ifc
+from ..model.ifc_reader import load_model
 from ..model.meshutil import fit_on_bed
 from ..printing.report import write_report
 from . import bridge_parts, greenery, osm, services, zoning
@@ -711,6 +712,15 @@ def without_membranes(mesh: Any) -> tuple[Any, int]:
     return mesh, int(empty.sum())
 
 
+def _print_note_for_placed(gis: Path) -> str | None:
+    """A placed model goes into the CAD and the presentation files, not into the printed site: the raw export is
+    not printable until prepare_model has been over it, and joining prepared parts to a site plinth is its own
+    step. Say so rather than letting the user assume the print holds their building."""
+    from . import project as placing
+
+    return tr("place.not_printed") if (gis / placing.PLACEMENT_FILE).is_file() else None
+
+
 def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, terrain: str = "flat",
                contour_interval_m: float | None = None, vertical_exaggeration: float = 1.0,
                buildings: bool = True, roads: str = "streets", mark_parcel: bool = True,
@@ -802,6 +812,8 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
     if trees and not site.trees and "trees" not in site_meta.get("layers", []):
         issues.append(tr("site.trees_not_fetched"))
     issues += site_meta.get("warnings", [])
+    if (placed_note := _print_note_for_placed(gis)):
+        issues.append(placed_note)
     sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
 
     options = {"scale": scale, "printer_profile": prof["id"], "terrain": terrain,
@@ -850,6 +862,130 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
 
 
 # ----------------------------------------------------------------------------- export for design software
+
+# ----------------------------------------------------------------------------- the architect's own model
+
+
+OVERLAP_SHARE = 0.2  # an existing building covered this much by the footprint is probably the one being replaced
+
+
+def place_model_on_site(job_id: str, path: str | None = None, at: list[float] | None = None,
+                        rotation: float | None = None, zero_height: float | None = None,
+                        name: str | None = None) -> ToolOutput:
+    """Put the architect's own IFC on a fetched site, and report how it meets the ground.
+
+    Writes the placement into the job; the exports read it. The source model is never changed.
+    """
+    import shapely
+    from shapely.geometry import Polygon
+
+    from . import project as placing
+
+    limits = env_limits()
+    gis = _gis(job_id)
+    site_meta, site = _load(gis)
+    exports = find_exports()
+    if path is None and not exports:
+        raise ArchiError(tr("place.no_export", inbox=str(jobs_dir() / "inbox")))
+    src = require_ifc(str(exports[0]) if path is None else path, limits.max_ifc_mb)
+    model = load_model(src, limits, Deadline(limits.max_seconds, "place_model_on_site"))
+    if not model.elements:
+        raise ArchiError(tr("place.no_geometry", file=src.name))
+
+    own, note = placing.survey_point(src)
+    issues = [note] if note else []
+    turn = float(rotation) if rotation is not None else (own.rotation_deg if own else 0.0)
+    matrix = placing.rotation(turn)
+    outlines = placing.element_outlines(model.elements)
+
+    if at is not None:
+        if len(at) != 2:
+            raise ArchiError("at takes [easting, northing] in EPSG:2180.")
+        target, source, anchor = (float(at[0]), float(at[1])), "given", "footprint_centre"
+    elif own is not None:
+        target, source, anchor = (own.easting, own.northing), "survey_point", "model_origin"
+    else:
+        if not site.parcels:
+            raise ArchiError(tr("place.no_plot"))
+        plot = shapely.union_all([Polygon(ring) for poly in site.parcels for ring in poly[:1]])
+        target, source, anchor = (plot.centroid.x, plot.centroid.y), "parcel_centre", "footprint_centre"
+
+    if anchor == "model_origin":
+        shift = np.array(target, dtype=float)
+    else:  # put the plan outline's middle on the point
+        middle = placing.footprint(outlines, matrix, np.zeros(2)).centroid
+        shift = np.array(target, dtype=float) - np.array([middle.x, middle.y])
+    shape = placing.footprint(outlines, matrix, shift)
+
+    cell = float(abs(site.es[1] - site.es[0])) if len(site.es) > 1 else 1.0
+    ground = placing.ground_under(shape, site.es, site.ns, site.heights)
+    lo, hi = model.bounds()
+    base_z = float(lo[2])
+    if zero_height is not None:
+        dz, height_source = float(zero_height), "given"
+    elif own is not None:
+        dz, height_source = own.zero_height, "survey_point"
+    elif len(ground):
+        dz, height_source = float(np.median(ground)) - base_z, "ground_median"
+    else:
+        raise ArchiError(tr("place.outside_area", label=site_meta["label"]))
+
+    vertices, faces = placing.place_mesh(model.elements, matrix, shift, dz)
+    base_h, top_h = float(vertices[:, 2].min()), float(vertices[:, 2].max())
+    works = placing.earthworks(ground, base_h, cell * cell)
+
+    e0, n0, e1, n1 = site.bbox
+    f0, g0, f1, g1 = shape.bounds
+    if f0 < e0 or g0 < n0 or f1 > e1 or g1 > n1:
+        issues.append(tr("place.past_area"))
+    on_plot = 0.0
+    if site.parcels:
+        plot = shapely.union_all([Polygon(ring) for poly in site.parcels for ring in poly[:1]])
+        on_plot = round(shape.intersection(plot).area / shape.area, 3) if shape.area else 0.0
+        if on_plot < 0.999:
+            issues.append(tr("place.off_plot", share=round(100 * on_plot)))
+    covered = []
+    for b in site.buildings:
+        rings = b.get("footprint") or []
+        if len(rings) < 3:
+            continue
+        other = shapely.make_valid(Polygon(rings))
+        if not other.is_valid or other.area <= 0 or not other.intersects(shape):
+            continue
+        share = other.intersection(shape).area / other.area
+        if share >= OVERLAP_SHARE:
+            covered.append({"id": str(b.get("id", "")), "covered": round(share, 2)})
+    if covered:
+        issues.append(tr("place.covers_buildings", n=len(covered),
+                         list=", ".join(c["id"] for c in covered[:5] if c["id"])))
+
+    placement = placing.Placement(easting=float(shift[0]) if anchor == "model_origin" else float(target[0]),
+                                 northing=float(shift[1]) if anchor == "model_origin" else float(target[1]),
+                                 rotation_deg=round(turn, 4), zero_height=round(dz, 3), source=source,
+                                 height_source=height_source, anchor=anchor,
+                                 name=name or src.stem)
+    placing.write(gis, placement, vertices, faces, shape, src,
+                  {"base_h": round(base_h, 3), "top_h": round(top_h, 3),
+                   "footprint_m2": round(shape.area, 1), "earthworks": works,
+                   "on_plot_share": on_plot, "covers_buildings": covered,
+                   "elements": len(model.elements), "triangles": int(len(faces))})
+
+    data = {"job_id": job_id, "model": src.name, "name": placement.name,
+            "placed_at": [round(placement.easting, 2), round(placement.northing, 2)],
+            "placed_from": source, "rotation_deg": placement.rotation_deg,
+            "zero_height_m": placement.zero_height, "height_from": height_source,
+            "footprint_m2": round(shape.area, 1), "height_above_ground_m": round(top_h - works["ground_median_m"], 2),
+            "base_height_m": round(base_h, 2), **works, "on_plot_share": on_plot,
+            "covers_buildings": covered, "placement_file": _rel(gis / placing.PLACEMENT_FILE), "issues": issues}
+    summary = tr("place.summary", name=placement.name, label=site_meta["label"],
+                 e=round(placement.easting), n=round(placement.northing), turn=round(turn, 1),
+                 area=round(shape.area), height=round(top_h - works["ground_median_m"], 1),
+                 ground=works["ground_median_m"], cut=works["cut_m3"], fill=works["fill_m3"],
+                 placed=tr(f"place.from.{source}"), heights=tr(f"place.height.{height_source}"))
+    for issue in issues:
+        summary += " " + issue
+    return ToolOutput(data, summary)
+
 
 CAD_DIR = "cad"
 
@@ -975,8 +1111,11 @@ def export_site_model(job_id: str | None = None, formats: list[str] | None = Non
         raise ArchiError(tr("export_site.landmarks_need_surface"))
     if site.surface is not None:
         sources = {**sources, "surface": sources.get("surface", services.SOURCES["surface"])}
+    from . import project as placing
+
+    placed = None if joined else placing.read(_gis(job_id))  # a joined grid has no single model on it
     result = cad.export(site, out, label, list(formats or cad.DEFAULT_FORMATS), sources, frame, stored, ortho,
-                        options if site.surface is not None else None)
+                        options if site.surface is not None else None, placed)
     if result["landmarks"] and not joined:
         _mark_landmarks(job_id, result["landmarks"])
     if result["buildings_not_in_scan"]:
@@ -1012,6 +1151,10 @@ def export_site_model(job_id: str | None = None, formats: list[str] | None = Non
         summary += tr("export_site.clipped")
     if result["trees"]:
         summary += tr("export_site.trees", n=result["trees"])
+    # what the numbers rest on, in one line: the architect has to know what is measured and what is guessed
+    summary += tr("export_site.honest", terrain=sources.get("terrain", {}).get("source", "?"),
+                  guessed=result["buildings_guessed_height"], buildings=result["buildings"],
+                  year=(result.get("texture") or {}).get("year", 0))
     for issue in issues:
         summary += " " + issue
     return ToolOutput(data, summary, job_id=job_id)

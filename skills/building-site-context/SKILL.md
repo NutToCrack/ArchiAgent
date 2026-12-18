@@ -5,13 +5,16 @@ description: Builds a project's surroundings in Poland (terrain, buildings, stre
 
 # Building site context
 
-Turn a place in Poland into a terrain model with its buildings and streets (first as quick previews, then, if
-the user wants, as a print), or into a site map with parcels and zoning. Every action is an MCP tool call; this
-skill only decides the order.
+Turn a place in Poland into the surroundings of a project: terrain, buildings, streets, greenery, parcels and
+zoning, from open data. Most of the time the result is **files the architect models and renders in** (IFC, DXF,
+OBJ, 3dm, glb), or **a map to scale**; a printed model is one more thing the same data can become, not the
+default. Every action is an MCP tool call; this skill only decides the order.
 
 ## When to use
-- The user wants to see or print a plot, a terrain, a street or a neighbourhood: "model of the site",
-  "context model", "terrain around parcel 139/1".
+- The user wants the surroundings of a project, to model in, to draw on, to render or to print: "model of the
+  site", "context model", "terrain around parcel 139/1", "the neighbours for my Archicad model".
+- The user has their own building and wants it in its context: "put my model on the plot", "how does it sit in
+  the slope", "wstaw mój budynek na działkę".
 - Requests in any language: Polish "makieta terenu", "model działki z otoczeniem", "zabudowa wokół działki",
   German "Geländemodell", Ukrainian "макет ділянки". Answer in the user's language; site files follow the
   language setting the same way as in printing-architectural-models (see its Language section).
@@ -54,37 +57,20 @@ and the binding text is the plan resolution.
    - "As big as fits": offer `scale_fit.largest_scale_one_tile` and its standard scale.
    - A size: the scale is the longer side of `size_m` × 1000 / the size in mm, rounded up.
    - `scale_fit.largest_scale_allowed` is the biggest model build_site will make (at most `max_tiles` tiles).
-2. **GATE 1.** The user picks the scale. The terrain stays `flat` unless they ask for a relief; mention once
-   that it can be layered (`contour`) or real (`exact`), with the relief at that scale from `at_scales`. Point out:
-   - more than one tile means gluing tiles together (no alignment pins yet);
-   - with a relief asked for, under 2 mm reads as flat: suggest `vertical_exaggeration` 1.5-2;
-   - buildings taller than the bed (`bed_mm` of the printer profile) cannot print at that scale.
-3. Call `archi:build_site` with the chosen options and the printer profile marked `"default": true`
-   in resource `archi://printers` (the user's printer), unless the user names another.
-4. Call `archi:render_preview` with views `["axo", "top"]` (add `"section"` for steep terrain), and
-   `archi:check_printability`. Look at every image before describing it.
-   - Thin spots of a few mm² at sharp building corners or along tile seams are typical for site models; say where
-     they are and let the user decide.
-   - Gaps narrower than the printer can print are filled automatically; the build reports how much.
-   - Bridges and viaducts: the build reports the decks and the piers it placed. Say the piers are Archi's, for
-     printing, not the real supports. If it reports placeholders (bridges with both ends outside the area), say
-     their height is estimated; a bigger area gives them their real ends. A user who wants the bare ground (a
-     terrain study) gets it with `bridges=false`.
-   - The print model is stylised to read well, like a model maker's city model: green areas 0.4 mm up,
-     sidewalks 0.2 mm and carriageways 0.6 mm down, trees as clusters of balls on a trunk at least the target
-     wall thick (so the slicer never drops it). Say so when the user compares it with their design model; the
-     real dimensions are in export_site_model. Trees left out (no room for a crown wider than the trunk, or in a
-     carriageway) are reported. `trees=false` or `greenery=false` turn them off.
-5. **GATE 2.** If the user only wanted to look, stop here: the previews are the result. To print, ask for approval.
-6. Call `archi:export_job`. It writes one 3MF per plate in the job's `02-prep/` folder. Slicing and
-   printing follow printing-architectural-models (Creality Print by hand until the slicer server exists).
+2. **When the user has a model of their own**, call `archi:place_model_on_site` with the job and the IFC. It
+   reads the model's own survey point (`IfcMapConversion`) when there is one; otherwise give `at`
+   ([easting, northing] in EPSG:2180) and `rotation`, or let it put the model in the middle of the plot, which
+   is a guess and is reported as one. Report, in the user's language: where it landed and whether that was read
+   or guessed, how far it stands above the ground around it, the cut and the fill its base would need, how much
+   of the footprint lies on the plot, and which existing buildings it covers.
+   - A building it covers is almost always the one being replaced, and it is still in the site data: offer to
+     delete it from `00-gis/buildings.json` before exporting.
+   - **GATE P.** The user confirms the placement (point, rotation, height) before any export. Say plainly when
+     the point or the height was a guess.
+   - The placed model goes into the CAD and presentation files on its own layer, with the ground under it flat
+     at the building's base. It is not in the printed site model; to print the building, use
+     printing-architectural-models on the building itself.
 
-## Areas bigger than one fetch
-One fetch covers at most 1500 m a side, and one build at most `scale_fit.max_tiles` tiles (the user can raise
-`ARCHI_MAX_SIDE_M` and `ARCHI_MAX_TILES`). For more, fetch a grid of jobs whose `bbox` edges meet, then build every
-job with the same scale, printer, terrain, `contour_interval_m` and `base_mm`, and `datum_h` set to the lowest
-`terrain.min_h` of all the jobs. Then the base, the ground and the contour steps meet flush from job to job.
-Without `datum_h` each job counts heights from its own lowest point, and neighbours don't line up.
 
 ## Site maps
 When the user wants a map rather than a model, or both, call `archi:make_site_map` after step 1 (no
@@ -105,9 +91,14 @@ Look at every preview before describing it. The scale is the largest standard on
 default A3); a scale the user asks for that doesn't fit shows the part around the plot (`cropped`). Say the map is
 an overview from open data, not a map for design purposes (mapa do celów projektowych).
 
-## For Revit, Archicad and other design software
-When the user wants the site to model on, not to print, call `archi:export_site_model` after step 1
-(no build needed). Unlike the print model, nothing is stylised: real heights, no raised green or sunken streets,
+## The usual result: files for design software
+Call `archi:export_site_model` after step 1 (no build needed) — this is what most requests want.
+It writes `site.ifc`, `site.dxf`, `site-plan.dxf`, `site.obj`, `terrain-points.csv` and `site.glb` by default;
+`formats=["3dm"]` adds the Rhino file. **`site.glb`** is the one for Blender, Twinmotion, Enscape, Unreal and web
+viewers: one object per layer, Y up as those programs expect, and with `texture=true` the orthophoto baked into
+the file itself, so nothing has to travel beside it. A model placed in step 2 is on its own layer
+(`PROJECT_BUILDING`), with the ground under it flat at its base; it is left out of `site.ifc`, because the
+architect already has the building and it is the site that goes into their model. Unlike the print model, nothing is stylised: real heights, no raised green or sunken streets,
 trees at their scanned size. It writes the job's `cad/` folder at real size in metres, local origin at the area
 centre in EPSG:2180, true heights. Bridges: each comes with parts on layers of their own (deck, sidewalks, railings, piers, abutments, and by type
 pylons, cables, arch or truss members). Open data does not give the structure type, so every bridge starts as a
@@ -149,6 +140,42 @@ site-plan.dxf, with weights in mm); only those are written. Layer names follow t
 TEREN, JEZDNIE, CHODNIKI, PLACE, DROGI_ROWEROWE, PARKINGI, BUDYNKI_NA_DZIALCE, RZEDNE, ZIELEN_WYSOKA, ...).
 Car parks are only those BDOT10k draws (the bigger ones). Slopes come with the terrain and car parks with the
 roads: for a job fetched before they existed, refetch `layers=["terrain", "roads"]` if the user wants them.
+
+### A printed model of the site
+
+Only when the user wants a physical model. Otherwise stop after the export or the map above.
+
+1. **GATE 1.** The user picks the scale. The terrain stays `flat` unless they ask for a relief; mention once
+   that it can be layered (`contour`) or real (`exact`), with the relief at that scale from `at_scales`. Point out:
+   - more than one tile means gluing tiles together (no alignment pins yet);
+   - with a relief asked for, under 2 mm reads as flat: suggest `vertical_exaggeration` 1.5-2;
+   - buildings taller than the bed (`bed_mm` of the printer profile) cannot print at that scale.
+2. Call `archi:build_site` with the chosen options and the printer profile marked `"default": true`
+   in resource `archi://printers` (the user's printer), unless the user names another.
+3. Call `archi:render_preview` with views `["axo", "top"]` (add `"section"` for steep terrain), and
+   `archi:check_printability`. Look at every image before describing it.
+   - Thin spots of a few mm² at sharp building corners or along tile seams are typical for site models; say where
+     they are and let the user decide.
+   - Gaps narrower than the printer can print are filled automatically; the build reports how much.
+   - Bridges and viaducts: the build reports the decks and the piers it placed. Say the piers are Archi's, for
+     printing, not the real supports. If it reports placeholders (bridges with both ends outside the area), say
+     their height is estimated; a bigger area gives them their real ends. A user who wants the bare ground (a
+     terrain study) gets it with `bridges=false`.
+   - The print model is stylised to read well, like a model maker's city model: green areas 0.4 mm up,
+     sidewalks 0.2 mm and carriageways 0.6 mm down, trees as clusters of balls on a trunk at least the target
+     wall thick (so the slicer never drops it). Say so when the user compares it with their design model; the
+     real dimensions are in export_site_model. Trees left out (no room for a crown wider than the trunk, or in a
+     carriageway) are reported. `trees=false` or `greenery=false` turn them off.
+4. **GATE 2.** If the user only wanted to look, stop here: the previews are the result. To print, ask for approval.
+5. Call `archi:export_job`. It writes one 3MF per plate in the job's `02-prep/` folder. Slicing and
+   printing follow printing-architectural-models (Creality Print by hand until the slicer server exists).
+
+## Areas bigger than one fetch
+One fetch covers at most 1500 m a side, and one build at most `scale_fit.max_tiles` tiles (the user can raise
+`ARCHI_MAX_SIDE_M` and `ARCHI_MAX_TILES`). For more, fetch a grid of jobs whose `bbox` edges meet, then build every
+job with the same scale, printer, terrain, `contour_interval_m` and `base_mm`, and `datum_h` set to the lowest
+`terrain.min_h` of all the jobs. Then the base, the ground and the contour steps meet flush from job to job.
+Without `datum_h` each job counts heights from its own lowest point, and neighbours don't line up.
 
 ## Rules
 - Never fetch without a location the user gave or confirmed.

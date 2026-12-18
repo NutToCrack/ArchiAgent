@@ -69,8 +69,8 @@ from . import geo as grids
 from .build import SiteInput
 from .dxf import Dxf, feature_edges
 
-FORMATS = ("ifc", "dxf", "obj", "csv", "3dm")
-DEFAULT_FORMATS = ("ifc", "dxf", "obj", "csv")  # what an export writes when formats is not given
+FORMATS = ("ifc", "dxf", "obj", "csv", "3dm", "gltf")
+DEFAULT_FORMATS = ("ifc", "dxf", "obj", "csv", "gltf")  # what an export writes when formats is not given
 BUILDING_SINK_M = 0.3  # buildings start a little below the lowest ground under them, so none float
 SMOOTHING_M = 0.7
 DECK_CLEARANCE_M = 1.0  # a bridge whose deck nowhere clears the ground by this much is left to the terrain
@@ -124,7 +124,8 @@ LAYERS_3D = {"terrain": (8, None), "roads": (250, None), "tracks": (8, None), "c
              "green_low": (83, None), "trees": (94, None), "buildings": (7, None), "buildings_estimated": (30, None), "landmarks": (41, None),
              "plot_buildings": (7, None), "bridges": (252, None), "abutments": (253, None), "bridge_sidewalks": (9, None),
              "bridge_railings": (7, None), "piers": (253, None), "pylons": (254, None), "cables": (7, None),
-             "superstructure": (252, None), "lane_lines": (7, 0.13), "crossings": (7, 0.13), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13)}
+             "superstructure": (252, None), "lane_lines": (7, 0.13), "crossings": (7, 0.13), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13),
+             "project": (30, None)}
 LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.35), "tracks": (7, 0.35),
              "kerbs": (7, 0.25), "bridges": (7, 0.25), "sidewalk_edges": (8, 0.18), "squares": (8, 0.18),
              "water": (5, 0.18), "trees": (94, 0.18), "woods": (94, 0.18), "contours_major": (34, 0.18),
@@ -301,7 +302,8 @@ class SiteGeometry:
     """Everything in local metres, ready to write in any format; with a frame, moved into it (see reframe)."""
 
     def __init__(self, site: SiteInput, frame: OutputFrame | None = None, bridge_params: dict[str, Any] | None = None,
-                 texture: dict[str, Any] | None = None, landmarks: dict[str, Any] | None = None):
+                 texture: dict[str, Any] | None = None, landmarks: dict[str, Any] | None = None,
+                 project: dict[str, Any] | None = None):
         self.landmark_options = landmarks or {}  # {"add": [ids], "leave_out": [ids], "shell": [ids]}
         self.surface = (landmark_shapes.Surface(np.asarray(site.surface["es"]), np.asarray(site.surface["ns"]),
                                                 np.asarray(site.surface["heights"]))
@@ -378,7 +380,9 @@ class SiteGeometry:
                   "water": areas(lambda a: a.get("layer") == "water"),
                   "recreation": areas(lambda a: (a.get("layer"), a.get("class")) in RECREATION),
                   "green_medium": levels["medium"], "woods": levels["high"], "green_low": levels["low"]}
-        shapes, taken = {}, Polygon()
+        self.project = self._project(project)
+        pad = self.project["shape"] if self.project else Polygon()
+        shapes, taken = {}, pad  # nothing is drawn under the architect's own building
         for kind in SURFACES:
             s = _straight(local(wanted[kind]))
             if not s.is_empty and not taken.is_empty:
@@ -386,7 +390,7 @@ class SiteGeometry:
             shapes[kind] = s
             taken = taken.union(s) if not s.is_empty else taken
         self.shapes = shapes
-        outlines = [shapes[k] for k in SURFACES]
+        outlines = [shapes[k] for k in SURFACES] + [pad]
         if self.clip is not None:  # what lies outside the clip is one more outline, left out
             outlines.append(box(xs[0] - 2.0, ys[0] - 2.0, xs[-1] + 2.0, ys[-1] + 2.0).difference(self.clip))
         self.terrain_vertices, faces = partition(self.grid_points, tris, (nx - 1) * (ny - 1), (xs, ys), outlines)
@@ -394,6 +398,7 @@ class SiteGeometry:
         self.surfaces = dict(zip(SURFACES, faces[1:1 + len(SURFACES)]))
         self.road_faces = self.surfaces["roads"]
         self._flatten_water()
+        self._flatten_pad(faces[1 + len(SURFACES)])
         self.inside = box(self.xs[0], self.ys[0], self.xs[-1], self.ys[-1])
         if self.clip is not None:
             self.inside = self.inside.intersection(self.clip)
@@ -461,6 +466,10 @@ class SiteGeometry:
             t["ground"] -= dz
             t["crown"] = (xy(t["crown"][0]), t["crown"][1])
             t["trunk"] = (xy(t["trunk"][0]), t["trunk"][1])
+        if self.project is not None:
+            self.project["vertices"] = xy(self.project["vertices"])
+            self.project["shape"] = shape(self.project["shape"])
+            self.project["base"] -= dz
         self.parcel_lines = [xy(line) for line in self.parcel_lines]
         self.lane_lines = [xy(line) for line in self.lane_lines]
         self.crossing_rings = [xy(ring) for ring in self.crossing_rings]
@@ -540,6 +549,39 @@ class SiteGeometry:
         if extra:
             self.terrain_vertices = np.vstack([verts, *extra])
             self.surfaces["water"] = out
+
+    def _project(self, project: dict[str, Any] | None) -> dict[str, Any] | None:
+        """The architect's own model in local metres, with its plan outline (site/project.py wrote both)."""
+        if project is None:
+            return None
+        verts = np.asarray(project["vertices"], dtype=np.float64).copy()
+        verts[:, 0] -= self.E0
+        verts[:, 1] -= self.N0
+        rings = [Polygon(self.local(np.asarray(r))) for r in project["footprint"] if len(r) >= 4]
+        shape = shapely.make_valid(shapely.union_all(rings)) if rings else Polygon()
+        return {"vertices": verts, "faces": np.asarray(project["faces"]), "shape": shape,
+                "name": project.get("name", "project"), "base": float(project.get("base_h", 0.0))}
+
+    def _flatten_pad(self, faces: np.ndarray) -> None:
+        """The ground under the architect's building, flat at the building's own base height.
+
+        Built like the water: the triangles inside the footprint get vertices of their own, so the terrain just
+        outside keeps its real height and the outline is a hard edge — the face of the cut, which is what an
+        excavation looks like. Where the building sits above the ground, the same edge is the fill. The volumes
+        are in the placement's report; here it is only the shape.
+        """
+        if self.project is None or not len(faces):
+            return
+        verts = self.terrain_vertices
+        used = np.unique(faces)
+        copy = verts[used].copy()
+        copy[:, 2] = self.project["base"]
+        lookup = np.full(len(verts), -1, dtype=np.int64)
+        lookup[used] = len(verts) + np.arange(len(used))
+        self.terrain_vertices = np.vstack([verts, copy])
+        self.terrain_faces = np.vstack([self.terrain_faces, lookup[faces]])
+        inside = shapely.contains_xy(self.project["shape"], self.grid_points[:, 0], self.grid_points[:, 1])
+        self.grid_points[inside, 2] = self.project["base"]
 
     def local(self, pts: np.ndarray) -> np.ndarray:
         pts = np.asarray(pts, dtype=np.float64)
@@ -1232,6 +1274,8 @@ def write_dxf(geo: SiteGeometry, path: Path) -> None:
                 d.mesh(name(kind), a["vertices"], a["faces"])
     for b in geo.buildings:
         d.mesh(name(building_kind(b)), b["vertices"], b["faces"])
+    if geo.project is not None:
+        d.mesh(name("project"), geo.project["vertices"], geo.project["faces"])
     for t in geo.trees:
         for v, fc in (t["trunk"], t["crown"]):
             d.mesh(name("trees"), v, fc, feature_edges(v, fc, 30.0))
@@ -1289,7 +1333,8 @@ OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks":
                "bridge_railings": "0.30 0.30 0.32", "piers": "0.55 0.55 0.57", "pylons": "0.80 0.80 0.82",
                "cables": "0.20 0.20 0.22", "superstructure": "0.60 0.60 0.62",
                "buildings": "0.92 0.91 0.88", "buildings_estimated": "0.94 0.84 0.69", "landmarks": "0.86 0.74 0.55", "plot_buildings": "0.95 0.86 0.78", "plot": "0.85 0.20 0.20",
-               "lane_lines": "1.0 1.0 1.0", "crossings": "1.0 1.0 1.0", "parcels": "0.45 0.45 0.45", "study_area": "0.45 0.45 0.45"}
+               "lane_lines": "1.0 1.0 1.0", "crossings": "1.0 1.0 1.0", "parcels": "0.45 0.45 0.45", "study_area": "0.45 0.45 0.45",
+               "project": "0.90 0.55 0.30"}
 
 
 def write_obj(geo: SiteGeometry, path: Path) -> None:
@@ -1342,6 +1387,8 @@ def write_obj(geo: SiteGeometry, path: Path) -> None:
     for i, b in enumerate(geo.buildings):
         kind = building_kind(b)
         block(f"{_OBJ_BUILDING[kind]}_{i + 1}", kind, b["vertices"], b["faces"])
+    if geo.project is not None:
+        block(geo.project["name"], "project", geo.project["vertices"], geo.project["faces"])
     for i, t in enumerate(geo.trees):
         block(f"tree_{i + 1}", "trees", *_tree_mesh(t))
     for i, line in enumerate(geo.parcel_lines):
@@ -1392,6 +1439,8 @@ def model_layers(geo: SiteGeometry) -> list[str]:
     used |= {building_kind(b) for b in geo.buildings}
     used |= {"abutments" for b in geo.bridges if b["abutments"]}
     used |= {k for b in geo.bridges for k in bridge_detail.KINDS if b["parts"][k]}
+    if geo.project is not None:
+        used.add("project")
     used |= {k for k, items in (("bridges", geo.bridges), ("trees", geo.trees), ("plot", geo.parcel_lines),
                                 ("lane_lines", geo.lane_lines), ("crossings", geo.crossing_rings),
                                 ("parcels", geo.land_lines)) if items}
@@ -1400,12 +1449,13 @@ def model_layers(geo: SiteGeometry) -> list[str]:
 
 def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sources: dict[str, Any],
            frame: OutputFrame | None = None, bridge_params: dict[str, Any] | None = None,
-           texture: dict[str, Any] | None = None, landmarks: dict[str, Any] | None = None) -> dict[str, Any]:
+           texture: dict[str, Any] | None = None, landmarks: dict[str, Any] | None = None,
+           project: dict[str, Any] | None = None) -> dict[str, Any]:
     bad = [x for x in formats if x not in FORMATS]
     if bad:
         raise ArchiError(f"Unknown format(s) {', '.join(bad)}. Use any of: {', '.join(FORMATS)}.")
     out_dir.mkdir(parents=True, exist_ok=True)
-    geo = SiteGeometry(site, frame, bridge_params, texture, landmarks)
+    geo = SiteGeometry(site, frame, bridge_params, texture, landmarks, project)
     files, counts = [], {}
     if texture and ("obj" in formats or "3dm" in formats):
         shutil.copyfile(texture["path"], out_dir / ORTHOPHOTO_NAME)
@@ -1423,6 +1473,10 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
     if "csv" in formats:
         write_csv(geo, out_dir / "terrain-points.csv")
         files.append("terrain-points.csv")
+    if "gltf" in formats:
+        from . import gltf
+        gltf.write(geo, out_dir / "site.glb", label, OBJ_COLOURS, _tree_mesh, building_kind, bridge_detail.KINDS)
+        files.append("site.glb")
     rhino_stats = None
     if "3dm" in formats:
         from . import rhino
@@ -1453,7 +1507,9 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
         "green_triangles": int(sum(len(geo.surfaces[k]) for k in ("green_medium", "woods", "green_low"))),
         "bridge_decks": len(geo.bridges),
         "buildings": len(geo.buildings),
+        **({"project": geo.project["name"]} if geo.project is not None else {}),
         "buildings_on_plot": sum(b["on_plot"] for b in geo.buildings),
+        "buildings_guessed_height": sum(building_kind(b) == "buildings_estimated" for b in geo.buildings),
         "buildings_lod2_roofs": sum(b["roof"] == "lod2" for b in geo.buildings),
         "landmarks": [{"id": lm.id, "reason": lm.reason, "shape_source": lm.shape_source,
                        "height_check_m": lm.height_check_m, "approximate": lm.approximate, "spires": lm.spires,
