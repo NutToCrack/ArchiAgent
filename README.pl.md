@@ -27,7 +27,7 @@ specyfikacji, praca nad kodem) są w angielskim [README.md](README.md).
 | Przeglądarka Archi (wyniki w czacie) | Działa w aplikacji desktopowej Claude; od 0.5.1 nie potrzebuje wywołań do serwera, sprawdzona z atrapą aplikacji, która ich odmawia tak jak aplikacja |
 | Projekty (`/archi:project`) | Działa: projekt wiąże teren, model i wydruk, a strona projektu otwiera się z aplikacji ustawień |
 | Biblioteka elementów otoczenia | Działa: własne siatki w prawdziwej skali, wstawiane na teren. Archi nie dostarcza żadnych modeli |
-| Serwer MCP `archi-slicer` | Jeszcze nie ma. Do tego czasu pliki płyt druku kroi się we własnym slicerze |
+| Serwer MCP `archi-slicer`: kroi w twoim slicerze, przygotowuje części pod żywicę | Pięć slicerów sterowanych bez okna; sprawdzone tutaj na silniku Cury (Creality Slicer 4.8.2). Archi nie pisze profili druku: PrusaSlicer i Cura potrzebują twojego |
 | Serwer MCP `archi-printer` | Jeszcze nie ma. Do tego czasu ustawienia drukarki w pluginie nie są używane |
 
 Jeszcze niesprawdzone: dane terenowe względem Geoportalu dla prawdziwej działki, prawdziwe eksporty z

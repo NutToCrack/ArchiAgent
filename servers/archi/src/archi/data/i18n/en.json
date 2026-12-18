@@ -412,5 +412,17 @@
   "image.scale_given": "{sheet}: nothing on the sheet states a scale, so the one you gave is used as given.",
   "image.no_scale": "{sheet}: no scale at all — not on the sheet, not from its dimensions, and none given. It is read as real-size geometry, which is right for a CAD export and wrong for a scan.",
   "image.sketch": "Massing from the sketch of {name}: {blocks} blocks, up to {storeys} storeys, {x:.1f} x {y:.1f} m.",
-  "image.concept": "This is a concept: a sketch carries no dimensions, so everything follows from the one length you gave. It is not a model of anything that exists."
+  "image.concept": "This is a concept: a sketch carries no dimensions, so everything follows from the one length you gave. It is not a model of anything that exists.",
+  "slicer.found": {"one": "Found {n} slicer Archi can drive: {names}.", "other": "Found {n} slicers Archi can drive: {names}."},
+  "slicer.none": "No slicer Archi can drive is installed. The plate files are plain 3MF, so any slicer opens them by hand.",
+  "slicer.silent": "{name} is at {path} but does not answer its own command line, so Archi cannot drive it. Slice in the program instead.",
+  "slicer.needs_config": "{name} slices nothing without a profile: give config, {kind}. Archi does not invent print profiles — yours is tuned for your machine and your filament.",
+  "slicer.sliced": {"one": "Sliced {n} plate in {name}. Print time by its own estimate: {time}.", "other": "Sliced {n} plates in {name}. Print time by their own estimate: {time}."},
+  "slicer.no_estimate": "not stated in the G-code",
+  "slicer.failed": "{plate} did not slice in {name} (exit {code}): {detail}",
+  "slicer.resin_route": "{name} is a resin printer, and resin slicers have no command line Archi can drive. Use prepare_resin: it tilts, hollows and drains the parts and lists what to set in Chitubox or Lychee.",
+  "slicer.fdm_route": "{name} prints filament, where the slicer's own infill does what hollowing does for resin. Use slice_plates.",
+  "slicer.part_open": "{part} is not a closed solid, so it cannot be hollowed. Run check_printability on it first.",
+  "slicer.resin_ready": {"one": "Prepared {n} part for resin: tilted {tilt:.0f}°, a {wall:.1f} mm wall, drain holes at the low points. {volume:.0f} cm³ of resin.", "other": "Prepared {n} parts for resin: tilted {tilt:.0f}°, a {wall:.1f} mm wall, drain holes at the low points. {volume:.0f} cm³ of resin."},
+  "slicer.resin_title": "Resin settings for {name}"
 }

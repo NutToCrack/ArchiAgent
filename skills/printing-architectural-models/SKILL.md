@@ -41,9 +41,9 @@ Terrain, plot and neighbourhood models built from public map data: use building-
   [references/print-rules.md](references/print-rules.md).
   - `technology` says what the machine is. `"fdm"` is filament; `"sla"` is resin, where the checks read
     differently: a narrow gap holds resin that will not drain instead of fusing, a downward face is normal
-    because the part prints tilted on supports, and a part over 20 cm³ is reported as solid, to be hollowed in
-    the slicer with two drain holes at its lowest point. Say which of the two the user is printing on when the
-    advice depends on it.
+    because the part prints tilted on supports, and a part over 20 cm³ is reported as solid, which
+    `archi-slicer:prepare_resin` hollows and drains at step 7. Say which of the two the user is printing on
+    when the advice depends on it.
 - Storeys to print, removable floors (`split_by_storey`), base or no base (`base_mm`, default 3).
 
 ## Steps
@@ -70,13 +70,23 @@ Terrain, plot and neighbourhood models built from public map data: use building-
    A `fail` part is not ready: propose a fix (thicken, drop the element, a bigger model such as 1:100 instead
    of 1:200) and go back to step 4.
 6. Call `archi:export_job`. It writes one 3MF per plate in the job's `02-prep/` folder.
-7. Slicing and printing:
-   - If the `archi-slicer` server is connected, call `archi-slicer:slice_job` and report print time and filament.
-     Then **GATE 3**: ask "Start the print on <printer>?" Only after an explicit yes in this conversation call
-     `archi-printer:upload_job`, then `archi-printer:start_print`.
-   - If it is not connected (v1 today), tell the user to slice the plate files in their own slicer and send the
-     print from there: OrcaSlicer, Creality Print, PrusaSlicer or Bambu Studio for filament; Chitubox or Lychee
-     for resin, where they also hollow the parts and add the drain holes and supports.
+7. Slicing, on filament:
+   - Call `archi-slicer:find_slicers`. It lists what is installed here and what each one needs.
+   - Call `archi-slicer:slice_plates` with that slicer and, for PrusaSlicer or the Cura engine, `config`: the
+     user's own exported profile. Ask for it; never invent one, and never substitute another profile, because
+     theirs is tuned to their machine, their filament and their room. OrcaSlicer, Creality Print and Bambu
+     Studio can slice without one.
+   - Report the print time and filament as the slicer's own estimate, not Archi's, and give the G-code paths.
+   - No slicer answered: the plate files are plain 3MF, so say which slicers open them and let the user slice
+     by hand.
+7a. Resin instead: `archi-slicer:prepare_resin`. Chitubox and Lychee cannot be driven from outside, so this
+   tilts the parts, hollows them to a stated wall and cuts drain holes at the low points *after* the tilt.
+   Report the resin saved, then give the settings it returns as what to enter in the resin slicer — with
+   hollowing switched off there, because the part already is hollow — and say that supports and slicing happen
+   in that program.
+8. Printing: **GATE 3.** Ask "Start the print on <printer>?" Sending a print to a machine the user is not
+   standing at is not available yet, so until it is, say that they send the file from their own slicer or the
+   printer's screen.
 
 ## Rules
 - Never edit or overwrite the source model. The tools only read it.

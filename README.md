@@ -25,7 +25,7 @@ geometry from drawings, sketches and photos, then printing on any printer rather
 | Projects (`/archi:project`) | Works: a project ties a site, a model and a print together, with a glance page the settings app opens |
 | Asset library | Works: your own meshes at real size, instanced on a site. Archi ships no assets |
 | Printer profiles | 12 built in: 9 filament, 3 resin. Bed sizes from the makers' figures, none calibrated; add your own in the settings app |
-| MCP server `archi-slicer` | Not built. Until then, slice the plate files in your own slicer |
+| MCP server `archi-slicer`: slices in your slicer, prepares resin parts | Five slicers driven headless; verified here with the Cura engine (Creality Slicer 4.8.2). Archi writes no print profile: PrusaSlicer and Cura need yours |
 | MCP server `archi-printer` | Not built. Printer settings in the plugin are unused until then |
 | Post-print feedback loop | Not built |
 
@@ -354,8 +354,10 @@ shows the viewer.
    can be any from 1:20 to 1:5000, or left to Archi: "as big as fits on my printer" picks the largest scale at
    which every part fits the bed, and "about 30 cm long" picks the scale for that size. Each plan also offers
    the nearest standard scale.
-3. Claude stops three times: after the plan (scale and fixes), after the previews (the prepared parts), and,
-   once the slicer and printer servers exist, before the print starts.
+3. Claude stops twice: after the plan (scale and fixes) and after the previews (the prepared parts). Then it
+   slices the plates in a slicer you have installed, with your own print profile, and gives you the G-code and
+   the slicer's own time and filament estimate. Starting the print on the machine comes with the printer
+   server, which doesn't exist yet.
 
 ## Tutorial
 
@@ -511,6 +513,17 @@ Approved. Export the plates.
 
 `export_job` writes the plate files into `02-prep/`.
 
+**6. Slice them.**
+
+```text
+Slice them in my slicer.
+```
+
+`find_slicers` says what is installed, `slice_plates` runs it and writes the G-code into `03-slice/` with the
+slicer's own print time. PrusaSlicer and the Cura engine need your exported profile, so give its path; Archi
+writes none. On a resin printer `prepare_resin` tilts, hollows and drains the parts into `03-resin/` instead,
+and lists what to set in Chitubox or Lychee.
+
 ## Languages
 
 - **Conversation:** any language. Claude answers in the language you write in, and the skills recognise
@@ -541,6 +554,8 @@ Approved. Export the plates.
     │   ├── printability.json
     │   ├── report.md       the job report (also resource archi://jobs/<job_id>/report)
     │   └── previews/       axo.png, top.png, section.png, thickness-map.png, …
+    ├── 03-slice/           G-code per plate from your own slicer, and slice.json with its estimates
+    ├── 03-resin/           resin printers instead: tilted, hollowed, drained parts and resin.md
     └── log.jsonl           one line per tool call
 ```
 
@@ -572,12 +587,21 @@ In the `archi-image` server:
 | `build_model` | Builds the building the sheets describe, with the storeys and heights the architect confirmed: IFC with walls as walls, DXF, OBJ, and a report of every guess | new files only |
 | `read_sketch` | Turns a freehand sketch into massing blocks, scaled by one length you give; a number written in a block is its storeys | new files only |
 
+In the `archi-slicer` server:
+
+| Tool | What it does | Hints |
+|---|---|---|
+| `find_slicers` | Finds the slicers installed here that Archi can drive, and says what configuration each one needs | reads only |
+| `slice_plates` | Slices a job's plates in your slicer with your profile; reports the slicer's own print time and filament | new files only |
+| `prepare_resin` | Tilts, hollows and drains the parts for a resin printer, and lists what to set in Chitubox or Lychee | new files only |
+
 Resources: `archi://printers` (built-in profiles plus the user's own from `printers.json` in the jobs folder;
 the user's printer is marked `"default": true`), `archi://scales` (defaults per scale), `archi://settings`
 (language of the files, printer, jobs folder), `archi://jobs/{job_id}/report`, `archi://assets`
 (the asset library: id, category, real size in metres, triangles, whether it is printable, where it came
 from), `archi://projects` (the architect's projects: name, the site job and model recorded on each, limits,
-notes, when it last changed).
+notes, when it last changed), `archi://slicers` (every slicer Archi knows how to drive and what each family
+needs).
 
 Limits, set in the server's environment: `ARCHI_MAX_IFC_MB` (300), `ARCHI_MAX_TRIANGLES` (3,000,000, also the
 most building triangles `build_site` joins onto the terrain), `ARCHI_MAX_SECONDS` (900), `ARCHI_MAX_TILES` (36
@@ -592,7 +616,11 @@ instead, as before 0.5.2.
 ## Decisions that differ from the spec
 
 - `export_job` writes one 3MF per plate instead of a single `parts.3mf`. A plain 3MF has no plates, and
-  OrcaSlicer's multi-plate project format can't be checked until `archi-slicer` exists.
+  OrcaSlicer's multi-plate project format is undocumented; one file per plate slices in every slicer, which is
+  what `archi-slicer` then does.
+- `archi-slicer` ships no print profile and writes none. The plan called for pinned per-slicer settings; a
+  profile belongs to a machine, a filament and a room, so PrusaSlicer and the Cura engine take the user's own
+  and refuse without it.
 - An `inbox/` folder takes fresh exports; `prepare_model` copies the export into `<job_id>/01-export/`.
 - `drop_classes` defaults per scale (resource `archi://scales`). Windows and doors are dropped at every scale,
   so openings print open.
@@ -620,7 +648,7 @@ instead, as before 0.5.2.
   the interface as JSON (more output tokens); the viewer is a fixed page the server ships.
 - The MCP server is declared in `plugin.json`, not in a root `.mcp.json`. Claude Code would also read a root
   `.mcp.json` as this repo's own project config, where `${CLAUDE_PLUGIN_ROOT}` isn't set and the server fails
-  to start. It lists `archi` and `archi-image`; the slicer and printer servers don't exist yet.
+  to start. It lists `archi`, `archi-image` and `archi-slicer`; the printer server doesn't exist yet.
 
 ## Development
 
@@ -630,8 +658,9 @@ servers/archi/.venv/Scripts/python -m pip install -e servers/archi pytest   # bi
 servers/archi/.venv/Scripts/python -m pytest
 ```
 
-`archi-image` needs no venv of its own for the tests: `pytest.ini` puts its source folder on the path and it
-uses the same libraries as `archi`. The raster route (ArchiVectorizer and torch) is not installed, so the tests
+`archi-image` and `archi-slicer` need no venv of their own for the tests: `pytest.ini` puts their source
+folders on the path and they use the same libraries as `archi`. The slicing tests drive a stand-in slicer
+script, not a real one, so they pass on a machine with no slicer installed. The raster route (ArchiVectorizer and torch) is not installed, so the tests
 cover everything but the tracing itself — `pip install -e "servers/archi-image[scans]"` adds it, about 2 GB.
 
 The tests build three IFC4 reference models (a one-storey house, a four-storey building, ten massing blocks)

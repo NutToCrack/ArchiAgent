@@ -1,0 +1,28 @@
+[project]
+name = "archi-slicer"
+version = "0.9.7"
+description = "MCP server that slices Archi's plate files in the slicer the user already has, and prepares resin parts"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "mcp>=2.3,<3",
+    # the job folder, the printer profiles, the language catalogs and the geometry all come from the print
+    # server, as a library
+    "archi",
+]
+
+[project.scripts]
+archi-slicer = "archi_slicer.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/archi_slicer"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }, { file = "src/**/*.json" }]
+
+[tool.uv.sources]
+archi = { path = "../archi" }

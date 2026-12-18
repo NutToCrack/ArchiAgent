@@ -160,8 +160,20 @@ runs headless on two slicers, and the resin path's report lists hollowing, drain
 **R3a done 18 Dec 2026** (0.9.2): the `technology` field, resin checks (gaps that will not drain, downward
 faces measured but not warned about, solid parts over 20 cm³ reported with a shell thickness and drain holes),
 and a 12-profile catalogue, 3 of them resin. The bed sizes are the makers' published figures, not measured, and
-every profile stays `calibrated: false`. R3b (slicer adapters) and R3c (printer adapters, print pack) are the
-rest of the "done when" and are still ahead.
+every profile stays `calibrated: false`.
+
+**R3b done 18 Dec 2026** (0.9.7): the third server, `archi-slicer`. Five slicers in three command-line
+families (OrcaSlicer, Creality Print, Bambu Studio, PrusaSlicer, the Cura engine), each found by its own
+install path and asked for its version, so one that will not answer is reported as undrivable instead of being
+tried and failing. `slice_plates` runs the user's slicer on the job's plates and reports the slicer's own time
+and filament, read out of the G-code it wrote. **Archi writes no print profile**, which is a deviation worth
+naming: the plan said "per-slicer flags, pinned versions", and the pinning turned out to be the wrong idea —
+a profile is tuned to a machine, a filament and a room, so PrusaSlicer and Cura are given the architect's own
+and refuse without it rather than being handed a guess. Verified on this machine against Creality Slicer
+4.8.2's `CuraEngine.exe`: a real headless slice wrote 112 kB of G-code and its own estimate. The resin route is
+`prepare_resin`: tilt, a Minkowski hollow to a stated wall, drain holes cut at the low points *after* the tilt,
+and the settings to enter in Chitubox or Lychee, which have no command line. R3c (printer adapters, print pack)
+is the rest of the "done when" and is still ahead.
 
 ## R4. Geometry from images · L
 
@@ -288,7 +300,7 @@ architect has.
 | ~~R4c~~ | ~~Sketch route~~ | S | done |
 | ~~R5~~ | ~~Asset library~~ | M | done, less library trees |
 | ~~R6~~ | ~~Projects, glance, commands~~ | M | done |
-| R3b | Slicer adapters | M | R3a |
+| ~~R3b~~ | ~~Slicer adapters, resin route~~ | M | done, Cura verified here |
 | R3c | Printer adapters, print pack | M | R3b |
 
 R2 (coverage beyond Poland) is deferred and sits outside this order.

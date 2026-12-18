@@ -1,7 +1,7 @@
 {
   "name": "archi",
   "displayName": "Archi",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "description": "An architect's helper: a project's surroundings from open data, models from drawings and photos, and output as CAD, maps or a print",
   "author": { "name": "Karol Orzechowski" },
   "mcpServers": {
@@ -19,6 +19,15 @@
       "args": ["--python", "3.12", "--from", "${CLAUDE_PLUGIN_ROOT}/servers/archi-image", "archi-image"],
       "env": {
         "ARCHI_HOME": "${user_config.jobs_dir}",
+        "ARCHI_LANGUAGE": "${user_config.language}"
+      }
+    },
+    "archi-slicer": {
+      "command": "uvx",
+      "args": ["--python", "3.12", "--from", "${CLAUDE_PLUGIN_ROOT}/servers/archi-slicer", "archi-slicer"],
+      "env": {
+        "ARCHI_HOME": "${user_config.jobs_dir}",
+        "ARCHI_PRINTER": "${user_config.printer}",
         "ARCHI_LANGUAGE": "${user_config.language}"
       }
     }

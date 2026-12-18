@@ -423,5 +423,17 @@
   "image.scale_given": "{sheet}: na arkuszu nie ma skali, więc przyjęto podaną.",
   "image.no_scale": "{sheet}: brak skali — nie ma jej na arkuszu, nie wynika z wymiarów i nie została podana. Rysunek czytany jest jako geometria w prawdziwej skali, co jest słuszne dla eksportu z CAD-a i błędne dla skanu.",
   "image.sketch": "Bryły ze szkicu ({name}): {blocks} brył, do {storeys} kondygnacji, {x:.1f} x {y:.1f} m.",
-  "image.concept": "To koncepcja: szkic nie ma wymiarów, więc wszystko wynika z jednej długości, którą podałeś. To nie jest model czegoś, co istnieje."
+  "image.concept": "To koncepcja: szkic nie ma wymiarów, więc wszystko wynika z jednej długości, którą podałeś. To nie jest model czegoś, co istnieje.",
+  "slicer.found": {"one": "Znaleziono {n} slicer, którym Archi umie sterować: {names}.", "few": "Znaleziono {n} slicery, którymi Archi umie sterować: {names}.", "many": "Znaleziono {n} slicerów, którymi Archi umie sterować: {names}."},
+  "slicer.none": "Nie ma zainstalowanego slicera, którym Archi umie sterować. Pliki płyt to zwykły 3MF, więc otworzy je każdy slicer.",
+  "slicer.silent": "{name} jest w {path}, ale nie odpowiada na własną linię poleceń, więc Archi nim nie pokieruje. Potnij w programie.",
+  "slicer.needs_config": "{name} nic nie potnie bez profilu: podaj config, {kind}. Archi nie wymyśla profili druku — twój jest dostrojony do twojej maszyny i filamentu.",
+  "slicer.sliced": {"one": "Pocięto {n} płytę w {name}. Czas druku wg jego własnej wyceny: {time}.", "few": "Pocięto {n} płyty w {name}. Czas druku wg jego własnej wyceny: {time}.", "many": "Pocięto {n} płyt w {name}. Czas druku wg jego własnej wyceny: {time}."},
+  "slicer.no_estimate": "nie podany w G-code",
+  "slicer.failed": "{plate} nie dało się pociąć w {name} (kod {code}): {detail}",
+  "slicer.resin_route": "{name} to drukarka żywiczna, a slicery do żywicy nie mają linii poleceń, którą Archi mogłoby sterować. Użyj prepare_resin: pochyli, wydrąży i zrobi otwory spustowe, a potem wypisze, co ustawić w Chituboksie albo Lychee.",
+  "slicer.fdm_route": "{name} drukuje z filamentu, gdzie wypełnienie slicera robi to, co dla żywicy drążenie. Użyj slice_plates.",
+  "slicer.part_open": "{part} nie jest zamkniętą bryłą, więc nie da się go wydrążyć. Najpierw sprawdź go przez check_printability.",
+  "slicer.resin_ready": {"one": "Przygotowano {n} część do żywicy: pochylenie {tilt:.0f}°, ścianka {wall:.1f} mm, otwory spustowe w najniższych punktach. {volume:.0f} cm³ żywicy.", "few": "Przygotowano {n} części do żywicy: pochylenie {tilt:.0f}°, ścianka {wall:.1f} mm, otwory spustowe w najniższych punktach. {volume:.0f} cm³ żywicy.", "many": "Przygotowano {n} części do żywicy: pochylenie {tilt:.0f}°, ścianka {wall:.1f} mm, otwory spustowe w najniższych punktach. {volume:.0f} cm³ żywicy."},
+  "slicer.resin_title": "Ustawienia żywicy dla {name}"
 }

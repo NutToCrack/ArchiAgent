@@ -77,14 +77,15 @@ def test_skill_names_only_existing_tools(skill):
 
     from archi.server import mcp  # noqa: F401  (import registers the tools)
     from archi_image.server import mcp as image_mcp
+    from archi_slicer.server import mcp as slicer_mcp
 
-    names = {t.name for t in anyio.run(mcp.list_tools)}
-    image_names = {t.name for t in anyio.run(image_mcp.list_tools)}
     text = (skill / "SKILL.md").read_text(encoding="utf-8")
     used = set(re.findall(r"(?<!/)\barchi:([a-z_]+)", text))
-    used_image = set(re.findall(r"(?<!/)\barchi-image:([a-z_]+)", text))
-    assert used and used <= names, used - names
-    assert used_image <= image_names, used_image - image_names
+    assert used and used <= {t.name for t in anyio.run(mcp.list_tools)}
+    for server, server_mcp in (("archi-image", image_mcp), ("archi-slicer", slicer_mcp)):
+        names = {t.name for t in anyio.run(server_mcp.list_tools)}
+        named = set(re.findall(rf"(?<!/)\b{server}:([a-z_]+)", text))
+        assert named <= names, named - names
 
 
 def test_update_command_present():

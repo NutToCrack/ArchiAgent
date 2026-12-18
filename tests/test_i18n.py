@@ -12,8 +12,9 @@ from fixtures.make_models import build_house
 
 PKG = Path(i18n.__file__).parent
 # the image server keeps its messages in the same catalogs, so its calls are checked the same way
-IMAGE_PKG = PKG.parents[2] / "archi-image" / "src" / "archi_image"
-PACKAGES = [PKG] + ([IMAGE_PKG] if IMAGE_PKG.is_dir() else [])
+OTHER_PKGS = [PKG.parents[2] / "archi-image" / "src" / "archi_image",
+              PKG.parents[2] / "archi-slicer" / "src" / "archi_slicer"]
+PACKAGES = [PKG] + [p for p in OTHER_PKGS if p.is_dir()]
 CATALOGS = {lang: i18n.catalog(lang) for lang in i18n.available()}
 PLURAL_FORMS = {"en": {"one", "other"}, "pl": {"one", "few", "many"}}
 

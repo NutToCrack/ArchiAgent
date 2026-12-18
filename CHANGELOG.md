@@ -3,6 +3,29 @@
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
 `servers/archi/pyproject.toml`; to get a new one, run `/archi:update`.
 
+## 0.9.7 (2026-12-18)
+
+Slicing in the slicer you already have, and resin parts prepared for the one that cannot be driven.
+
+- Adds the third server, **`archi-slicer`**. `find_slicers` looks where each program actually installs and asks
+  it for its version, so a slicer that will not answer its own command line is reported as undrivable rather
+  than tried and failed later. Five are known, in three command-line families: OrcaSlicer, Creality Print and
+  Bambu Studio (Orca), PrusaSlicer, and the Cura engine.
+- Adds **`slice_plates`**: runs your slicer on the job's plates and writes one G-code per plate into
+  `03-slice/`, with the print time and filament as **the slicer's own estimate**, read back out of the file it
+  wrote. The slicer knows your machine's acceleration; Archi does not, and does not pretend to.
+- **Archi writes no print profile.** Yours is tuned to your machine, your filament and your room, so
+  PrusaSlicer and the Cura engine are given your own exported profile and refuse without one instead of
+  guessing. The Orca family can slice a 3MF that already carries its settings.
+- Adds **`prepare_resin`** for resin printers, whose slicers have no command line at all: it tilts the parts
+  off the plate, hollows them to a wall you state, and cuts the drain holes at the low points *after* the tilt,
+  where the resin actually collects. It reports the resin saved and lists what to set in Chitubox or Lychee —
+  with their hollowing switched off, because the part already is hollow. Exposure and lift speed depend on the
+  resin and the room, so they are listed as settings to enter, not guessed.
+- The two routes point at each other: a resin profile is turned away from `slice_plates`, and a filament one
+  from `prepare_resin`, each with the reason and the other tool's name.
+- Nothing here talks to a printer. The files are the result.
+
 ## 0.9.6 (2026-12-18)
 
 Massing from a freehand sketch.
