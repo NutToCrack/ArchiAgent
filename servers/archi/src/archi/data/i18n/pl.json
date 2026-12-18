@@ -375,5 +375,7 @@
   "place.height.ground_median": "posadowiony w zboczu, na medianie terenu pod obrysem",
   "dxf.project": "BUDYNEK_PROJEKTOWANY",
   "export_site.honest": " Teren: {terrain}; wysokości {guessed} z {buildings} budynków są szacowane.",
-  "place.not_printed": "Model wstawiony na tym terenie jest w plikach CAD i prezentacyjnych, a nie w tym wydruku: żeby go wydrukować, uruchom prepare_model na samym budynku."
+  "place.not_printed": "Model wstawiony na tym terenie jest w plikach CAD i prezentacyjnych, a nie w tym wydruku: żeby go wydrukować, uruchom prepare_model na samym budynku.",
+  "check.gap_resin": "{area:g} mm2 powierzchni jest bliżej niż {gap:g} mm: z tak wąskiej szczeliny żywica nie spłynie i zasnuje ją przy utwardzaniu.",
+  "check.resin_solid": "Część jest pełna, {volume:g} cm3 żywicy. Wydrąż ją w slicerze do około {wall:g} mm i zrób dwa otwory spustowe w najniższym miejscu, inaczej skurczy się, wypaczy i oderwie od podpór."
 }

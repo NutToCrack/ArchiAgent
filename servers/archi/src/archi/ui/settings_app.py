@@ -84,20 +84,24 @@ def _printers_file() -> tuple[Path, dict[str, Any]]:
 
 
 def save_printer(body: dict[str, Any]) -> dict[str, Any]:
-    """Add or change one of the user's own printers: a name, the bed in mm and the nozzle."""
+    """Add or change one of the user's own printers: a name, the bed in mm, and the nozzle (filament) or the
+    screen's pixel (resin)."""
     name = str(body.get("name", "")).strip()
+    technology = str(body.get("technology") or "fdm").strip()
+    key = "pixel_mm" if technology == "sla" else "nozzle_mm"
     try:
         bed = [float(body["bed_mm"][k]) for k in range(3)]
-        nozzle = float(body["nozzle_mm"])
+        size = float(body[key])
     except (KeyError, IndexError, TypeError, ValueError) as exc:
-        raise ArchiError("A printer needs a name, the bed as three sizes in mm and the nozzle in mm.") from exc
+        raise ArchiError("A printer needs a name, the bed as three sizes in mm, and the nozzle in mm "
+                         "(or the screen's pixel in mm for a resin printer).") from exc
     bed = [int(v) if v == int(v) else v for v in bed]
-    nozzle = int(nozzle) if nozzle == int(nozzle) else nozzle
+    size = int(size) if size == int(size) else size
     pid = str(body.get("id") or "").strip() or _slug(name)
     if pid in config._load_json("printers.json"):
         raise ArchiError(f"'{pid}' is a built-in printer. Use another name.")
     path, own = _printers_file()
-    own[pid] = {"name": name, "bed_mm": bed, "nozzle_mm": nozzle}
+    own[pid] = {"name": name, "technology": technology, "bed_mm": bed, key: size}
     config._own_profile(pid, own[pid], path)  # the same checks the server makes
     path.write_text(json.dumps(own, indent=2, ensure_ascii=False), encoding="utf-8")
     return state()

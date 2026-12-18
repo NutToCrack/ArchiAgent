@@ -20,6 +20,7 @@ geometry from drawings, sketches and photos, then printing on any printer rather
 | Command `/archi:update` | Windows: updates, says what is new and restarts the desktop app. macOS and Linux: updates, and you restart Claude yourself |
 | MCP server `archi`: 5 site tools, 6 building tools, 4 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
 | Archi viewer (results in the chat) | Shows in the Claude desktop app; since 0.5.1 it needs no calls back to the server, tested against a mock host that refuses them as the app does |
+| Printer profiles | 12 built in: 9 filament, 3 resin. Bed sizes from the makers' figures, none calibrated; add your own in the settings app |
 | MCP server `archi-slicer` | Not built. Until then, slice the plate files in your own slicer |
 | MCP server `archi-printer` | Not built. Printer settings in the plugin are unused until then |
 | Post-print feedback loop | Not built |

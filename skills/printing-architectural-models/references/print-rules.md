@@ -1,28 +1,38 @@
 # Print rules
 
-Starting defaults for a 0.4 mm FDM nozzle. They are not calibrated yet; a test print sets the real values.
-Read the current values from resource `archi://printers`.
+Starting defaults. None of them is calibrated; a test print sets the real values. Read the current values,
+and the whole catalogue, from resource `archi://printers` — the table below only shows the shape of it.
 
-| Profile | Bed (mm) | Min wall | Target wall | Min gap |
+| Technology | Min wall | Target wall | Min gap | Built-in profiles |
 |---|---|---|---|---|
-| creality-k2-0.4 | 260 x 260 x 260 | 0.8 mm | 1.2 mm | 0.5 mm |
-| creality-k2-pro-0.4 | 300 x 300 x 300 | 0.8 mm | 1.2 mm | 0.5 mm |
+| `fdm`, 0.4 mm nozzle | 0.8 mm | 1.2 mm | 0.5 mm | Creality K2, K2 Pro and Ender-3 V3; Bambu Lab A1, P1S and X1 Carbon; Prusa MK4S, Core One and XL |
+| `sla` (resin) | 0.5 mm | 0.8 mm | 0.3 mm | Elegoo Saturn 4 Ultra and Mars 5 Ultra; Anycubic Photon Mono M5s |
+
+Bed sizes come from the makers' own figures and are not measured. If a plan says a part just fits, it is worth
+checking against the machine; the user can correct any of it in their own `printers.json`.
 
 The user's printer, chosen at setup (plugin setting `printer`), is marked `"default": true` in the resource.
 
+A resin profile's `pixel_mm` is the screen's pixel: it sets the finest detail the machine can draw, not the
+thinnest wall that survives washing, curing and handling, which is a property of the resin. That is why the
+resin minimums above are flat values rather than multiples of the pixel.
+
 ### A printer with no profile
 
-Add it to `printers.json` in the jobs folder, next to any profiles already there, then set it as the user's
-printer with `/plugin configure archi@archi-tools`:
+Add it in the settings app (no tokens), or to `printers.json` in the Archi folder, next to any profiles already
+there, then set it as the user's printer with `/plugin configure archi@archi-tools`:
 
 ```json
 {
-  "creality-ender-3-v3-0.4": { "name": "Creality Ender 3 V3, 0.4 mm nozzle", "bed_mm": [220, 220, 250], "nozzle_mm": 0.4 }
+  "ender-3-v3-0.6": { "name": "Ender 3 V3, 0.6 mm nozzle", "bed_mm": [220, 220, 250], "nozzle_mm": 0.6 },
+  "mars-5": { "name": "Mars 5", "technology": "sla", "bed_mm": [153, 77, 165], "pixel_mm": 0.018 }
 }
 ```
 
-Only `name`, `bed_mm` (X, Y, Z build volume) and `nozzle_mm` are needed. Values left out follow the defaults
-above, scaled to the nozzle: minimum wall 2 × nozzle, target wall 3 × nozzle, minimum gap 1.25 × nozzle. Give
+Filament needs `name`, `bed_mm` (X, Y, Z build volume) and `nozzle_mm`; resin needs `technology: "sla"`,
+`bed_mm` (the screen area and the Z travel) and `pixel_mm`. Values left out follow the defaults
+above — for filament scaled to the nozzle: minimum wall 2 × nozzle, target wall 3 × nozzle, minimum gap
+1.25 × nozzle; for resin the flat resin values. Give
 `min_wall_mm`, `target_wall_mm` or `min_gap_mm` only after a test print. Ask the user for the build volume
 rather than guessing it from the model name.
 

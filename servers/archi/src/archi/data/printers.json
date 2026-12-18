@@ -1,6 +1,7 @@
 {
   "creality-k2-0.4": {
     "name": "Creality K2, 0.4 mm nozzle",
+    "technology": "fdm",
     "bed_mm": [260, 260, 260],
     "nozzle_mm": 0.4,
     "min_wall_mm": 0.8,
@@ -11,6 +12,7 @@
   },
   "creality-k2-pro-0.4": {
     "name": "Creality K2 Pro, 0.4 mm nozzle",
+    "technology": "fdm",
     "bed_mm": [300, 300, 300],
     "nozzle_mm": 0.4,
     "min_wall_mm": 0.8,
@@ -18,5 +20,118 @@
     "min_gap_mm": 0.5,
     "calibrated": false,
     "source": "https://printago.io/printers/creality-k2-pro"
+  },
+  "creality-ender3-v3-0.4": {
+    "name": "Creality Ender-3 V3, 0.4 mm nozzle",
+    "technology": "fdm",
+    "bed_mm": [220, 220, 250],
+    "nozzle_mm": 0.4,
+    "min_wall_mm": 0.8,
+    "target_wall_mm": 1.2,
+    "min_gap_mm": 0.5,
+    "calibrated": false,
+    "source": "https://www.creality.com/products/ender-3-v3-3d-printer"
+  },
+  "bambu-a1-0.4": {
+    "name": "Bambu Lab A1, 0.4 mm nozzle",
+    "technology": "fdm",
+    "bed_mm": [256, 256, 256],
+    "nozzle_mm": 0.4,
+    "min_wall_mm": 0.8,
+    "target_wall_mm": 1.2,
+    "min_gap_mm": 0.5,
+    "calibrated": false,
+    "source": "https://bambulab.com/en/a1"
+  },
+  "bambu-p1s-0.4": {
+    "name": "Bambu Lab P1S, 0.4 mm nozzle",
+    "technology": "fdm",
+    "bed_mm": [256, 256, 256],
+    "nozzle_mm": 0.4,
+    "min_wall_mm": 0.8,
+    "target_wall_mm": 1.2,
+    "min_gap_mm": 0.5,
+    "calibrated": false,
+    "source": "https://bambulab.com/en/p1"
+  },
+  "bambu-x1c-0.4": {
+    "name": "Bambu Lab X1 Carbon, 0.4 mm nozzle",
+    "technology": "fdm",
+    "bed_mm": [256, 256, 256],
+    "nozzle_mm": 0.4,
+    "min_wall_mm": 0.8,
+    "target_wall_mm": 1.2,
+    "min_gap_mm": 0.5,
+    "calibrated": false,
+    "source": "https://bambulab.com/en/x1"
+  },
+  "prusa-mk4s-0.4": {
+    "name": "Prusa MK4S, 0.4 mm nozzle",
+    "technology": "fdm",
+    "bed_mm": [250, 210, 220],
+    "nozzle_mm": 0.4,
+    "min_wall_mm": 0.8,
+    "target_wall_mm": 1.2,
+    "min_gap_mm": 0.5,
+    "calibrated": false,
+    "source": "https://www.prusa3d.com/product/original-prusa-mk4s-3d-printer/"
+  },
+  "prusa-core-one-0.4": {
+    "name": "Prusa Core One, 0.4 mm nozzle",
+    "technology": "fdm",
+    "bed_mm": [250, 220, 270],
+    "nozzle_mm": 0.4,
+    "min_wall_mm": 0.8,
+    "target_wall_mm": 1.2,
+    "min_gap_mm": 0.5,
+    "calibrated": false,
+    "source": "https://www.prusa3d.com/product/original-prusa-core-one/"
+  },
+  "prusa-xl-0.4": {
+    "name": "Prusa XL, 0.4 mm nozzle",
+    "technology": "fdm",
+    "bed_mm": [360, 360, 360],
+    "nozzle_mm": 0.4,
+    "min_wall_mm": 0.8,
+    "target_wall_mm": 1.2,
+    "min_gap_mm": 0.5,
+    "calibrated": false,
+    "source": "https://www.prusa3d.com/category/original-prusa-xl/"
+  },
+  "elegoo-saturn-4-ultra": {
+    "name": "Elegoo Saturn 4 Ultra, 10 inch 16K",
+    "technology": "sla",
+    "bed_mm": [218.88, 122.88, 220],
+    "pixel_mm": 0.019,
+    "layer_mm": 0.05,
+    "min_wall_mm": 0.5,
+    "target_wall_mm": 0.8,
+    "min_gap_mm": 0.3,
+    "calibrated": false,
+    "source": "https://www.elegoo.com/products/elegoo-saturn-4-ultra-resin-3d-printer"
+  },
+  "elegoo-mars-5-ultra": {
+    "name": "Elegoo Mars 5 Ultra, 7 inch 9K",
+    "technology": "sla",
+    "bed_mm": [153, 77, 165],
+    "pixel_mm": 0.018,
+    "layer_mm": 0.05,
+    "min_wall_mm": 0.5,
+    "target_wall_mm": 0.8,
+    "min_gap_mm": 0.3,
+    "calibrated": false,
+    "source": "https://www.elegoo.com/products/elegoo-mars-5-ultra-resin-3d-printer"
+  },
+  "anycubic-photon-mono-m5s": {
+    "name": "Anycubic Photon Mono M5s, 10 inch 12K",
+    "technology": "sla",
+    "bed_mm": [218.88, 122.88, 200],
+    "pixel_mm": 0.019,
+    "layer_mm": 0.05,
+    "min_wall_mm": 0.5,
+    "target_wall_mm": 0.8,
+    "min_gap_mm": 0.3,
+    "calibrated": false,
+    "source": "https://store.anycubic.com/products/photon-mono-m5s"
   }
 }

@@ -1,7 +1,7 @@
 {
   "name": "archi",
   "displayName": "Archi",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "An architect's helper: a project's surroundings from open data, models from drawings and photos, and output as CAD, maps or a print",
   "author": { "name": "Karol Orzechowski" },
   "mcpServers": {
@@ -24,7 +24,7 @@
     "printer": {
       "type": "string",
       "title": "Printer",
-      "description": "Your printer's profile id, for example creality-k2-0.4. Add other printers to printers.json in the jobs folder"
+      "description": "Your printer's profile id, for example creality-k2-0.4, bambu-p1s-0.4 or elegoo-saturn-4-ultra (resin). Add your own in the settings app, or to printers.json in the Archi folder"
     },
     "language": {
       "type": "string",

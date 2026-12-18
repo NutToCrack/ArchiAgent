@@ -364,5 +364,7 @@
   "place.height.ground_median": "sitting in the slope, at the median ground under it",
   "dxf.project": "PROJECT_BUILDING",
   "export_site.honest": " Ground: {terrain}; {guessed} of {buildings} building heights guessed.",
-  "place.not_printed": "The model placed on this site is in the CAD and presentation files, not in this print: run prepare_model on the building itself to print it."
+  "place.not_printed": "The model placed on this site is in the CAD and presentation files, not in this print: run prepare_model on the building itself to print it.",
+  "check.gap_resin": "{area:g} mm2 of faces sit closer than {gap:g} mm: resin will not drain from a gap that narrow and will web across it as it cures.",
+  "check.resin_solid": "The part is solid, {volume:g} cm3 of resin. Hollow it to about {wall:g} mm in the slicer and put two drain holes at its lowest point, or it will shrink, warp and pull off its supports."
 }

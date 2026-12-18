@@ -24,6 +24,24 @@ Under the hood the Python package is `archi`, with `model/`, `printing/`, `ui/` 
 server folder is `servers/archi/`. Poland stays the only coverage; other countries are deferred, and a site
 outside Poland is still turned down with a reason.
 
+## 0.9.2 (2026-12-18)
+
+Printing on any printer, not only Creality.
+
+- Printer profiles now say which **`technology`** they are: `fdm` (filament) or `sla` (resin). The catalogue
+  grows from 2 profiles to 12 — Creality K2, K2 Pro and Ender-3 V3, Bambu Lab A1, P1S and X1 Carbon, Prusa
+  MK4S, Core One and XL, and the resin machines architects actually buy: Elegoo Saturn 4 Ultra and Mars 5
+  Ultra, Anycubic Photon Mono M5s. Bed sizes come from the makers' own figures and none of them is calibrated;
+  check one against your machine before trusting a plan that says a part just fits.
+- **The checks read resin the way resin fails.** A narrow gap holds resin that will not drain and webs as it
+  cures, rather than fusing. A downward face is the normal case, because the part prints tilted on supports, so
+  it is measured but no longer warned about. A part over 20 cm³ is reported as solid, with the shell thickness
+  and the drain holes to give it in the slicer.
+- A resin printer of your own needs `technology: "sla"`, `bed_mm` and `pixel_mm` (the screen's pixel) instead
+  of a nozzle; its wall and gap limits are the resin defaults, which the pixel does not set — the pixel is the
+  finest detail the machine draws, while the thinnest wall that survives washing and handling is a property of
+  the resin. The settings app can add one.
+
 ## 0.9.1 (2026-12-18)
 
 Context first: the surroundings of a particular project, not a patch of city.

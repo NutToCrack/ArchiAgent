@@ -1,6 +1,6 @@
 ---
 name: printing-architectural-models
-description: Prepares Archicad or Revit models for 3D printing as scale models on Creality printers. Use for printing building or massing models, or checking printability, asked in any language.
+description: Prepares Archicad or Revit models for 3D printing as scale models on filament or resin printers. Use for printing building or massing models, or checking printability, asked in any language.
 ---
 
 # Printing architectural models
@@ -36,8 +36,14 @@ Terrain, plot and neighbourhood models built from public map data: use building-
   - "as big as fits", or no preference: leave both out. The plan picks the largest scale at which every part
     fits the bed.
 - Printer profile: read resource `archi://printers` and use the one marked `"default": true`, the user's
-  printer from setup. Ask only if the user mentions a different printer. One with no profile can be added to
-  `printers.json` in the jobs folder, see [references/print-rules.md](references/print-rules.md).
+  printer from setup. Ask only if the user mentions a different printer. One with no profile can be added in
+  the settings app or to `printers.json` in the Archi folder, see
+  [references/print-rules.md](references/print-rules.md).
+  - `technology` says what the machine is. `"fdm"` is filament; `"sla"` is resin, where the checks read
+    differently: a narrow gap holds resin that will not drain instead of fusing, a downward face is normal
+    because the part prints tilted on supports, and a part over 20 cm³ is reported as solid, to be hollowed in
+    the slicer with two drain holes at its lowest point. Say which of the two the user is printing on when the
+    advice depends on it.
 - Storeys to print, removable floors (`split_by_storey`), base or no base (`base_mm`, default 3).
 
 ## Steps
@@ -68,8 +74,9 @@ Terrain, plot and neighbourhood models built from public map data: use building-
    - If the `archi-slicer` server is connected, call `archi-slicer:slice_job` and report print time and filament.
      Then **GATE 3**: ask "Start the print on <printer>?" Only after an explicit yes in this conversation call
      `archi-printer:upload_job`, then `archi-printer:start_print`.
-   - If it is not connected (v1 today), tell the user to open the plate files in Creality Print, slice and send
-     the print from there.
+   - If it is not connected (v1 today), tell the user to slice the plate files in their own slicer and send the
+     print from there: OrcaSlicer, Creality Print, PrusaSlicer or Bambu Studio for filament; Chitubox or Lychee
+     for resin, where they also hollow the parts and add the drain holes and supports.
 
 ## Rules
 - Never edit or overwrite the source model. The tools only read it.

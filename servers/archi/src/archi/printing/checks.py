@@ -15,6 +15,7 @@ THIN_FAIL_AREA_MM2 = 2.0  # thin patches larger than this fail the part
 OVERHANG_WARN_AREA_MM2 = 50.0
 OVERHANG_COS = np.cos(np.radians(45))  # faces steeper than 45 degrees past vertical, facing down
 BED_CONTACT_MM = 0.3
+SOLID_WARN_MM3 = 20000.0  # 20 cm3: above this, printing a part solid in resin is worth saying something about
 
 
 def check_part(mesh: trimesh.Trimesh, profile: dict[str, Any], fits_bed: bool, site: bool = False
@@ -24,6 +25,11 @@ def check_part(mesh: trimesh.Trimesh, profile: dict[str, Any], fits_bed: bool, s
     site: the part is a site model tile, so the advice names build_site's options, not prepare_model's.
     """
     min_wall, target, min_gap = profile["min_wall_mm"], profile["target_wall_mm"], profile["min_gap_mm"]
+    # Resin fails differently from filament. Nothing is extruded, so a narrow gap does not fuse: it holds resin
+    # that will not drain and webs as it cures. And a part is printed tilted on supports, so a downward face is
+    # the normal case rather than a warning; what matters instead is that a big solid block shrinks, warps and
+    # wastes resin, and wants hollowing with drain holes.
+    resin = profile.get("technology", "fdm") == "sla"
     notes: list[str] = []
     watertight = bool(mesh.is_watertight)
     volume_ok = bool(mesh.is_volume)
@@ -76,13 +82,17 @@ def check_part(mesh: trimesh.Trimesh, profile: dict[str, Any], fits_bed: bool, s
         notes.append(tr("check.thin_warn", area=float(thin_area), min=float(min_wall)))
     if gap_area > 0:
         status = "warn" if status == "pass" else status
-        notes.append(tr("check.gap", area=float(gap_area), gap=float(min_gap)))
+        notes.append(tr("check.gap_resin" if resin else "check.gap", area=float(gap_area), gap=float(min_gap)))
     if floating:
         status = "warn" if status == "pass" else status
         notes.append(tr("check.floating", n=len(floating)))
-    if overhang_area > OVERHANG_WARN_AREA_MM2:
+    if overhang_area > OVERHANG_WARN_AREA_MM2 and not resin:
         status = "warn" if status == "pass" else status
         notes.append(tr("check.overhang", area=float(overhang_area)))
+    solid_mm3 = float(mesh.volume) if volume_ok else 0.0
+    if resin and solid_mm3 > SOLID_WARN_MM3:
+        status = "warn" if status == "pass" else status
+        notes.append(tr("check.resin_solid", volume=round(solid_mm3 / 1000, 1), wall=float(target)))
 
     result = {
         "status": status,
@@ -95,6 +105,7 @@ def check_part(mesh: trimesh.Trimesh, profile: dict[str, Any], fits_bed: bool, s
         "below_target_area_mm2": round(float(areas[below_target].sum()), 2),
         "narrow_gap_area_mm2": round(gap_area, 2),
         "overhang_area_mm2": round(overhang_area, 1),
+        **({"solid_volume_cm3": round(solid_mm3 / 1000, 1)} if resin else {}),
         "faces_measured": int(len(idx)),
         "faces_total": int(len(mesh.faces)),
         "notes": notes,

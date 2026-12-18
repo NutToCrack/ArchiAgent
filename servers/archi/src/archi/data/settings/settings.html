@@ -60,6 +60,7 @@
       <input class="n" id="by" inputmode="decimal" placeholder="Y"> ×
       <input class="n" id="bz" inputmode="decimal" placeholder="Z"> mm
       <span style="width:12px"></span>
+      <select id="tech"><option value="fdm">FDM</option><option value="sla">SLA</option></select>
       <span id="t_nozzle"></span> <input class="n" id="nozzle" inputmode="decimal" value="0.4"> mm
       <button id="addp"></button>
     </div>
@@ -91,7 +92,8 @@ const S = {
     sub: "Settings on this computer. Changing them costs no Claude tokens.", language: "Language", language_hint:
     "Language of reports, previews and files Archi writes. Languages without a translation get English files.",
     printer: "Printer", own: "Your printers", add: "Add a printer", nozzle: "Nozzle", add_btn: "Add", remove: "Remove",
-    add_hint: "Bed size and nozzle are all Archi needs; wall and gap limits follow from the nozzle.",
+    add_hint: "Bed size and nozzle are all Archi needs; wall and gap limits follow from the nozzle. For a resin printer pick SLA and give the screen's pixel instead; its limits are the resin defaults.",
+    pixel: "pixel", resin: "resin", nozzle_short: "nozzle",
     jobs: "Jobs folder", open: "Open folder", jobs_hint: "Where exports, prepared parts and plates are kept. Empty means",
     moon: "Printer on the network (Moonraker)", url: "Address", key: "API key",
     moon_hint: "Not used yet: Archi can't send prints to the printer so far. Leave empty if Moonraker has no auth.",
@@ -103,7 +105,8 @@ const S = {
     sub: "Ustawienia na tym komputerze. Zmiana nie kosztuje tokenów Claude.", language: "Język", language_hint:
     "Język raportów, podglądów i plików, które pisze Archi. Języki bez tłumaczenia dostają pliki po angielsku.",
     printer: "Drukarka", own: "Twoje drukarki", add: "Dodaj drukarkę", nozzle: "Dysza", add_btn: "Dodaj", remove: "Usuń",
-    add_hint: "Archi potrzebuje tylko rozmiaru stołu i dyszy; minimalne ściany i szczeliny wynikają z dyszy.",
+    add_hint: "Archi potrzebuje tylko rozmiaru stołu i dyszy; minimalne ściany i szczeliny wynikają z dyszy. Dla drukarki żywicznej wybierz SLA i podaj piksel ekranu; jej minimalne wymiary to wartości domyślne dla żywicy.",
+    pixel: "piksel", resin: "żywica", nozzle_short: "dysza",
     jobs: "Folder zadań", open: "Otwórz folder", jobs_hint: "Gdzie leżą eksporty, części i płyty. Puste oznacza",
     moon: "Drukarka w sieci (Moonraker)", url: "Adres", key: "Klucz API",
     moon_hint: "Jeszcze nieużywane: Archi nie wysyła na razie wydruków do drukarki. Zostaw puste, jeśli Moonraker nie ma hasła.",
@@ -127,7 +130,9 @@ function say(text, ok) { const m = $("msg"); m.textContent = text; m.className =
 const guard = (fn) => async () => { try { await fn(); } catch (e) { say(e.message, false); } };
 
 function labels() {
-  const map = { t_sub: "sub", t_language: "language", t_language_hint: "language_hint", t_printer: "printer", t_own: "own",
+  const detail = (p) => (p.technology === "sla" ? (p.pixel_mm ? p.pixel_mm + " mm " + tx.pixel : tx.resin)
+                                                : (p.nozzle_mm ? p.nozzle_mm + " mm " + tx.nozzle_short : ""));
+const map = { t_sub: "sub", t_language: "language", t_language_hint: "language_hint", t_printer: "printer", t_own: "own",
     t_add: "add", t_nozzle: "nozzle", t_add_hint: "add_hint", t_jobs: "jobs", t_moon: "moon", t_url: "url", t_key: "key",
     t_moon_hint: "moon_hint" };
   for (const [id, k] of Object.entries(map)) $(id).textContent = tx[k];
@@ -155,7 +160,7 @@ function fill(state) {
   }
   $("printer").value = state.effective.printer;
   const cur = state.printers[state.effective.printer];
-  $("printer_now").textContent = cur ? tx.in_use + ": " + cur.name + " · " + tx.bed + " " + cur.bed_mm.join(" × ") + " mm · " + cur.nozzle_mm + " mm" : "";
+  $("printer_now").textContent = cur ? tx.in_use + ": " + cur.name + " · " + tx.bed + " " + cur.bed_mm.join(" × ") + " mm · " + detail(cur) : "";
   const own = $("own");
   own.replaceChildren();
   const mine = ids.filter((id) => state.printers[id].own);
@@ -164,7 +169,7 @@ function fill(state) {
     const p = state.printers[id], li = document.createElement("li");
     const name = document.createElement("span"); name.className = "grow";
     name.textContent = p.name + " ";
-    const small = document.createElement("small"); small.textContent = p.bed_mm.join(" × ") + " mm · " + p.nozzle_mm + " mm";
+    const small = document.createElement("small"); small.textContent = p.bed_mm.join(" × ") + " mm · " + detail(p);
     name.append(small);
     li.append(name);
     if (state.effective.printer === id) { const t = document.createElement("span"); t.className = "tag"; t.textContent = tx.default_tag; li.append(t); }
@@ -199,7 +204,8 @@ $("save").onclick = guard(async () => {
 $("addp").onclick = guard(async () => {
   const state = await api("/api/printer", { name: $("p_name").value,
     bed_mm: [$("bx").value, $("by").value, $("bz").value].map((v) => String(v).replace(",", ".")),
-    nozzle_mm: String($("nozzle").value).replace(",", ".") });
+    technology: $("tech").value,
+    [$("tech").value === "sla" ? "pixel_mm" : "nozzle_mm"]: String($("nozzle").value).replace(",", ".") });
   for (const id of ["p_name", "bx", "by", "bz"]) $(id).value = "";
   fill(state);
   const added = Object.keys(state.printers).filter((k) => state.printers[k].own).pop();

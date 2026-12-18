@@ -156,26 +156,48 @@ BUILTIN_DEFAULT_PRINTER = "creality-k2-0.4"
 USER_PRINTERS_FILE = "printers.json"
 
 
+TECHNOLOGIES = ("fdm", "sla")
+# A resin printer's limits do not come from its pixel: the pixel sets the finest detail it can draw, while the
+# thinnest wall that survives washing, curing and handling is a property of the resin. These are the usual
+# values model makers print architectural models at, and like the FDM ones they are uncalibrated until a test
+# print says otherwise.
+SLA_DEFAULTS = {"min_wall_mm": 0.5, "target_wall_mm": 0.8, "min_gap_mm": 0.3}
+
+
 def _own_profile(profile_id: str, raw: Any, source: Path) -> dict[str, Any]:
     """A printer the user added to printers.json in the jobs folder.
 
-    Only name, bed_mm and nozzle_mm are needed. Walls and gaps not given follow the built-in 0.4 mm defaults
-    scaled to the nozzle: minimum wall 2 x nozzle, target wall 3 x nozzle, minimum gap 1.25 x nozzle.
+    FDM needs name, bed_mm and nozzle_mm; walls and gaps not given are scaled to the nozzle (minimum wall
+    2 x nozzle, target wall 3 x nozzle, minimum gap 1.25 x nozzle). Resin ("technology": "sla") needs name,
+    bed_mm (the LCD area and the Z travel) and pixel_mm, and takes the resin defaults above.
     """
     hint = (f'Fix "{profile_id}" in {source}, for example '
-            '{"name": "Ender 3 V3, 0.4 mm", "bed_mm": [220, 220, 250], "nozzle_mm": 0.4}.')
+            '{"name": "Ender 3 V3, 0.4 mm", "bed_mm": [220, 220, 250], "nozzle_mm": 0.4} or '
+            '{"name": "Mars 5", "technology": "sla", "bed_mm": [153, 77, 165], "pixel_mm": 0.018}.')
     if not isinstance(raw, dict) or not isinstance(raw.get("name"), str):
         raise ArchiError(f"A printer profile needs a name. {hint}")
-    bed, nozzle = raw.get("bed_mm"), raw.get("nozzle_mm")
+    technology = raw.get("technology", "fdm")
+    if technology not in TECHNOLOGIES:
+        raise ArchiError(f"technology must be \"fdm\" or \"sla\" (resin), not '{technology}'. {hint}")
+    bed = raw.get("bed_mm")
     if not (isinstance(bed, list) and len(bed) == 3 and all(isinstance(v, (int, float)) and v > 0 for v in bed)):
         raise ArchiError(f"bed_mm must be three sizes in mm, [X, Y, Z]. {hint}")
-    if not (isinstance(nozzle, (int, float)) and 0.1 <= nozzle <= 2):
-        raise ArchiError(f"nozzle_mm must be the nozzle diameter in mm, between 0.1 and 2. {hint}")
+    if technology == "sla":
+        pixel = raw.get("pixel_mm")
+        if not (isinstance(pixel, (int, float)) and 0.005 <= pixel <= 0.2):
+            raise ArchiError(f"pixel_mm must be the screen's pixel size in mm, between 0.005 and 0.2 "
+                             f"(a 10 inch 12K screen is about 0.019). {hint}")
+        limits = dict(SLA_DEFAULTS)
+    else:
+        nozzle = raw.get("nozzle_mm")
+        if not (isinstance(nozzle, (int, float)) and 0.1 <= nozzle <= 2):
+            raise ArchiError(f"nozzle_mm must be the nozzle diameter in mm, between 0.1 and 2. {hint}")
+        limits = {"min_wall_mm": round(2 * nozzle, 2), "target_wall_mm": round(3 * nozzle, 2),
+                  "min_gap_mm": round(1.25 * nozzle, 2)}
     return {
-        "min_wall_mm": round(2 * nozzle, 2),
-        "target_wall_mm": round(3 * nozzle, 2),
-        "min_gap_mm": round(1.25 * nozzle, 2),
+        **limits,
         "calibrated": False,
+        "technology": technology,
         **raw,
         "own": True,
     }

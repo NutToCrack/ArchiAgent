@@ -157,6 +157,12 @@ each, added when someone actually needs that country.
 Done when: the same model prepares, checks and exports correctly for one FDM and one resin profile, a slice
 runs headless on two slicers, and the resin path's report lists hollowing, drain holes and orientation.
 
+**R3a done 18 Dec 2026** (0.9.2): the `technology` field, resin checks (gaps that will not drain, downward
+faces measured but not warned about, solid parts over 20 cm³ reported with a shell thickness and drain holes),
+and a 12-profile catalogue, 3 of them resin. The bed sizes are the makers' published figures, not measured, and
+every profile stays `calibrated: false`. R3b (slicer adapters) and R3c (printer adapters, print pack) are the
+rest of the "done when" and are still ahead.
+
 ## R4. Geometry from images · L
 
 Phase E of the images design, in its order (E1 → E2 → E5 → E3 → E4), with one addition and one change:
@@ -218,7 +224,7 @@ architect has.
 |---|---|---|---|
 | ~~R0~~ | ~~Rename and repackage~~ | S | done |
 | ~~R1~~ | ~~Context first: place the model, glTF, defaults~~ | M | built; verification waits on real data |
-| R3a | `technology` field, resin rules, printer catalogue | M | R0 |
+| ~~R3a~~ | ~~`technology` field, resin rules, printer catalogue~~ | M | done |
 | R4a | ArchiVectorizer packaged (other repo) | S | — |
 | R4b | `archi-image` server, drawings → IFC | L | R0, R4a |
 | R4c | Sketch route | S | R4b |

@@ -817,7 +817,8 @@ async def place_model_on_site(
 
 
 @mcp.resource("archi://printers", name="printers", title="Printer profiles", mime_type="application/json",
-              description="Bed size, nozzle, minimum wall, target wall and minimum gap per printer profile. "
+              description="Technology (fdm or sla), bed size, nozzle or screen pixel, minimum wall, target wall "
+                          "and minimum gap per printer profile. "
                           "The user's printer is marked \"default\": true; \"own\": true marks printers the user "
                           "added in printers.json in the jobs folder")
 def printers_resource() -> str:
