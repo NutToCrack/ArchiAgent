@@ -48,8 +48,9 @@ def test_mcp_servers_point_at_real_servers():
         assert re.search(r'^cache-keys = \[.*"src/\*\*/\*\.py"', pyproject, re.M), name
 
 
-def test_both_skills_present():
-    assert {d.name for d in SKILLS} == {"printing-architectural-models", "building-site-context"}
+def test_the_skills_are_present():
+    assert {d.name for d in SKILLS} == {"printing-architectural-models", "building-site-context",
+                                        "modelling-from-drawings"}
 
 
 @pytest.mark.parametrize("skill", SKILLS, ids=lambda d: d.name)
@@ -67,22 +68,27 @@ def test_skill_rules(skill):
     # tools are named in full; `/archi:...` is a slash command, not a tool
     for tool in re.findall(r"`(?<!/)(archi[a-z-]*:[a-z_]+)`", text):
         server, name = tool.split(":")
-        assert server in {"archi", "archi-slicer", "archi-printer"}
+        assert server in {"archi", "archi-image", "archi-slicer", "archi-printer"}
 
 
 @pytest.mark.parametrize("skill", SKILLS, ids=lambda d: d.name)
 def test_skill_names_only_existing_tools(skill):
-    from archi.server import mcp  # noqa: F401  (import registers the tools)
     import anyio
 
+    from archi.server import mcp  # noqa: F401  (import registers the tools)
+    from archi_image.server import mcp as image_mcp
+
     names = {t.name for t in anyio.run(mcp.list_tools)}
+    image_names = {t.name for t in anyio.run(image_mcp.list_tools)}
     text = (skill / "SKILL.md").read_text(encoding="utf-8")
     used = set(re.findall(r"(?<!/)\barchi:([a-z_]+)", text))
+    used_image = set(re.findall(r"(?<!/)\barchi-image:([a-z_]+)", text))
     assert used and used <= names, used - names
+    assert used_image <= image_names, used_image - image_names
 
 
 def test_update_command_present():
-    assert [c.stem for c in COMMANDS] == ["context", "model", "print", "project", "update"]
+    assert [c.stem for c in COMMANDS] == ["context", "drawings", "model", "print", "project", "update"]
 
 
 @pytest.mark.parametrize("command", COMMANDS, ids=lambda p: p.stem)

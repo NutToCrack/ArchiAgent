@@ -400,5 +400,15 @@
   "project.model_print": "Model print",
   "project.notes": "Notes",
   "project.empty": "Nothing recorded yet.",
-  "project.written": "Written by Archi, {at}. Every line was read from the job folders then."
+  "project.written": "Written by Archi, {at}. Every line was read from the job folders then.",
+  "image.read": "Read {n} sheets, {plans} of them plans: {walls} walls, {rooms} rooms, {doors} doors, {windows} windows. Nothing is built yet; confirm the scale and which sheet is which storey first.",
+  "image.built": "Built {name} from the drawings: {storeys} storeys, {walls} walls, {rooms} rooms, {height:.2f} m tall.",
+  "image.draft": "This is a draft of the existing state, not a survey: every guess is in the report and on the elements themselves.",
+  "image.kind_unknown": "{sheet}: nothing on it says what kind of drawing it is. Say so with kinds, or it is left out of the model.",
+  "image.skipped": "{sheet} holds entities Archi does not read ({kinds}); whatever they drew is not in the model.",
+  "image.dimensions_disagree": "{sheet}: the dimension strings do not agree on one scale, by more than 2 %. The sheet may be a copy at the wrong size, or a dimension may be misread; check the scale before building.",
+  "image.title_differs": "{sheet}: the dimensions and the title block disagree — the title says 1:{stated}. The measurement is used, because a title block survives a photocopy at 94 % and a measurement does not.",
+  "image.title_only": "{sheet}: the scale comes from the title block and nothing cross-checks it. A sheet copied or cropped at the wrong size reads as the wrong size.",
+  "image.scale_given": "{sheet}: nothing on the sheet states a scale, so the one you gave is used as given.",
+  "image.no_scale": "{sheet}: no scale at all — not on the sheet, not from its dimensions, and none given. It is read as real-size geometry, which is right for a CAD export and wrong for a scan."
 }

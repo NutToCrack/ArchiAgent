@@ -41,11 +41,13 @@ def main() -> int:
         env["ARCHI_LANGUAGE"] = args.language
     if args.printer:
         env["ARCHI_PRINTER"] = args.printer
-    config = {"mcpServers": {"archi": {
-        "command": str(venv_python),
-        "args": ["-m", "archi.server"],
-        "env": env,
-    }}}
+    # the image server runs from the same venv, with its own source folder on the path, so the desktop app
+    # gets both without a second environment
+    image_env = {**env, "PYTHONPATH": str(REPO / "servers" / "archi-image" / "src")}
+    config = {"mcpServers": {
+        "archi": {"command": str(venv_python), "args": ["-m", "archi.server"], "env": env},
+        "archi-image": {"command": str(venv_python), "args": ["-m", "archi_image.server"], "env": image_env},
+    }}
     path = DIST / "claude_desktop_config.json"
     path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     print("config:", path)

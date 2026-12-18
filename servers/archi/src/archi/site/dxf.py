@@ -128,6 +128,14 @@ class Dxf:
         self._head("CIRCLE", layer)
         self.body += ["100", "AcDbCircle", "10", _num(c[0]), "20", _num(c[1]), "30", _num(c[2]), "40", _num(r)]
 
+    def arc(self, layer: str, centre: Iterable[float], r: float, start_deg: float, end_deg: float) -> None:
+        """An arc, counter-clockwise from start_deg to end_deg — a door's swing, a curved kerb."""
+        c = [float(v) for v in centre][:2]
+        self._extent(np.array([[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]]))
+        self._head("ARC", layer)
+        self.body += ["100", "AcDbCircle", "10", _num(c[0]), "20", _num(c[1]), "30", "0", "40", _num(r),
+                      "100", "AcDbArc", "50", _num(start_deg), "51", _num(end_deg)]
+
     def text(self, layer: str, at: Iterable[float], height: float, text: str) -> None:
         """Text centred on a point (ASCII; other characters as \\U+XXXX, as AutoCAD writes them)."""
         x, y = (float(v) for v in list(at)[:2])

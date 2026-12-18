@@ -19,6 +19,8 @@ geometry from drawings, sketches and photos, then printing on any printer rather
 | Skill `printing-architectural-models` | Done |
 | Command `/archi:update` | Windows: updates, says what is new and restarts the desktop app. macOS and Linux: updates, and you restart Claude yourself |
 | MCP server `archi`: 7 site tools, 6 building tools, 2 project tools, 6 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
+| MCP server `archi-image`: drawings to a building model | Works on vector drawings (DXF, CAD PDF) and tested on generated plans; the raster route needs the `scans` extra and is unverified on real scans |
+| Skill `modelling-from-drawings` | Prototype |
 | Archi viewer (results in the chat) | Shows in the Claude desktop app; since 0.5.1 it needs no calls back to the server, tested against a mock host that refuses them as the app does |
 | Projects (`/archi:project`) | Works: a project ties a site, a model and a print together, with a glance page the settings app opens |
 | Asset library | Works: your own meshes at real size, instanced on a site. Archi ships no assets |
@@ -562,6 +564,13 @@ Approved. Export the plates.
 | `add_asset` | Puts a mesh of your own into the asset library at its real size, with where it came from and whether it could be printed | copies the file, never changes it |
 | `place_assets` | Puts copies of a library asset on a site, standing on the ground; one line each, instanced by the exports | new files only |
 
+In the `archi-image` server:
+
+| Tool | What it does | Hints |
+|---|---|---|
+| `read_drawings` | Reads a set of drawings: vectors per sheet, the scale and the evidence for it, which sheet is which kind, and the walls, openings, rooms, stairs and axes on the plans | new files only, the drawings are never changed |
+| `build_model` | Builds the building the sheets describe, with the storeys and heights the architect confirmed: IFC with walls as walls, DXF, OBJ, and a report of every guess | new files only |
+
 Resources: `archi://printers` (built-in profiles plus the user's own from `printers.json` in the jobs folder;
 the user's printer is marked `"default": true`), `archi://scales` (defaults per scale), `archi://settings`
 (language of the files, printer, jobs folder), `archi://jobs/{job_id}/report`, `archi://assets`
@@ -610,7 +619,7 @@ instead, as before 0.5.2.
   the interface as JSON (more output tokens); the viewer is a fixed page the server ships.
 - The MCP server is declared in `plugin.json`, not in a root `.mcp.json`. Claude Code would also read a root
   `.mcp.json` as this repo's own project config, where `${CLAUDE_PLUGIN_ROOT}` isn't set and the server fails
-  to start. It lists only `archi` until the other two servers exist.
+  to start. It lists `archi` and `archi-image`; the slicer and printer servers don't exist yet.
 
 ## Development
 
@@ -620,7 +629,12 @@ servers/archi/.venv/Scripts/python -m pip install -e servers/archi pytest   # bi
 servers/archi/.venv/Scripts/python -m pytest
 ```
 
-The tests build three IFC4 reference models (a one-storey house, a four-storey building, ten massing blocks),
+`archi-image` needs no venv of its own for the tests: `pytest.ini` puts its source folder on the path and it
+uses the same libraries as `archi`. The raster route (ArchiVectorizer and torch) is not installed, so the tests
+cover everything but the tracing itself — `pip install -e "servers/archi-image[scans]"` adds it, about 2 GB.
+
+The tests build three IFC4 reference models (a one-storey house, a four-storey building, ten massing blocks)
+and a synthetic floor plan drawn to the conventions a plan is drawn to,
 run every tool on them, check the acceptance criteria that don't need a printer (all parts pass
 `check_printability`, the source checksum is unchanged), talk to the server over stdio, and check the plugin
 files against the skill rules. To write the reference models to disk:

@@ -188,6 +188,30 @@ Phase E of the images design, in its order (E1 → E2 → E5 → E3 → E4), wit
 Done when: the design doc's own acceptance tests pass, plus a sketch of a massing becomes a scaled block model
 that the print chain and the CAD writers accept unchanged.
 
+**R4b done (18 Dec), on vectors.** The `archi-image` server is built: `read_drawings` (vectors per sheet, the
+scale from the dimension strings with its spread, the sheet kind, and walls, openings, rooms, stairs and grid
+axes off the plans) and `build_model` (walls between storey levels with their openings cut, a floor per storey,
+rooms as spaces, out as IFC with walls as `IfcWallStandardCase`, DXF and OBJ, plus a report of every guess).
+The `modelling-from-drawings` skill and `/archi:drawings` lead to it, and the print chain takes `model.ifc`
+unchanged.
+
+Four honest limits:
+
+- **Verified on generated plans, not on archival sets.** The recognizer is tested against drawings whose
+  conventions are known exactly, so a failure is the recognizer's own. The design's "done when" asks for two
+  real archival sets; that waits on having them, and until then the quality on a real photocopy is unknown.
+- **The raster route is an extra, not a dependency** (`archi-image[scans]`). The design assumed one fat
+  server; a plugin that makes every install download torch is worse than one that says what to install when a
+  scan actually turns up. A DXF or a CAD PDF needs none of it.
+- **A section is not read for geometry.** Storey heights come in through the gate, marked `section` when the
+  architect took them from one. Reading level markers and dimension chains off a section is the next piece.
+- **No viewer overlay yet** (E5's second half): the sheet's vectors are written as a DXF the architect can
+  open, but the faded-scan overlay the design describes is not drawn, so what was understood is read from the
+  result and the report rather than seen.
+
+E3 (photos to a mesh) and E4 (one image to a concept mesh) were never scheduled in the order table below and
+are still ahead; so is R4c.
+
 ## R5. Asset library · M
 
 Nothing reusable exists today — trees are generated in code each time, and the image routes will produce
@@ -257,7 +281,7 @@ architect has.
 | ~~R1~~ | ~~Context first: place the model, glTF, defaults~~ | M | built; verification waits on real data |
 | ~~R3a~~ | ~~`technology` field, resin rules, printer catalogue~~ | M | done |
 | ~~R4a~~ | ~~ArchiVectorizer packaged (other repo)~~ | S | done, v0.1.0 |
-| R4b | `archi-image` server, drawings → IFC | L | R0, R4a |
+| ~~R4b~~ | ~~`archi-image` server, drawings → IFC~~ | L | done, on vectors |
 | R4c | Sketch route | S | R4b |
 | ~~R5~~ | ~~Asset library~~ | M | done, less library trees |
 | ~~R6~~ | ~~Projects, glance, commands~~ | M | done |

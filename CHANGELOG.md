@@ -3,6 +3,30 @@
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
 `servers/archi/pyproject.toml`; to get a new one, run `/archi:update`.
 
+## 0.9.5 (2026-12-18)
+
+Drawings to a building model: the second server, `archi-image`.
+
+- Adds **`read_drawings`** and **`build_model`**, with one gate between them. A set of drawings — a DXF, a PDF
+  drawn in CAD, or a scan — becomes a scaled DXF per sheet and then a building: walls with their real
+  thickness, doors told from windows told from plain openings, rooms with the name written inside them and the
+  clear area between the wall faces, stairs, grid axes. Out as `model.ifc` with walls as walls
+  (`IfcWallStandardCase` with an axis and a body, so Archicad and Revit edit them), `model.dxf` and
+  `model.obj`, and the print chain runs on the IFC unchanged.
+- **The scale is measured, not taken on trust.** A dimension string is the architect's own statement of a real
+  length, so Archi measures the line it belongs to and divides, over every dimension on the sheet, and reports
+  the spread; a sheet whose dimensions disagree by more than 2 % is flagged as a bad copy. A title block is
+  used only when nothing can be measured, and the result says so — a photocopy at 94 % keeps its title block
+  and loses its scale.
+- **What a drawing does not say is never invented.** A plan carries no heights at all, so every storey height
+  is the architect's or a marked default; each element carries where it came from and what about it was
+  guessed, and `02-model/report.md` lists the lot. The tools call the result a draft of the existing state,
+  not a survey, in those words.
+- Adds the **`modelling-from-drawings`** skill and the **`/archi:drawings`** command.
+- Tracing a scan needs a neural network and torch — gigabytes — so it is the **`scans` extra**, not a
+  dependency: an architect who only prints models never downloads it, and without it the tool says what to
+  install instead of failing. `archi://drawings/tracer` reports whether it is there.
+
 ## 0.9.4 (2026-12-18)
 
 The helper layer: Archi remembers which work belongs to which building.

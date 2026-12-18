@@ -22,6 +22,8 @@ specyfikacji, praca nad kodem) są w angielskim [README.md](README.md).
 | Skill `printing-architectural-models` (druk budynków) | Gotowy |
 | Komenda `/archi:update` (aktualizacja) | Windows: aktualizuje, mówi, co nowego, i restartuje aplikację desktopową. macOS i Linux: aktualizuje, a Claude restartujesz sam |
 | Serwer MCP `archi` | Narzędzia do budynków sprawdzone na wygenerowanych modelach IFC; narzędzia terenowe na danych syntetycznych, dwóch miejscach w Warszawie i jednym w Markach |
+| Serwer MCP `archi-image` (rysunki → model) | Działa na rysunkach wektorowych (DXF, PDF z CAD-a), sprawdzony na wygenerowanych rzutach; ścieżka rastrowa wymaga dodatku `scans` i nie jest sprawdzona na prawdziwych skanach |
+| Skill `modelling-from-drawings` (model z rysunków) | Prototyp |
 | Przeglądarka Archi (wyniki w czacie) | Działa w aplikacji desktopowej Claude; od 0.5.1 nie potrzebuje wywołań do serwera, sprawdzona z atrapą aplikacji, która ich odmawia tak jak aplikacja |
 | Projekty (`/archi:project`) | Działa: projekt wiąże teren, model i wydruk, a strona projektu otwiera się z aplikacji ustawień |
 | Biblioteka elementów otoczenia | Działa: własne siatki w prawdziwej skali, wstawiane na teren. Archi nie dostarcza żadnych modeli |

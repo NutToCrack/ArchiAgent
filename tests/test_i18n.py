@@ -11,6 +11,9 @@ from archi import i18n
 from fixtures.make_models import build_house
 
 PKG = Path(i18n.__file__).parent
+# the image server keeps its messages in the same catalogs, so its calls are checked the same way
+IMAGE_PKG = PKG.parents[2] / "archi-image" / "src" / "archi_image"
+PACKAGES = [PKG] + ([IMAGE_PKG] if IMAGE_PKG.is_dir() else [])
 CATALOGS = {lang: i18n.catalog(lang) for lang in i18n.available()}
 PLURAL_FORMS = {"en": {"one", "other"}, "pl": {"one", "few", "many"}}
 
@@ -26,7 +29,7 @@ def _templates(entry) -> list[str]:
 def _calls() -> dict[str, list[str]]:
     """Every literal-key translation call in the package: key -> the text of each call, brackets balanced."""
     out: dict[str, list[str]] = {}
-    for path in PKG.rglob("*.py"):
+    for path in [p for pkg in PACKAGES for p in pkg.rglob("*.py")]:
         src = path.read_text(encoding="utf-8")
         for m in re.finditer(r"(?<![A-Za-z0-9_.])tr?\(\"([a-z_]+(?:\.[a-z_]+)+)\"", src):
             depth, i = 0, m.start() + src[m.start():].index("(")

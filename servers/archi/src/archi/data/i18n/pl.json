@@ -411,5 +411,15 @@
   "project.model_print": "Wydruk modelu",
   "project.notes": "Notatki",
   "project.empty": "Nic jeszcze nie zapisano.",
-  "project.written": "Zapisane przez Archi, {at}. Każdy wiersz odczytano wtedy z folderów zadań."
+  "project.written": "Zapisane przez Archi, {at}. Każdy wiersz odczytano wtedy z folderów zadań.",
+  "image.read": "Wczytano {n} arkuszy, w tym {plans} rzutów: {walls} ścian, {rooms} pomieszczeń, {doors} drzwi, {windows} okien. Nic jeszcze nie powstało; najpierw potwierdź skalę i to, który arkusz jest którą kondygnacją.",
+  "image.built": "Zbudowano {name} z rysunków: {storeys} kondygnacji, {walls} ścian, {rooms} pomieszczeń, wysokość {height:.2f} m.",
+  "image.draft": "To szkic stanu istniejącego, nie inwentaryzacja: wszystkie przyjęte wartości są w raporcie i w samych elementach.",
+  "image.kind_unknown": "{sheet}: nic na nim nie mówi, co to za rysunek. Podaj to w kinds, inaczej nie wejdzie do modelu.",
+  "image.skipped": "{sheet} zawiera obiekty, których Archi nie czyta ({kinds}); tego, co rysowały, nie ma w modelu.",
+  "image.dimensions_disagree": "{sheet}: wymiary nie zgadzają się co do jednej skali, rozrzut ponad 2 %. Arkusz może być kopią w złej skali albo któryś wymiar odczytano źle; sprawdź skalę przed budowaniem.",
+  "image.title_differs": "{sheet}: wymiary i tabelka podają co innego — tabelka mówi 1:{stated}. Użyto pomiaru, bo tabelka przetrwa kserokopię w 94 %, a pomiar nie.",
+  "image.title_only": "{sheet}: skala pochodzi z tabelki i nic jej nie weryfikuje. Arkusz skopiowany albo przycięty w złej skali odczyta się w złej skali.",
+  "image.scale_given": "{sheet}: na arkuszu nie ma skali, więc przyjęto podaną.",
+  "image.no_scale": "{sheet}: brak skali — nie ma jej na arkuszu, nie wynika z wymiarów i nie została podana. Rysunek czytany jest jako geometria w prawdziwej skali, co jest słuszne dla eksportu z CAD-a i błędne dla skanu."
 }
