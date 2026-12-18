@@ -173,7 +173,20 @@ and refuse without it rather than being handed a guess. Verified on this machine
 4.8.2's `CuraEngine.exe`: a real headless slice wrote 112 kB of G-code and its own estimate. The resin route is
 `prepare_resin`: tilt, a Minkowski hollow to a stated wall, drain holes cut at the low points *after* the tilt,
 and the settings to enter in Chitubox or Lychee, which have no command line. R3c (printer adapters, print pack)
-is the rest of the "done when" and is still ahead.
+is the last of it.
+
+**R3c done 18 Dec 2026** (0.9.8): the fourth server, `archi-printer`, over Moonraker, PrusaLink and OctoPrint,
+plus `make_print_pack` in the `archi` server. Upload and start stay two calls, as the spec has them, and
+`start_print` refuses a machine that is printing, in error or offline. **Bambu over LAN is not supported** and
+that is a deliberate gap in the plan's list: the protocol is MQTT over TLS with an access code, reverse
+engineered rather than documented, and nothing here could be tested against a real H2D — shipping code that
+claims to drive it would be worse than the sentence that points at Bambu Studio. The three that are supported
+were tested against a stand-in answering each documented API, which proves the client and nothing about any
+real machine: driving a printer from a test is not something to do. `make_print_pack` writes the parts, the
+plate layout, the previews and an order sheet (scale, quantity, the thinnest wall and narrowest gap the print
+must hold, how the parts stack) and deliberately quotes nothing.
+
+With R3c in, the whole of R3's "done when" is met except a real print, which only the architect can run.
 
 ## R4. Geometry from images · L
 
@@ -301,7 +314,7 @@ architect has.
 | ~~R5~~ | ~~Asset library~~ | M | done, less library trees |
 | ~~R6~~ | ~~Projects, glance, commands~~ | M | done |
 | ~~R3b~~ | ~~Slicer adapters, resin route~~ | M | done, Cura verified here |
-| R3c | Printer adapters, print pack | M | R3b |
+| ~~R3c~~ | ~~Printer adapters, print pack~~ | M | done, less Bambu LAN |
 
 R2 (coverage beyond Poland) is deferred and sits outside this order.
 
@@ -311,9 +324,9 @@ R2 (coverage beyond Poland) is deferred and sits outside this order.
 |---|---|---|
 | ~~Global coverage, or Poland only~~ | — | **Decided 18 Dec: Poland only for now; R2 deferred whole** |
 | ~~Rename the server (tool ids change for installed users)~~ | — | **Decided 18 Dec: renamed at 0.9.0** |
-| Resin in v1, or FDM first | R3a | Resin in v1 — it is why a model reads at 1:500 |
-| Sketch route before or after measured drawings | R4c | After E2: it reuses the same vectorizer and gate |
-| Ship any assets, or user-supplied only | R5 | User-supplied only |
+| ~~Resin in v1, or FDM first~~ | — | **Decided 18 Dec: resin in v1, with its own checks, hollowing and drain holes** |
+| ~~Sketch route before or after measured drawings~~ | — | **Decided 18 Dec: after, as `read_sketch`, reusing the same gate** |
+| ~~Ship any assets, or user-supplied only~~ | — | **Decided 18 Dec: user-supplied only; Archi ships no meshes** |
 | ~~Keep `preparing-site-models` as the skill name~~ | — | **Decided 18 Dec: renamed to `building-site-context`** |
 
 ## Risks

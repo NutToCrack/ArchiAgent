@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 TOOLS = {"inspect_model", "plan_print", "prepare_model", "check_printability", "render_preview", "export_job",
          "fetch_site_data", "place_model_on_site", "build_site", "export_site_model", "make_site_map",
-         "add_asset", "place_assets", "open_project", "update_project"}
+         "add_asset", "place_assets", "open_project", "update_project", "make_print_pack"}
 READ_ONLY = {"inspect_model", "plan_print", "check_printability", "render_preview"}
 ONLINE = {"fetch_site_data"}  # the only tool that may reach the internet
 

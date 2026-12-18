@@ -26,7 +26,8 @@ geometry from drawings, sketches and photos, then printing on any printer rather
 | Asset library | Works: your own meshes at real size, instanced on a site. Archi ships no assets |
 | Printer profiles | 12 built in: 9 filament, 3 resin. Bed sizes from the makers' figures, none calibrated; add your own in the settings app |
 | MCP server `archi-slicer`: slices in your slicer, prepares resin parts | Five slicers driven headless; verified here with the Cura engine (Creality Slicer 4.8.2). Archi writes no print profile: PrusaSlicer and Cura need yours |
-| MCP server `archi-printer` | Not built. Printer settings in the plugin are unused until then |
+| MCP server `archi-printer`: sends the job to your machine | Drives Moonraker, PrusaLink and OctoPrint. Tested against a stand-in that answers each documented API, never against a real printer; Bambu over LAN is not supported |
+| Print pack for a bureau (`make_print_pack`) | Works: parts, plates, previews and an order sheet in one zip |
 | Post-print feedback loop | Not built |
 
 Not verified yet: the site data against Geoportal for a real parcel, real Archicad 30 and Revit 2027 exports
@@ -556,6 +557,7 @@ and lists what to set in Chitubox or Lychee.
     │   └── previews/       axo.png, top.png, section.png, thickness-map.png, …
     ├── 03-slice/           G-code per plate from your own slicer, and slice.json with its estimates
     ├── 03-resin/           resin printers instead: tilted, hollowed, drained parts and resin.md
+    ├── 04-pack/            the pack for a print bureau, zipped beside the job folder
     └── log.jsonl           one line per tool call
 ```
 
@@ -578,6 +580,7 @@ and lists what to set in Chitubox or Lychee.
 | `update_project` | Records the site job, the model, the limits or a note on a project | new files only |
 | `add_asset` | Puts a mesh of your own into the asset library at its real size, with where it came from and whether it could be printed | copies the file, never changes it |
 | `place_assets` | Puts copies of a library asset on a site, standing on the ground; one line each, instanced by the exports | new files only |
+| `make_print_pack` | Packs a prepared job for a print bureau: parts, plates, previews and an order sheet, as a folder and a zip | new files only |
 
 In the `archi-image` server:
 
@@ -595,13 +598,23 @@ In the `archi-slicer` server:
 | `slice_plates` | Slices a job's plates in your slicer with your profile; reports the slicer's own print time and filament | new files only |
 | `prepare_resin` | Tilts, hollows and drains the parts for a resin printer, and lists what to set in Chitubox or Lychee | new files only |
 
+In the `archi-printer` server:
+
+| Tool | What it does | Hints |
+|---|---|---|
+| `printer_status` | Asks the printer what it is doing and reports its own answer: state, temperatures, progress, the running file | reads only, over the network |
+| `upload_job` | Puts the job's G-code on the printer. Starts nothing | sends to your printer |
+| `start_print` | Starts an uploaded file. Only after you say yes in the conversation | moves the machine |
+| `cancel_print` | Stops the running print; needs `confirm`, because the part is lost | moves the machine |
+
 Resources: `archi://printers` (built-in profiles plus the user's own from `printers.json` in the jobs folder;
 the user's printer is marked `"default": true`), `archi://scales` (defaults per scale), `archi://settings`
 (language of the files, printer, jobs folder), `archi://jobs/{job_id}/report`, `archi://assets`
 (the asset library: id, category, real size in metres, triangles, whether it is printable, where it came
 from), `archi://projects` (the architect's projects: name, the site job and model recorded on each, limits,
 notes, when it last changed), `archi://slicers` (every slicer Archi knows how to drive and what each family
-needs).
+needs), `archi://printer` (the printer address Archi will talk to, whether a key is set, and which interfaces
+it can drive; it touches no network).
 
 Limits, set in the server's environment: `ARCHI_MAX_IFC_MB` (300), `ARCHI_MAX_TRIANGLES` (3,000,000, also the
 most building triangles `build_site` joins onto the terrain), `ARCHI_MAX_SECONDS` (900), `ARCHI_MAX_TILES` (36
@@ -648,7 +661,7 @@ instead, as before 0.5.2.
   the interface as JSON (more output tokens); the viewer is a fixed page the server ships.
 - The MCP server is declared in `plugin.json`, not in a root `.mcp.json`. Claude Code would also read a root
   `.mcp.json` as this repo's own project config, where `${CLAUDE_PLUGIN_ROOT}` isn't set and the server fails
-  to start. It lists `archi`, `archi-image` and `archi-slicer`; the printer server doesn't exist yet.
+  to start. It lists all four servers: `archi`, `archi-image`, `archi-slicer` and `archi-printer`.
 
 ## Development
 

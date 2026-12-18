@@ -42,7 +42,7 @@ def main() -> int:
     if args.printer:
         env["ARCHI_PRINTER"] = args.printer
     # the other servers run from the same venv, with their own source folder on the path, so the desktop app
-    # gets all three without a second environment
+    # gets all four without a second environment
     def with_src(name: str) -> dict[str, str]:
         return {**env, "PYTHONPATH": str(REPO / "servers" / name / "src")}
 
@@ -52,6 +52,8 @@ def main() -> int:
                         "env": with_src("archi-image")},
         "archi-slicer": {"command": str(venv_python), "args": ["-m", "archi_slicer.server"],
                          "env": with_src("archi-slicer")},
+        "archi-printer": {"command": str(venv_python), "args": ["-m", "archi_printer.server"],
+                          "env": with_src("archi-printer")},
     }}
     path = DIST / "claude_desktop_config.json"
     path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")

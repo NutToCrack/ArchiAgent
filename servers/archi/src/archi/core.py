@@ -17,9 +17,9 @@ import trimesh
 from PIL import Image
 
 from . import render
-from .printing import checks, layout, prep
+from .printing import checks, layout, pack, prep
 from .config import ArchiError, Deadline, env_limits
-from .i18n import tr
+from .i18n import t, tr
 from .model.ifc_reader import load_model
 from .jobs import (
     PREP_DIR,
@@ -494,6 +494,18 @@ def export_job(job_id: str) -> ToolOutput:
                       tr("export.summary", parts=tr("n.parts", n=len(parts)), n_parts=len(parts),
                         plates=tr("n.plates", n=len(plates)), n_plates=len(plates),
                         files=", ".join(p["path"] for p in plates)), job_id=job_id)
+
+
+def make_print_pack(job_id: str, copies: int = 1, material: str | None = None, finish: str | None = None,
+                    note: str = "", service: str | None = None) -> ToolOutput:
+    """Everything a print bureau needs for this model, in a folder and a zip to send."""
+    folder, archive, data = pack.make_print_pack(job_id, copies, material, finish, note, service)
+    out = {**data, "folder": _rel(folder), "zip": _rel(archive), "sheet": _rel(data["sheet"]), "issues": []}
+    if not data["checked"]:
+        out["issues"].append(t("pack.unchecked"))
+    return ToolOutput(out, t("pack.summary", job=job_id, n_parts=len(data["parts"]), copies=copies,
+                             scale=data["scale"], volume=data["volume_cm3"], folder=out["folder"],
+                             zip=out["zip"]), job_id=job_id)
 
 
 # ----------------------------------------------------------------------------- resources

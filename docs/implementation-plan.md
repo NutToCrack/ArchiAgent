@@ -17,10 +17,11 @@ Each item has a size: **S** is about one working session, **M** two or three, **
 | Built | State |
 |---|---|
 | Skill `printing-architectural-models` | Done |
-| MCP server `archi-print-prep`: 6 tools, 3 resources | Done; 25 tests pass on three generated IFC4 models |
+| MCP server `archi`: 17 tools, 8 resources (was `archi-print-prep`, renamed at 0.9.0) | Done; the suite runs on generated IFC4 models and synthetic site data |
 | Plugin manifest (with the MCP server config), marketplace | Done; `claude plugin validate` passes |
 | Real Archicad/Revit exports, a real print | Not yet tested |
-| `archi-slicer`, `archi-printer`, site presets, feedback loop | Not built |
+| `archi-slicer`, `archi-printer` | Built at 0.9.7 and 0.9.8; see the remodel plan's R3b and R3c |
+| Site presets, the post-print feedback loop | Not built |
 
 ## Principles
 

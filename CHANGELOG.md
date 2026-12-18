@@ -3,6 +3,32 @@
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
 `servers/archi/pyproject.toml`; to get a new one, run `/archi:update`.
 
+## 0.9.8 (2026-12-18)
+
+The print leaves the computer: to your own machine, or to a bureau.
+
+- Adds the fourth server, **`archi-printer`**, which drives the interface a printer already runs: **Moonraker**
+  (Klipper, so most Creality and Voron machines), **PrusaLink** (MK4S, XL, Core One) and **OctoPrint** (anything
+  with a USB port behind it). It works out for itself which of the three answered at the address.
+- **Upload and start are two calls, and stay two.** `upload_job` puts the G-code on the printer and starts
+  nothing; `start_print` starts it, and the skill requires an explicit yes in the conversation first — a yes to
+  the scale is not a yes to this, and neither is "just print it" in the first message. A machine that is
+  already printing, in error or offline is refused with its own state rather than interrupted.
+- `printer_status` reports the machine's own words — state, temperatures, progress, the running file — with a
+  figure the printer did not state left out instead of shown as a zero. `cancel_print` needs `confirm`, because
+  stopping throws the part away.
+- Files go over with the job id in front of their name, so a plate found on the printer's screen three days
+  later still traces back to a model.
+- Bambu over LAN is **not** supported: its protocol is undocumented and could not be tested here, so the server
+  says so and points at Bambu Studio instead of guessing.
+- Adds **`make_print_pack`** for the architect who owns no printer: `04-pack/` and one zip holding the part
+  files, the plate layout, the previews and an order sheet — the scale, the quantity, the thinnest wall and
+  narrowest gap the print must hold, and how the parts stack. It states no price, no print time and no machine:
+  a bureau quotes its own, and a guess here would only mislead. The sheet is written in the language setting,
+  with Polish decimal commas.
+- Tested against a stand-in printer that answers each of the three documented APIs. No real machine was driven
+  from a test, and none should be.
+
 ## 0.9.7 (2026-12-18)
 
 Slicing in the slicer you already have, and resin parts prepared for the one that cannot be driven.

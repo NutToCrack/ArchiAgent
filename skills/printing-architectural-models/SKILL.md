@@ -84,13 +84,25 @@ Terrain, plot and neighbourhood models built from public map data: use building-
    Report the resin saved, then give the settings it returns as what to enter in the resin slicer — with
    hollowing switched off there, because the part already is hollow — and say that supports and slicing happen
    in that program.
-8. Printing: **GATE 3.** Ask "Start the print on <printer>?" Sending a print to a machine the user is not
-   standing at is not available yet, so until it is, say that they send the file from their own slicer or the
-   printer's screen.
+8. Printing, if the printer is on the network:
+   - `archi-printer:printer_status` first, so the user knows whether the machine is free and warm. No address
+     set, or nothing answering, means they print from their own slicer or the printer's screen; say so and stop.
+   - `archi-printer:upload_job`. This starts nothing and is safe to do while they think.
+   - **GATE 3.** Ask, in one question of its own: "Start <file> on <printer>?" Only after an explicit yes in
+     this conversation call `archi-printer:start_print`. A yes to the scale or the previews is not a yes to
+     this, and "just print it" in the first message is not either — nobody may be standing next to the machine.
+   - Tell them to watch the first layer. `archi-printer:cancel_print` stops a running print and needs
+     `confirm`, because the part is lost.
+9. No printer of their own: `archi:make_print_pack`. It writes `04-pack/` and one zip to send to a print
+   bureau: the part files, the plate layout, the previews, and an order sheet with the scale, the quantity, the
+   thinnest wall and narrowest gap the print has to hold, and how the parts go together. Pass `copies`,
+   `material`, `finish` and a `note` if the user said any of them. The sheet states no price and no print time:
+   a bureau quotes its own, and Archi guessing would only mislead.
 
 ## Rules
 - Never edit or overwrite the source model. The tools only read it.
 - Never start a print without an explicit yes in this conversation, even when the request says "just print it".
+  Uploading is not starting; keep them two calls and two questions.
 - Never skip a gate because an earlier answer seemed to cover it. A new scale or new options need a new gate 1.
 - Keep every file in the job folder and list the paths at the end.
 - Minimum sizes per printer and scale, and what survives at each scale: [references/print-rules.md](references/print-rules.md).

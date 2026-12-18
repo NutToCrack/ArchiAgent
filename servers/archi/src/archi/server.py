@@ -456,6 +456,43 @@ async def export_job(job_id: JobId, ctx: Context | None = None) -> Annotated[Cal
     return await _run("export_job", {"job_id": job_id}, core.export_job, ExportOut, ctx)
 
 
+class PackOut(BaseModel):
+    job_id: str
+    folder: str = Field(description="The pack folder in the job")
+    zip: str = Field(description="The same pack as one file to send")
+    sheet: str = Field(description="The print order sheet")
+    scale: int
+    copies: int
+    material: str
+    finish: str = ""
+    service: str = ""
+    parts: list[dict[str, Any]] = Field(description="Per part: name, file, size in mm, volume")
+    plates: list[str] = Field(default_factory=list)
+    volume_cm3: float = Field(description="Material for the whole order")
+    checked: bool = Field(description="Whether printability was checked before packing")
+    issues: list[str] = Field(default_factory=list)
+
+
+@mcp.tool(name="make_print_pack", title="Pack the job for a print service", annotations=WRITES_NEW)
+async def make_print_pack(
+    job_id: JobId,
+    copies: Annotated[int, Field(ge=1, le=50, description="How many of the model to order")] = 1,
+    material: Annotated[str | None, Field(description=(
+        "Material to ask for. Default: PLA on a filament profile, standard resin on a resin one"))] = None,
+    finish: Annotated[str | None, Field(description=(
+        "Finish to ask for. Default: no sanding on the facades, supports off the roofs only"))] = None,
+    note: Annotated[str, Field(description="A line of your own for the bureau")] = "",
+    service: Annotated[str | None, Field(description="Who it is for, recorded on the pack")] = None,
+    ctx: Context | None = None,
+) -> Annotated[CallToolResult, PackOut]:
+    """Packs a prepared job for someone else to print: the part files, a plate layout, the previews, and an
+    order sheet stating the scale, the quantity, the thinnest wall and narrowest gap the print must hold, and
+    how the parts go together. It names no price, no print time and no machine: a bureau knows its own."""
+    return await _run("make_print_pack", {"job_id": job_id, "copies": copies, "material": material,
+                                          "finish": finish, "note": note, "service": service},
+                      core.make_print_pack, PackOut, ctx)
+
+
 # ----------------------------------------------------------------------------- site models
 
 ONLINE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)

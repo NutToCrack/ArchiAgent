@@ -1,0 +1,25 @@
+[project]
+name = "archi-printer"
+version = "0.9.8"
+description = "Sends an Archi print job to the architect's own printer, over its own local interface"
+requires-python = ">=3.12"
+dependencies = [
+  "mcp>=0.2",
+  "archi",
+]
+
+[project.scripts]
+archi-printer = "archi_printer.server:main"
+
+[tool.uv.sources]
+archi = { path = "../archi", editable = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/archi_printer"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }]

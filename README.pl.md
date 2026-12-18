@@ -28,7 +28,8 @@ specyfikacji, praca nad kodem) są w angielskim [README.md](README.md).
 | Projekty (`/archi:project`) | Działa: projekt wiąże teren, model i wydruk, a strona projektu otwiera się z aplikacji ustawień |
 | Biblioteka elementów otoczenia | Działa: własne siatki w prawdziwej skali, wstawiane na teren. Archi nie dostarcza żadnych modeli |
 | Serwer MCP `archi-slicer`: kroi w twoim slicerze, przygotowuje części pod żywicę | Pięć slicerów sterowanych bez okna; sprawdzone tutaj na silniku Cury (Creality Slicer 4.8.2). Archi nie pisze profili druku: PrusaSlicer i Cura potrzebują twojego |
-| Serwer MCP `archi-printer` | Jeszcze nie ma. Do tego czasu ustawienia drukarki w pluginie nie są używane |
+| Serwer MCP `archi-printer`: wysyła zadanie na twoją maszynę | Steruje Moonrakerem, PrusaLinkiem i OctoPrintem. Sprawdzony na atrapie odpowiadającej jak każde z tych API, nigdy na prawdziwej drukarce; Bambu po LAN-ie nie jest obsługiwane |
+| Paczka dla drukarni (`make_print_pack`) | Działa: części, płyty, podglądy i karta zlecenia w jednym zipie |
 
 Jeszcze niesprawdzone: dane terenowe względem Geoportalu dla prawdziwej działki, prawdziwe eksporty z
 Archicada 30 i Revita 2027 (testy używają wygenerowanych modeli IFC4) oraz prawdziwy wydruk (minimalne grubości

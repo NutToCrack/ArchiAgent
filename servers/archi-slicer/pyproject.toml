@@ -1,6 +1,6 @@
 [project]
 name = "archi-slicer"
-version = "0.9.7"
+version = "0.9.8"
 description = "MCP server that slices Archi's plate files in the slicer the user already has, and prepares resin parts"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
