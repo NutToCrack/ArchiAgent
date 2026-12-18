@@ -170,6 +170,13 @@ Phase E of the images design, in its order (E1 → E2 → E5 → E3 → E4), wit
 - **E1 is blocking and lives in the other repo**: ArchiVectorizer needs a `pyproject.toml`, a
   `vectorize(...) -> Drawing` API, and a tagged release with `checkpoints_fill/best.pth` as an asset.
   Nothing in phase R4 can start before it.
+
+  **R4a done** (ArchiVectorizer `863d89d`, release `v0.1.0`): the repo is an installable package with
+  `vectorize_image(...) -> VectorizeResult` beside the CLI, a console script, and a release carrying the
+  wheel and both checkpoints (`archivectorizer-fill-v1.pth`, `archivectorizer-clean-v1.pth`), which
+  `weights.py` fetches into the cache on first use with its SHA-256 pinned. The API is named
+  `vectorize_image` and returns a `VectorizeResult` of written files, not a `Drawing`; `archi-image` reads
+  the DXF it writes, which is a file an architect wants anyway.
 - **New: the sketch route** — `read_sketch(file, reference)`. A freehand sketch has no measurable scale and no
   wall pairs, so E2's recognizer does not apply. It traces closed outlines, takes one reference from the user
   (a storey height, a known length, a drawn scale bar) and extrudes massing blocks. Honest output: massing,
@@ -249,7 +256,7 @@ architect has.
 | ~~R0~~ | ~~Rename and repackage~~ | S | done |
 | ~~R1~~ | ~~Context first: place the model, glTF, defaults~~ | M | built; verification waits on real data |
 | ~~R3a~~ | ~~`technology` field, resin rules, printer catalogue~~ | M | done |
-| R4a | ArchiVectorizer packaged (other repo) | S | — |
+| ~~R4a~~ | ~~ArchiVectorizer packaged (other repo)~~ | S | done, v0.1.0 |
 | R4b | `archi-image` server, drawings → IFC | L | R0, R4a |
 | R4c | Sketch route | S | R4b |
 | ~~R5~~ | ~~Asset library~~ | M | done, less library trees |
