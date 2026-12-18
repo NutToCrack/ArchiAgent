@@ -11,10 +11,10 @@ import pytest
 from shapely.affinity import rotate, translate
 from shapely.geometry import Point, Polygon, box
 
-from archi_print_prep.config import ArchiError
-from archi_print_prep.site import geo
-from archi_print_prep.site.cad import OutputFrame
-from archi_print_prep.site.tools import export_site_model
+from archi.config import ArchiError
+from archi.site import geo
+from archi.site.cad import OutputFrame
+from archi.site.tools import export_site_model
 from fixtures.make_site import E0, N0, write_green_site
 
 # EPSG:2180 -> PUWG 2000 by pyproj 3.8.0 (PROJ 9.7), stored so that pyproj is no dependency

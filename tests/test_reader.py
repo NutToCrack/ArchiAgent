@@ -1,5 +1,5 @@
-from archi_print_prep.config import Deadline, env_limits
-from archi_print_prep.ifc_reader import load_model
+from archi.config import Deadline, env_limits
+from archi.model.ifc_reader import load_model
 
 
 def _load(jobs, name):

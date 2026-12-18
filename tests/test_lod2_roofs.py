@@ -10,9 +10,9 @@ import numpy as np
 import pytest
 import trimesh
 
-from archi_print_prep.site import services
-from archi_print_prep.site.cad import SiteGeometry
-from archi_print_prep.site.tools import _gis, _load
+from archi.site import services
+from archi.site.cad import SiteGeometry
+from archi.site.tools import _gis, _load
 from fixtures.make_site import E0, N0, write_site
 
 BID = "ID-1465-AAAAAAAA-0000-0000-0000-000000000001"

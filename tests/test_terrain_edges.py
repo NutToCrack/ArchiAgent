@@ -10,8 +10,8 @@ import pytest
 import shapely
 from shapely.geometry import Polygon
 
-from archi_print_prep.site.cad import SiteGeometry
-from archi_print_prep.site.tools import _gis, _load
+from archi.site.cad import SiteGeometry
+from archi.site.tools import _gis, _load
 from fixtures.make_site import E0, N0, write_site
 
 HALF_W = 18.5  # the river's outline, either side of its axis, in metres
@@ -118,7 +118,7 @@ def _obj_groups(path):
 
 @pytest.fixture(scope="module")
 def overpass(jobs):
-    from archi_print_prep.site.tools import export_site_model
+    from archi.site.tools import export_site_model
     from fixtures.make_site import write_bridge_site
 
     job = "site-overpass-abutments-0"
@@ -134,7 +134,7 @@ def overpass(jobs):
 
 def test_each_deck_end_stands_on_an_abutment(overpass):
     import trimesh
-    from archi_print_prep.site import bridges
+    from archi.site import bridges
 
     groups, _ = overpass
     decks = [k for k in groups if k.startswith("bridge_")]
@@ -173,7 +173,7 @@ def test_abutments_are_a_layer_of_their_own(overpass):
 
 
 def test_two_parallel_bridge_lines_close_together_are_one_deck():
-    from archi_print_prep.site import bridges
+    from archi.site import bridges
 
     def way(i, y):
         return {"id": i, "level": "road", "brunnel": "bridge", "width_m": 3.5, "line": [[-40, y], [40, y]]}
@@ -189,8 +189,8 @@ def test_two_parallel_bridge_lines_close_together_are_one_deck():
 def test_the_print_model_has_no_gap_under_a_deck_end(jobs):
     import trimesh
 
-    from archi_print_prep import core
-    from archi_print_prep.site.tools import build_site
+    from archi import core
+    from archi.site.tools import build_site
     from fixtures.make_site import BRIDGE_E, write_bridge_site
 
     job = "site-overpass-print-0000"

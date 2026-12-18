@@ -5,10 +5,10 @@ import json
 import numpy as np
 import pytest
 
-from archi_print_prep.config import ArchiError, Deadline
-from archi_print_prep.site import osm, services
-from archi_print_prep.site.geo import from_2180
-from archi_print_prep.site.tools import GIS_DIR, fetch_site_data
+from archi.config import ArchiError, Deadline
+from archi.site import osm, services
+from archi.site.geo import from_2180
+from archi.site.tools import GIS_DIR, fetch_site_data
 from fixtures.make_site import E0, N0
 from test_site_map import _cmds, _tile
 

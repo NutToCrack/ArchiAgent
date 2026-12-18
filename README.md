@@ -2,31 +2,39 @@
 
 [Polski](README.pl.md)
 
-Archi takes an Archicad or Revit model, or a place in Poland, to a printed architectural scale model on a
-Creality printer. One conversation with Claude drives the chain: inspect the export or fetch the site, plan the
-print, prepare printable parts, check them, preview them and lay them out on the bed. A person approves every
-step that can't be undone. It runs on a Claude Pro plan through local MCP servers, so no API key is needed.
+Archi is an architect's helper inside Claude. Its main job is **the surroundings of a project**: it builds the
+terrain, buildings, streets, greenery, parcels and zoning of a place in Poland from open data, as CAD for the
+architect's own software, as a map to scale, or as a printable model. It also takes an Archicad or Revit export
+to printable parts. One conversation drives each chain, and a person approves every step that can't be undone.
+It runs on a Claude Pro plan through local MCP servers, so no API key is needed.
+
+Where it is going, and in what order, is in [the remodel plan](docs/remodel-plan.md): context first, then
+geometry from drawings, sketches and photos, then printing on any printer rather than only Creality.
 
 ## Status
 
 | Part | State |
 |---|---|
+| Skill `building-site-context` | Prototype |
 | Skill `printing-architectural-models` | Done |
-| Skill `preparing-site-models` | Prototype |
 | Command `/archi:update` | Windows: updates, says what is new and restarts the desktop app. macOS and Linux: updates, and you restart Claude yourself |
-| MCP server `archi-print-prep`: 6 building tools, 4 site tools, 4 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
+| MCP server `archi`: 4 site tools, 6 building tools, 4 resources | Building tools tested on generated IFC models; site tools tested on synthetic data, two Warsaw sites and one in Marki |
 | Archi viewer (results in the chat) | Shows in the Claude desktop app; since 0.5.1 it needs no calls back to the server, tested against a mock host that refuses them as the app does |
-| MCP server `archi-slicer` | Not built. Until then, slice the plate files in Creality Print |
-| MCP server `archi-printer` (Moonraker) | Not built. Printer settings in the plugin are unused until then |
+| MCP server `archi-slicer` | Not built. Until then, slice the plate files in your own slicer |
+| MCP server `archi-printer` | Not built. Printer settings in the plugin are unused until then |
 | Post-print feedback loop | Not built |
 
-Not verified yet: real Archicad 30 and Revit 2027 exports (the tests use generated IFC4 models), a real print
-(the minimum wall and gap values are uncalibrated defaults), and a `.mcpb` build for Claude chat.
+Not verified yet: the site data against Geoportal for a real parcel, real Archicad 30 and Revit 2027 exports
+(the tests use generated IFC4 models), a real print (the minimum wall and gap values are uncalibrated
+defaults), and a `.mcpb` build for Claude chat.
 
-## Site models (prototype)
+Poland only for now. Other countries are [deferred, not refused](docs/remodel-plan.md#r2-beyond-poland--deferred):
+a site outside Poland is turned down with a reason rather than served badly.
 
-Ask Claude for a terrain or context model, or a site map, of a parcel, an address or an area in Poland. Four
-tools do the work:
+## Site context (prototype)
+
+Ask Claude for the surroundings of a plot, an address or an area in Poland — to model on, to draw on, or to
+print. Four tools do the work:
 
 - `fetch_site_data` downloads into the job's `00-gis/` folder:
   - terrain heights from GUGiK's 1 m elevation model;
@@ -207,7 +215,7 @@ Known limits:
 - Road data © OpenStreetMap contributors (ODbL); map tiles by OpenFreeMap, © OpenMapTiles. Tree models ©
   GUGiK (CC BY 4.0). The site plan credits them.
 
-Details are in [site-data.md](skills/preparing-site-models/references/site-data.md).
+Details are in [site-data.md](skills/building-site-context/references/site-data.md).
 
 To run the whole flow without Claude (fetch, build, check, preview, export), use
 `scripts/site_test.py` with the dev venv. With no options it repeats the Marki test: parcel 143402_1.0056.6
@@ -246,7 +254,7 @@ write in.
    If Archi is already installed, run `claude plugin update archi@archi-tools` instead and save the three
    settings with `claude plugin configure archi@archi-tools --values-stdin`. Leave the printer address and
    API key unset; nothing uses them yet.
-7. Run `claude mcp list` and check that `plugin:archi:archi-print-prep` shows Connected. The first start
+7. Run `claude mcp list` and check that `plugin:archi:archi` shows Connected. The first start
    downloads Python packages and can take a minute or two. If uvx isn't found because uv was just
    installed, say so; the restart in step 8 fixes it.
 8. Tell me to restart Claude Code so the plugin loads, and to start Archi work after the restart: until then
@@ -272,7 +280,7 @@ limits follow from the nozzle are in
    ```
 3. Set the jobs folder, your printer's profile id (for example `creality-k2-0.4`) and the language of reports
    (`en`, `pl`, …) when asked, or later with `/plugin configure archi@archi-tools`.
-4. Run `/mcp` and check that `plugin:archi:archi-print-prep` shows as connected. The first start downloads the
+4. Run `/mcp` and check that `plugin:archi:archi` shows as connected. The first start downloads the
    Python packages, about a minute.
 
 To try the plugin without installing it, start Claude Code with it loaded from this folder for one session:
@@ -305,7 +313,7 @@ from the next tool call, with no restart. Printers you add go to `printers.json`
 
 Chat doesn't take plugins: it needs the MCP server in the app's config and the skills uploaded separately.
 
-1. Run `servers/print_prep/.venv/Scripts/python scripts/build_claude_app.py`, adding `--language pl` and
+1. Run `servers/archi/.venv/Scripts/python scripts/build_claude_app.py`, adding `--language pl` and
    `--printer <profile id>` if you want them. It writes `dist/claude_desktop_config.json` and one zip per skill
    in `dist/skills/`. The server entry runs this repo's dev venv, so it always uses the current code and needs
    no uv. Jobs go to `jobs/` in the repo.
@@ -509,7 +517,7 @@ Approved. Export the plates.
 - **Stays as it is in every language:** tool and option names, IFC class names, file names, error messages
   (Claude explains them in your language).
 - **Previews** use the bundled DejaVu Sans font, which covers Latin, Polish, German, Cyrillic and Greek letters.
-- **Adding a checked translation:** copy `servers/print_prep/src/archi_print_prep/data/i18n/en.json` to
+- **Adding a checked translation:** copy `servers/archi/src/archi/data/i18n/en.json` to
   `<code>.json`, translate the values, and add the language's plural rule to `plural_form` in `i18n.py`.
   `tests/test_i18n.py` checks that every message and placeholder is there.
 
@@ -531,7 +539,7 @@ Approved. Export the plates.
     └── log.jsonl           one line per tool call
 ```
 
-## Tools in archi-print-prep
+## Tools in archi
 
 | Tool | What it does | Hints |
 |---|---|---|
@@ -554,7 +562,7 @@ Limits, set in the server's environment: `ARCHI_MAX_IFC_MB` (300), `ARCHI_MAX_TR
 most building triangles `build_site` joins onto the terrain), `ARCHI_MAX_SECONDS` (900), `ARCHI_MAX_TILES` (36
 tiles per site model), `ARCHI_MAX_SIDE_M` (1500 m per side of a fetched area; a bigger one gets a coarser
 terrain raster in the model), `ARCHI_MAX_TERRAIN_POINTS` (250,000 terrain points in a CAD export; a bigger grid is written coarser and the result says so), `ARCHI_MAX_PARALLEL` (2 calls at work at once; more wait their turn). Paths outside
-`ARCHI_JOBS_DIR` are refused. Each call runs in its own process, so a long build doesn't hold up the server or
+`ARCHI_HOME` are refused. Each call runs in its own process, so a long build doesn't hold up the server or
 other calls, and a call stops for good: one Claude cancels stops at its next check, and one still busy 10 s past
 `ARCHI_MAX_SECONDS` inside a step that can't check (a large 3D union) is ended. A call that runs long sends a
 progress update every 15 s, so Claude keeps waiting. `ARCHI_WORKER=thread` runs calls in the server's own process
@@ -591,14 +599,14 @@ instead, as before 0.5.2.
   the interface as JSON (more output tokens); the viewer is a fixed page the server ships.
 - The MCP server is declared in `plugin.json`, not in a root `.mcp.json`. Claude Code would also read a root
   `.mcp.json` as this repo's own project config, where `${CLAUDE_PLUGIN_ROOT}` isn't set and the server fails
-  to start. It lists only `archi-print-prep` until the other two servers exist.
+  to start. It lists only `archi` until the other two servers exist.
 
 ## Development
 
 ```bash
-python -m venv servers/print_prep/.venv
-servers/print_prep/.venv/Scripts/python -m pip install -e servers/print_prep pytest   # bin/ on macOS
-servers/print_prep/.venv/Scripts/python -m pytest
+python -m venv servers/archi/.venv
+servers/archi/.venv/Scripts/python -m pip install -e servers/archi pytest   # bin/ on macOS
+servers/archi/.venv/Scripts/python -m pytest
 ```
 
 The tests build three IFC4 reference models (a one-storey house, a four-storey building, ten massing blocks),
@@ -608,7 +616,7 @@ files against the skill rules. To write the reference models to disk:
 `python tests/fixtures/make_models.py reference-models`.
 
 Archi runs on manifold3d 3.5 and 4.x. The calls that differ between them (even-odd cross sections, offsets with
-a segment count, compose, simplify, and decompose with voids) go through `archi_print_prep/mfx.py`, and
+a segment count, compose, simplify, and decompose with voids) go through `archi/mfx.py`, and
 `tests/test_manifold_api.py` checks every manifold3d name the code uses against the installed version. Run the
 tests on both after changing geometry code, e.g. with `pip install manifold3d==3.5.5` and `==4.0.0`.
 

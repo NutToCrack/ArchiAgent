@@ -2,11 +2,14 @@
 
 [English](README.md)
 
-Archi prowadzi model z Archicada lub Revita, albo miejsce w Polsce, do wydrukowanej makiety architektonicznej
-na drukarce Creality. Całą drogę prowadzi jedna rozmowa z Claude: sprawdzenie eksportu albo pobranie terenu,
-plan wydruku, przygotowanie części do druku, kontrola, podglądy i rozmieszczenie na stole drukarki. Każdy krok,
-którego nie da się cofnąć, zatwierdza człowiek. Działa na planie Claude Pro przez lokalne serwery MCP, więc nie
-potrzeba klucza API.
+Archi to pomocnik architekta w Claude. Jego główne zadanie to **otoczenie projektu**: z danych otwartych buduje
+teren, budynki, ulice, zieleń, działki i plan miejscowy dla miejsca w Polsce — jako CAD do własnego programu,
+jako mapę w skali albo jako makietę do druku. Prowadzi też eksport z Archicada lub Revita do części gotowych do
+druku. Każdą drogę prowadzi jedna rozmowa, a każdy krok, którego nie da się cofnąć, zatwierdza człowiek. Działa
+na planie Claude Pro przez lokalne serwery MCP, więc nie potrzeba klucza API.
+
+Kierunek i kolejność prac opisuje [plan przebudowy](docs/remodel-plan.md): najpierw otoczenie, potem geometria
+z rysunków, szkiców i zdjęć, potem druk na dowolnej drukarce, nie tylko Creality.
 
 Ten plik opisuje instalację i używanie Archi. Szczegóły techniczne (narzędzia, folder zadań, różnice względem
 specyfikacji, praca nad kodem) są w angielskim [README.md](README.md).
@@ -15,16 +18,20 @@ specyfikacji, praca nad kodem) są w angielskim [README.md](README.md).
 
 | Część | Stan |
 |---|---|
+| Skill `building-site-context` (otoczenie projektu) | Prototyp |
 | Skill `printing-architectural-models` (druk budynków) | Gotowy |
-| Skill `preparing-site-models` (modele terenu) | Prototyp |
 | Komenda `/archi:update` (aktualizacja) | Windows: aktualizuje, mówi, co nowego, i restartuje aplikację desktopową. macOS i Linux: aktualizuje, a Claude restartujesz sam |
-| Serwer MCP `archi-print-prep` | Narzędzia do budynków sprawdzone na wygenerowanych modelach IFC; narzędzia terenowe na danych syntetycznych, dwóch miejscach w Warszawie i jednym w Markach |
+| Serwer MCP `archi` | Narzędzia do budynków sprawdzone na wygenerowanych modelach IFC; narzędzia terenowe na danych syntetycznych, dwóch miejscach w Warszawie i jednym w Markach |
 | Przeglądarka Archi (wyniki w czacie) | Działa w aplikacji desktopowej Claude; od 0.5.1 nie potrzebuje wywołań do serwera, sprawdzona z atrapą aplikacji, która ich odmawia tak jak aplikacja |
-| Serwer MCP `archi-slicer` | Jeszcze nie ma. Do tego czasu pliki płyt druku kroi się w Creality Print |
-| Serwer MCP `archi-printer` (Moonraker) | Jeszcze nie ma. Do tego czasu ustawienia drukarki w pluginie nie są używane |
+| Serwer MCP `archi-slicer` | Jeszcze nie ma. Do tego czasu pliki płyt druku kroi się we własnym slicerze |
+| Serwer MCP `archi-printer` | Jeszcze nie ma. Do tego czasu ustawienia drukarki w pluginie nie są używane |
 
-Jeszcze niesprawdzone: prawdziwe eksporty z Archicada 30 i Revita 2027 (testy używają wygenerowanych modeli
-IFC4) oraz prawdziwy wydruk (minimalne grubości ścianek i szczelin to nieskalibrowane wartości domyślne).
+Jeszcze niesprawdzone: dane terenowe względem Geoportalu dla prawdziwej działki, prawdziwe eksporty z
+Archicada 30 i Revita 2027 (testy używają wygenerowanych modeli IFC4) oraz prawdziwy wydruk (minimalne grubości
+ścianek i szczelin to nieskalibrowane wartości domyślne).
+
+Na razie tylko Polska. Inne kraje są [odłożone, nie odrzucone](docs/remodel-plan.md#r2-beyond-poland--deferred):
+miejsce poza Polską Archi odrzuca z wyjaśnieniem, zamiast obsłużyć je źle.
 
 ## Instalacja w Claude Code
 
@@ -54,7 +61,7 @@ Zainstaluj mi plugin Archi z https://github.com/NutToCrack/ArchiAgent. Rozmawiaj
    Jeśli Archi jest już zainstalowane, uruchom zamiast tego `claude plugin update archi@archi-tools` i zapisz
    trzy ustawienia przez `claude plugin configure archi@archi-tools --values-stdin`. Adres drukarki i klucz
    API zostaw puste; na razie nic ich nie używa.
-7. Uruchom `claude mcp list` i sprawdź, czy `plugin:archi:archi-print-prep` ma stan Connected. Pierwsze
+7. Uruchom `claude mcp list` i sprawdź, czy `plugin:archi:archi` ma stan Connected. Pierwsze
    uruchomienie pobiera pakiety Pythona i może potrwać minutę lub dwie. Jeśli uvx nie jest widoczny, bo uv
    dopiero co się zainstalował, powiedz mi o tym; naprawi to restart z kroku 8.
 8. Powiedz mi, żebym zrestartował Claude Code, żeby plugin się wczytał, i żebym z Archi pracował dopiero po
@@ -77,7 +84,7 @@ wynikają minimalne grubości ścianek i szczelin, opisuje
    ```
 3. Gdy Claude Code zapyta, ustaw folder zadań, id profilu drukarki (na przykład `creality-k2-0.4`) i język
    raportów (`pl`). Można to zmienić później przez `/plugin configure archi@archi-tools`.
-4. Uruchom `/mcp` i sprawdź, czy `plugin:archi:archi-print-prep` jest połączony. Pierwsze uruchomienie pobiera
+4. Uruchom `/mcp` i sprawdź, czy `plugin:archi:archi` jest połączony. Pierwsze uruchomienie pobiera
    pakiety Pythona, około minuty.
 
 ### Aktualizacja
@@ -105,7 +112,7 @@ następnego wywołania narzędzia, bez restartu. Własne drukarki trafiają do `
 
 Czat nie obsługuje pluginów: potrzebuje serwera MCP w konfiguracji aplikacji i osobno wgranych skilli.
 
-1. Uruchom `servers/print_prep/.venv/Scripts/python scripts/build_claude_app.py --language pl`, dodając
+1. Uruchom `servers/archi/.venv/Scripts/python scripts/build_claude_app.py --language pl`, dodając
    `--printer <id profilu>`, jeśli chcesz. Skrypt zapisuje `dist/claude_desktop_config.json` i po jednym pliku
    zip na skill w `dist/skills/`.
 2. W aplikacji otwórz Settings > Developer > Edit Config, wklej wpis `mcpServers`, zapisz, a potem zamknij

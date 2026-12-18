@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-from archi_print_prep.site import lane_detect, lanes
+from archi.site import lane_detect, lanes
 from fixtures.make_site import E0, N0
 
 PIXEL = 0.08
@@ -123,9 +123,9 @@ def test_coarse_photos_find_no_lane_lines_and_very_coarse_ones_nothing(tmp_path)
 def test_fetch_reads_the_photo_and_keeps_edits(tmp_path, monkeypatch):
     import json
 
-    from archi_print_prep.config import Deadline
-    from archi_print_prep.site import geo
-    from archi_print_prep.site.tools import ORTHOPHOTO_FILE, ORTHOPHOTO_INFO, _fetch_lanes
+    from archi.config import Deadline
+    from archi.site import geo
+    from archi.site.tools import ORTHOPHOTO_FILE, ORTHOPHOTO_INFO, _fetch_lanes
 
     gis = tmp_path / "00-gis"
     gis.mkdir()

@@ -1,0 +1,237 @@
+# Archi remodel: from print prep to an architect's assistant
+
+18 Dec 2026 · re-frames the implementation plan (30 Nov 2026) and folds in the images design (17 Dec 2026).
+Same principles: code first, local model second, Claude last; verdicts, not data; the project folder is the
+memory; runs on an 8 GB laptop; people confirm what can't be undone; few tools, small results.
+
+Sizes as before: **S** about one working session, **M** two or three, **L** four or more.
+
+## What the purpose becomes
+
+| | Until now | From here |
+|---|---|---|
+| One line | Archicad or Revit model → printed scale model on Creality | Claude as the architect's own helper: context, geometry from images, and output in any form |
+| Main job | Prepare a model for printing | **Build the surroundings of a project** — terrain, buildings, streets, greenery, zoning — as context for design, drawings and presentation |
+| Second job | — | **Make geometry from what the architect already has**: scanned drawings, sketches, photos, reference images; and keep a reusable asset library |
+| Third job | The whole product | **Output**: CAD for the architect's software, maps and sheets, and a print on *whatever* printer they own or hire |
+| Printing | Creality, two profiles | Any FDM or resin printer, any slicer, or a pack for a print service |
+| Coverage | Poland (GUGiK), hard-wired | Poland, at full detail. Other countries later (decided 18 Dec: start small) |
+
+Printing stops being the product and becomes one of three outputs. Nothing already built is thrown away:
+the site stack, the writers (IFC, DXF, OBJ, 3dm), the mesh machinery and the viewer are exactly the parts
+the new purpose needs. What changes is the framing, the seams, and the order of work.
+
+## Where the code stands against that purpose
+
+| Area | Today | What the remodel needs | Size |
+|---|---|---|---|
+| Name and packaging | One server `archi-print-prep`, package `archi_print_prep`; "print" in the plugin description, the marketplace, both skills and both READMEs | Rename to a neutral core; a second, optional heavy server for the image routes | S |
+| Context models | Four site tools, 10k lines, marked **prototype** in the README; never checked against Geoportal for a real parcel | Promoted to the main flow: the project's own model placed in it, context-first defaults, a verification pass | M |
+| Coverage | GUGiK URLs and EPSG:2180 in 16 modules; `in_poland()` gates | Deferred. Poland only; new code must not deepen the coupling | — |
+| Drawings and photos | Nothing; ArchiVectorizer is a separate repo, not a dependency | Phase E as designed, plus a freehand-sketch route | L |
+| Asset library | Trees are generated in code; nothing reusable | `assets/` in the Archi folder, used by site, CAD and print | M |
+| Printers | 2 Creality profiles, FDM assumptions baked into the checks | A catalogue, a `technology` field, resin rules, slicer adapters, printer adapters, a service pack | M–L |
+| Helper layer | Jobs folder, settings app, two skills, one command | Projects folder, more commands, the glance page, continuity between sessions | M |
+
+## The new shape
+
+Two servers, one library. The split is forced by weight, not by taste: torch and EasyOCR add gigabytes, and
+every existing install has to keep working as it does today.
+
+```text
+servers/
+├── archi/                     package `archi` — light: numpy, manifold3d, ifcopenshell, PIL
+│   └── src/archi/
+│       ├── server.py, core.py, config.py, jobs.py, i18n.py, render.py, worker.py   the spine
+│       ├── site/              context: terrain, buildings, roads, greenery, zoning, maps, CAD writers
+│       ├── model/             reading IFC, mesh and manifold helpers
+│       ├── printing/          prep, checks, plates, 3MF, reports
+│       └── ui/                viewer, settings app, later the glance page
+└── image/                     package `archi_image` — heavy, optional, depends on `archi` as a library
+    └── src/archi_image/       drawings (vectorizer), sketches, photos, concept meshes
+```
+
+Tool names stay as they are, so installed skills and habits survive; new tools join the same families.
+The server id changes, which is the one visible break (see Risks).
+
+---
+
+## R0. Rename and repackage · S · **done 18 Dec 2026**
+
+- Server `archi-print-prep` → `archi`; package `archi_print_prep` → `archi`; subpackages as above. The
+  writers stayed in `site/`, where they are used, and `render.py` stayed on the spine, where `site/`,
+  `printing/` and `ui/` all reach it — an `io/` package would only have moved them away from their callers.
+- Plugin description, marketplace description, both READMEs, both skill descriptions and the CHANGELOG
+  restated around context first, printing third.
+- `ARCHI_JOBS_DIR` → `ARCHI_HOME`, old name still read (it is in every existing install's config).
+- Skill `printing-architectural-models` keeps its name; `preparing-site-models` → `building-site-context`,
+  with its description rewritten around context for design, not only for printing.
+
+Done when: the suite passes after the rename, a fresh marketplace install works, and `grep -ri "print prep"`
+finds nothing outside the changelog's history.
+
+**Done 18 Dec 2026.** The suite passes (327 tests). Two things turned up on the way: the developer venv's
+editable install still pointed at the pre-reorg `3d_tools` path, so the suite could not import the package at
+all until it was reinstalled; and with the server named `archi`, the tests' tool-name patterns began matching
+the `/archi:update` slash command, which they now exclude. A fresh marketplace install is still unverified.
+
+## R1. Context first · M
+
+The site stack becomes the main flow, which means finishing the two things that make it usable as context
+rather than as a print:
+
+- **`place_model_on_site(job, model, point | parcel, rotation, zero_height)`** — the `from_model` preset,
+  still open from C1. The architect's own IFC lands on the terrain, in their own grid, at their own zero.
+  Terrain is cut to the building's footprint and the entry level reported against the real ground.
+- **glTF/GLB writer** beside the existing four, so context opens in Twinmotion, Enscape, Blender and the web
+  without a round trip.
+- **Context defaults**: `fetch_site_data` + `export_site_model` become the default path when someone asks for
+  context; `build_site` (print) is asked for, not assumed. The skill and the server instructions change with it.
+- **Honesty line in every result**: terrain source, its cell size, the share of buildings with a guessed
+  height, and the orthophoto's year — one line, not a table.
+- **The verification that never happened**: two real parcels against Geoportal, plus one against an architect's
+  own survey where we have one. Until that passes, the README keeps saying prototype.
+
+Done when: a context model of a real parcel, with the user's own building placed on it, opens in Archicad,
+Rhino and Blender at the right place and height, and the site plan matches Geoportal.
+
+## R2. Beyond Poland · deferred
+
+**Decided 18 Dec 2026: Poland only for now.** The provider seam, UTM and the global terrain tier are not
+built. The design below is kept because the argument for doing the seam early does not go away — it only
+gets more expensive — but nothing in R2 is scheduled, and no release waits on it.
+
+What holds in the meantime, at no cost:
+
+- New site code goes through `services.py` and `geo.py` rather than reaching for a GUGiK URL or EPSG:2180
+  directly, so the seam stays a refactor rather than a rewrite when it is wanted.
+- Every result already states its terrain source, cell size and date, which is what a second tier would need.
+- `in_poland()` stays an honest gate: a site outside Poland is refused with a reason, not served badly.
+
+Kept for when it is wanted: a `Provider` protocol over terrain, buildings, parcels, roads, greenery, water,
+trees, orthophoto and zoning, each declaring cell size, date, licence and extent; `providers/pl_gugik.py` as
+today's code moved; UTM from the transverse Mercator already in `geo.py` (k0 = 0.9996 — nearly free); a keyless
+global tier from the AWS terrain tiles (~30 m PNG, read with PIL) and the OpenFreeMap tiles already in use,
+with no parcels, no zoning and no orthophoto; national 1 m DEMs per country, one module and one fixture test
+each, added when someone actually needs that country.
+
+## R3. Printing on any printer · M
+
+- **`technology: "fdm" | "sla"`** in the printer profile, and the checks branch on it. Resin is not a
+  detail — at 1:500 it is the only way to get a facade, and its rules are different: no FDM minimum gap,
+  hollowing with drain holes, supports and orientation, a thin-wall limit near 0.6 mm, and the LCD area as the bed.
+- **A real catalogue** in `printers.json`: Bambu (A1, P1S, X1C, H2D), Prusa (MK4S, XL, Core One), Creality
+  (Ender 3 V3, K1, K2 as today), Elegoo and Anycubic FDM, and the resin machines architects actually buy
+  (Elegoo Saturn and Mars, Anycubic Photon Mono). Every entry keeps `calibrated: false` and a source URL, as
+  today; the user's own `printers.json` still wins.
+- **Slicer adapters** (`archi-slicer`, generalized from D1): one interface, per-slicer flags, pinned versions,
+  a `--help` test each — OrcaSlicer, Creality Print (an Orca fork), PrusaSlicer, Bambu Studio. Resin slicers
+  have no usable command line: for SLA the tool exports oriented, hollowed, drain-holed STLs and the rules to
+  set, and says plainly that slicing happens in Chitubox or Lychee.
+- **Printer adapters** (`archi-printer`, generalized from D2): Moonraker, Bambu over LAN, PrusaLink,
+  OctoPrint. Upload and start stay two separate calls, both "ask before running", as the spec has them.
+- **`make_print_pack(job, service?)`**: for the architect who doesn't own a printer — plate files, scale,
+  material and finish notes, quantities and an assembly sheet, ready to send to a print bureau.
+
+Done when: the same model prepares, checks and exports correctly for one FDM and one resin profile, a slice
+runs headless on two slicers, and the resin path's report lists hollowing, drain holes and orientation.
+
+## R4. Geometry from images · L
+
+Phase E of the images design, in its order (E1 → E2 → E5 → E3 → E4), with one addition and one change:
+
+- **E1 is blocking and lives in the other repo**: ArchiVectorizer needs a `pyproject.toml`, a
+  `vectorize(...) -> Drawing` API, and a tagged release with `checkpoints_fill/best.pth` as an asset.
+  Nothing in phase R4 can start before it.
+- **New: the sketch route** — `read_sketch(file, reference)`. A freehand sketch has no measurable scale and no
+  wall pairs, so E2's recognizer does not apply. It traces closed outlines, takes one reference from the user
+  (a storey height, a known length, a drawn scale bar) and extrudes massing blocks. Honest output: massing,
+  marked as a concept, never an existing state. This is what most architects mean by "from a sketch", and it
+  is a fraction of E2's work.
+- E2 (measured drawings → IFC), E3 (photos → mesh), E4 (one image → concept mesh) unchanged from the design.
+- Everything lands in the `archi-image` server; the print server stays light.
+
+Done when: the design doc's own acceptance tests pass, plus a sketch of a massing becomes a scaled block model
+that the print chain and the CAD writers accept unchanged.
+
+## R5. Asset library · M
+
+Nothing reusable exists today — trees are generated in code each time, and the image routes will produce
+objects worth keeping.
+
+- `<ARCHI_HOME>/assets/<category>/<asset>/` with the geometry, a thumbnail and `asset.json`: real-world size,
+  source, licence, print-ready flag, LOD.
+- Categories an architect reaches for: trees, cars, people, street furniture, interior furniture, entourage.
+- Used by `build_site` (library trees instead of the procedural ones, when present), `export_site_model`
+  (entourage in the CAD files) and the print chain (scaled, printability-checked).
+- Filled by the user's imports and by the E3/E4 outputs. **Archi ships no assets** — licences differ and we are
+  not a model shop.
+
+Done when: an asset imported once appears, correctly scaled, in a CAD export and in a print plate, and the
+site build uses library trees where they exist and falls back to the generated ones where they don't.
+
+## R6. The helper layer · M
+
+What turns a set of tools into a helper, mostly already planned as A2 and C0:
+
+- **Projects folder** (C0): `projects/<id>/` with `project.json`, its own inbox, site, limits, checks and
+  glance page, so a new short session picks up where the last stopped.
+- **Glance page** (A2): the watcher writes it with no model involved, so looking costs nothing.
+- **Commands**: `/archi:context`, `/archi:print`, `/archi:model`, `/archi:project`, beside `/archi:update`.
+- **Settings app → small dashboard**: the local page already exists and costs no tokens; it grows a project
+  list, the printer catalogue and the asset library.
+
+Done when: "continue with the Mokotów project" in a fresh session finds the project, its site, its limits and
+its last checks without the user naming a path.
+
+## What waits
+
+Phase B (local models), phase C (massing, interiors, elevations, daylight, quick visuals) and D4 (the
+post-print feedback loop) keep their designs and move behind R0–R4. They are checks on a project that Archi
+can already set up; the remodel is about being able to set it up at all, anywhere, from anything the
+architect has.
+
+## Order
+
+| # | Item | Size | Needs |
+|---|---|---|---|
+| ~~R0~~ | ~~Rename and repackage~~ | S | done |
+| R1 | Context first: place the model, glTF, defaults, verification | M | R0 |
+| R3a | `technology` field, resin rules, printer catalogue | M | R0 |
+| R4a | ArchiVectorizer packaged (other repo) | S | — |
+| R4b | `archi-image` server, drawings → IFC | L | R0, R4a |
+| R4c | Sketch route | S | R4b |
+| R5 | Asset library | M | R1 |
+| R6 | Projects, glance, commands | M | R0 |
+| R3b | Slicer adapters | M | R3a |
+| R3c | Printer adapters, print pack | M | R3b |
+
+R2 (coverage beyond Poland) is deferred and sits outside this order.
+
+## Decisions needed
+
+| Decision | Blocks | Default if there's no answer |
+|---|---|---|
+| ~~Global coverage, or Poland only~~ | — | **Decided 18 Dec: Poland only for now; R2 deferred whole** |
+| ~~Rename the server (tool ids change for installed users)~~ | — | **Decided 18 Dec: renamed at 0.9.0** |
+| Resin in v1, or FDM first | R3a | Resin in v1 — it is why a model reads at 1:500 |
+| Sketch route before or after measured drawings | R4c | After E2: it reuses the same vectorizer and gate |
+| Ship any assets, or user-supplied only | R5 | User-supplied only |
+| ~~Keep `preparing-site-models` as the skill name~~ | — | **Decided 18 Dec: renamed to `building-site-context`** |
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| The server rename breaks saved permission allowlists and tool ids in hosts | Do it at 0.9.0, note it at the top of the changelog, keep tool names identical |
+| Poland-only limits who Archi is for | Accepted for now; the seam stays a refactor, not a rewrite, so the decision is reversible |
+| The printer catalogue is uncalibrated guesswork | `calibrated: false` and a source URL per profile, as today; D3's feature gauge calibrates what the user actually owns |
+| Resin rules written without a resin printer | Rules from the machines' own documentation, marked uncalibrated; the first real print corrects them |
+| Scope grows faster than it ships | R0–R1 are the smallest version of the new purpose and stand alone; everything after is independently useful |
+
+## Out of scope
+
+- Hosting data or models online, and any cloud reconstruction or generation API.
+- Native `.pln`/`.rvt` elements — IFC stays the interchange.
+- Selling or shipping third-party assets.
+- Presenting any generated geometry as a survey.

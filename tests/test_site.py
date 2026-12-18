@@ -10,11 +10,11 @@ import zipfile
 import numpy as np
 import pytest
 
-from archi_print_prep import core
-from archi_print_prep.config import ArchiError, Deadline
-from archi_print_prep.site import services
-from archi_print_prep.site.geo import from_2180, in_poland, parse_wkt_polygons, to_2180
-from archi_print_prep.site.tools import build_site, fetch_site_data
+from archi import core
+from archi.config import ArchiError, Deadline
+from archi.site import services
+from archi.site.geo import from_2180, in_poland, parse_wkt_polygons, to_2180
+from archi.site.tools import build_site, fetch_site_data
 from fixtures.make_site import write_site
 
 
@@ -110,8 +110,8 @@ def test_terrain_from_the_old_fetch_asks_for_a_refetch(jobs):
     the CAD export say so, and a job fetched since says nothing."""
     import json
 
-    from archi_print_prep.site.sitemap import make_site_map
-    from archi_print_prep.site.tools import export_site_model
+    from archi.site.sitemap import make_site_map
+    from archi.site.tools import export_site_model
 
     job = "site-synthetic-stale000"
     gis = write_site(jobs / job)
@@ -154,7 +154,7 @@ def test_courtyard_and_party_walls(site_job):
     """The courtyard stays open; the terrace of three houses becomes one block."""
     import trimesh
 
-    from archi_print_prep.jobs import prep_dir
+    from archi.jobs import prep_dir
 
     build_site(site_job, 500, "creality-k2-0.4", terrain="flat", roads="none", mark_parcel=False)
     mesh = trimesh.load_mesh(prep_dir(site_job) / "part-01-site.stl")
@@ -178,7 +178,7 @@ def _square(x: float, y: float, side: float = 4.0):
 
 
 def test_buildings_closer_than_the_gap_form_a_group():
-    from archi_print_prep.site.build import _groups
+    from archi.site.build import _groups
 
     party_wall = [_square(0, 0), _square(4, 0)]
     near = _square(8.3, 0)  # 0.3 mm away: closer than the 0.5 mm gap, so the gap fills
@@ -189,7 +189,7 @@ def test_buildings_closer_than_the_gap_form_a_group():
 
 def test_free_standing_buildings_are_one_prism_each():
     """Nesting stays inside groups, so geometry grows with the number of buildings, not with its square."""
-    from archi_print_prep.site.build import _building_prisms
+    from archi.site.build import _building_prisms
 
     area = _square(-1000, -1000, 2000)
     # 300 houses 6 mm apart, every roof at a different height, as on sloping ground
@@ -203,7 +203,7 @@ def test_free_standing_buildings_are_one_prism_each():
 
 
 def test_buildings_barely_crossing_a_seam_are_trimmed_back():
-    from archi_print_prep.site.build import SEAM_CLEARANCE_MM, _trim_at_seams
+    from archi.site.build import SEAM_CLEARANCE_MM, _trim_at_seams
 
     seam = np.array([10.0])
     none = np.array([])
@@ -234,7 +234,7 @@ def test_a_wall_crossing_a_seam_at_an_angle_ends_square():
     """The wedge a slanting wall leaves at a seam would taper below a wall; its tip goes."""
     import manifold3d as mf
 
-    from archi_print_prep.site.build import _rect, _square_off
+    from archi.site.build import _rect, _square_off
 
     t = np.tan(np.radians(15))
     wedge = mf.CrossSection([np.array([[0, 0], [0, 10], [-10 * t, 10]])])  # left of a seam side at x = 0
@@ -251,7 +251,7 @@ def test_a_wall_cut_at_an_angle_by_the_model_edge_ends_square():
     """The area's outer edge cuts buildings as a seam does: no wedge tapering below a wall along it."""
     import manifold3d as mf
 
-    from archi_print_prep.site.build import SEAM_CLEARANCE_MM, _rect, _trim_at_seams
+    from archi.site.build import SEAM_CLEARANCE_MM, _rect, _trim_at_seams
 
     none = np.array([])
     outer = (0.0, 0.0, 20.0, 20.0)
@@ -274,7 +274,7 @@ def test_check_advice_for_site_tiles_names_site_options():
     """prepare_model's thin_policy means nothing to a site tile: the advice names what build_site can change."""
     import trimesh
 
-    from archi_print_prep import checks
+    from archi.printing import checks
 
     fin = trimesh.creation.box(extents=[10.0, 0.5, 10.0])
     fin.apply_translation([0, 0, 5.0])
@@ -292,7 +292,7 @@ def test_a_tiles_cut_sides_are_not_walls_to_the_check():
     wall away from the cut still fails, and a building (not a tile) keeps its sides."""
     import trimesh
 
-    from archi_print_prep import checks
+    from archi.printing import checks
 
     prof = {"min_wall_mm": 0.8, "target_wall_mm": 1.2, "min_gap_mm": 0.5}
     # a 0.5 mm wall turned 12 degrees off the seam at x = 0, cut by the seam: its faces' probes leave through x = 0
@@ -311,7 +311,7 @@ def test_a_tiles_cut_sides_are_not_walls_to_the_check():
 
 
 def test_terrain_filters_treat_seams_as_edges():
-    from archi_print_prep.site.build import _open_at_edges, _per_tile
+    from archi.site.build import _open_at_edges, _per_tile
 
     z = np.full((21, 41), 3.0)
     z[:, 18:] = 5.0  # high ground that reaches 3 pixels into the left tile, across the seam at column 20
@@ -351,9 +351,9 @@ def test_no_thin_strips_where_tiles_are_cut(jobs):
     # a wall's width into a building, or doesn't meet one
     import trimesh
 
-    from archi_print_prep.jobs import prep_dir
-    from archi_print_prep.render import mesh_to_manifold
-    from archi_print_prep.site.build import _rect
+    from archi.jobs import prep_dir
+    from archi.render import mesh_to_manifold
+    from archi.site.build import _rect
 
     short = []
     for name, inward in (("part-02-site-r1c2", -1), ("part-03-site-r1c3", 1)):  # left and right of the seam
@@ -374,7 +374,7 @@ def test_no_filter_undoes_the_edge_rule():
     along a seam again (filling grooves once did, at the dips the edge rule leaves at seams)."""
     from scipy import ndimage
 
-    from archi_print_prep.site.build import _open_at_edges, _per_tile, _printable_ground
+    from archi.site.build import _open_at_edges, _per_tile, _printable_ground
 
     rng = np.random.default_rng(7)
     cols, rows = [0, 60, 120, 180], [0, 60, 119]
@@ -391,8 +391,8 @@ def test_tiles_survive_the_stl_round_trip(tmp_path):
     STL stores 32-bit floats, so reading the tile back merged them into a pinch: not watertight, five bodies."""
     import trimesh
 
-    from archi_print_prep.prep import manifold_to_trimesh
-    from archi_print_prep.site.build import SiteInput, SiteOptions, build_site_solid, tiles
+    from archi.printing.prep import manifold_to_trimesh
+    from archi.site.build import SiteInput, SiteOptions, build_site_solid, tiles
 
     half_e, half_n = 183.36, 88.8  # a real long plot in Marki, relative to the area centre
     ring = [[-138.84, -48.79], [-143.35, -32.22], [-108.64, -22.28], [-84.7, -15.41], [-60.85, -8.58],
@@ -423,7 +423,7 @@ def test_build_site_refuses_a_union_too_big(site_job, monkeypatch):
 def test_deadline_stops_a_cancelled_call():
     import threading
 
-    from archi_print_prep import config
+    from archi import config
 
     cancelled = threading.Event()
     config.set_cancel_event(cancelled)
@@ -448,7 +448,7 @@ def test_tiles_when_bigger_than_bed(site_job):
 def test_dual_carriageways_keep_their_median_and_round_only_junction_corners():
     from shapely.geometry import LineString, Point
 
-    from archi_print_prep.site import roads as road_shapes
+    from archi.site import roads as road_shapes
 
     def way(line):
         return {"level": "road", "width_m": 7.0, "line": line}
@@ -467,7 +467,7 @@ def test_dual_carriageways_keep_their_median_and_round_only_junction_corners():
 def test_cad_terrain_is_cut_exactly_along_the_road_edges():
     from shapely.geometry import LineString, box
 
-    from archi_print_prep.site.cad import cut_along
+    from archi.site.cad import cut_along
 
     xs, ys = np.arange(0.0, 21.0), np.arange(0.0, 16.0)
     X, Y = np.meshgrid(xs, ys)
@@ -501,9 +501,9 @@ def test_export_for_design_software(site_job, jobs):
     import ifcopenshell
     import trimesh
 
-    from archi_print_prep.config import Deadline, env_limits
-    from archi_print_prep.ifc_reader import load_model
-    from archi_print_prep.site.tools import export_site_model
+    from archi.config import Deadline, env_limits
+    from archi.model.ifc_reader import load_model
+    from archi.site.tools import export_site_model
 
     data = export_site_model(site_job).data
     assert data["origin_2180"] == [637000.0, 487000.0] and data["buildings"] == 6 and data["plot_outlines"] == 1
@@ -548,7 +548,7 @@ def test_build_checks_its_input(site_job):
 
 
 def test_site_scale_fit():
-    from archi_print_prep.site.tools import _at_scales, _site_fit
+    from archi.site.tools import _at_scales, _site_fit
 
     bed = [260, 260, 260]  # 250 mm usable per tile
     fit = _site_fit(120, 120, bed)
@@ -572,8 +572,8 @@ def test_build_site_refuses_too_many_tiles(site_job, monkeypatch):
 
 
 def test_tile_and_area_limits_are_settings(jobs, monkeypatch):
-    from archi_print_prep.config import env_limits
-    from archi_print_prep.site.tools import _site_fit
+    from archi.config import env_limits
+    from archi.site.tools import _site_fit
 
     assert (env_limits().max_tiles, env_limits().max_side_m) == (36, 1500.0)
     monkeypatch.setenv("ARCHI_MAX_TILES", "81")
@@ -600,7 +600,7 @@ class _Countdown:
 
 def test_the_deadline_reaches_into_one_big_group_of_buildings():
     """A whole district closer than the gap is one group; the deadline used to be checked once for all of it."""
-    from archi_print_prep.site.build import _building_prisms
+    from archi.site.build import _building_prisms
 
     area = _square(-1000, -1000, 2000)
     placed = [(_square(4.0 * (i % 30), 4.0 * (i // 30)), 5.0 + 0.2 * (i % 60)) for i in range(900)]  # one block
@@ -616,7 +616,7 @@ def test_roof_tiers_joined_from_the_top_match_joining_each_from_scratch():
     down, the prisms are the ones joining all those footprints anew for every roof height gave."""
     import manifold3d as mf
 
-    from archi_print_prep.site.build import LAYER_MM, _building_prisms, _unpinch
+    from archi.site.build import LAYER_MM, _building_prisms, _unpinch
 
     rng = np.random.default_rng(5)
     area = _square(-1000, -1000, 2000)
@@ -636,8 +636,8 @@ def test_roof_tiers_joined_from_the_top_match_joining_each_from_scratch():
 
 def test_the_deadline_reaches_into_the_long_loops_of_a_build(site_job):
     """Buildings, their footprints on the raster, contour levels, roof heights, tiles: all check the deadline."""
-    from archi_print_prep.site.build import SiteOptions, build_site_solid, tiles
-    from archi_print_prep.site.tools import _gis, _load
+    from archi.site.build import SiteOptions, build_site_solid, tiles
+    from archi.site.tools import _gis, _load
 
     _, site = _load(_gis(site_job))
     opts = SiteOptions(scale=200, terrain="contour", contour_interval_m=0.25, tile_mm=(250.0, 250.0))
@@ -656,9 +656,9 @@ def test_bodies_without_volume_are_left_out_of_the_tiles():
     import manifold3d as mf
     import trimesh
 
-    from archi_print_prep import mfx
-    from archi_print_prep.site.build import without_empty_bodies
-    from archi_print_prep.site.tools import stl_ready, without_membranes
+    from archi.model import mfx
+    from archi.site.build import without_empty_bodies
+    from archi.site.tools import stl_ready, without_membranes
 
     box = trimesh.creation.box((10, 10, 5))
     v = len(box.vertices)
@@ -685,7 +685,7 @@ def test_surfaces_that_touch_along_an_edge_stay_watertight_in_an_stl():
     an edge of four faces. A tree's crown grazing the ground left 1-13 such edges in tiles of Marki."""
     import manifold3d as mf
 
-    from archi_print_prep.site.tools import stl_ready
+    from archi.site.tools import stl_ready
 
     kiss = mf.Manifold.cube((10, 10, 5)) + mf.Manifold.cube((10, 10, 5)).translate((10, 10, 0))
     stl, _ = stl_ready(kiss)
@@ -698,9 +698,9 @@ def test_small_closed_pockets_are_filled():
     check, though a slicer fills it anyway."""
     import manifold3d as mf
 
-    from archi_print_prep import mfx
-    from archi_print_prep.site.build import without_empty_bodies
-    from archi_print_prep.site.tools import stl_ready
+    from archi.model import mfx
+    from archi.site.build import without_empty_bodies
+    from archi.site.tools import stl_ready
 
     pocket = mf.Manifold.cube((10, 10, 5)) - mf.Manifold.cube((0.5, 0.5, 0.5)).translate((4, 4, 2))
     assert len(mfx.shells(pocket)) == 2
@@ -715,8 +715,8 @@ def test_build_site_leaves_membranes_out(site_job, monkeypatch):
     """Even when the mesh of a tile comes with a membrane, the part on disk is one closed body."""
     import trimesh
 
-    from archi_print_prep import prep
-    from archi_print_prep.jobs import prep_dir
+    from archi.printing import prep
+    from archi.jobs import prep_dir
 
     plain = prep.manifold_to_trimesh
 
@@ -747,7 +747,7 @@ def test_exact_terrain_tiles_are_closed(site_job):
 
 def _overlapping_sites():
     """Two jobs on one slope that overlap by 60 m: the west one reaches 3 m lower than the east one."""
-    from archi_print_prep.site.build import SiteInput
+    from archi.site.build import SiteInput
 
     def site(e0):
         es, ns = np.arange(e0, e0 + 121.0), np.arange(0.0, 121.0)
@@ -761,7 +761,7 @@ def _overlapping_sites():
 
 def _ground(solid, x, y):
     """The top of the model straight above each (x, y), in mm."""
-    from archi_print_prep import prep
+    from archi.printing import prep
 
     mesh = prep.manifold_to_trimesh(solid)
     origins = np.column_stack([x, y, np.full(len(x), 200.0)])
@@ -776,7 +776,7 @@ def _ground(solid, x, y):
 def test_jobs_with_one_datum_meet_flush(terrain):
     """Neighbouring jobs of a grid share one height frame and one set of contour levels when built with the same
     datum_h. Each counted from its own lowest point, they don't: the ground of one stands 6 mm above the other."""
-    from archi_print_prep.site.build import SiteOptions, build_site_solid
+    from archi.site.build import SiteOptions, build_site_solid
 
     west, east = _overlapping_sites()
     datum = float(min(west.heights.min(), east.heights.min()))
@@ -800,7 +800,7 @@ def test_jobs_with_one_datum_meet_flush(terrain):
 
 
 def test_datum_h_is_checked_and_lowers_the_base(site_job):
-    from archi_print_prep.site.tools import _gis, _load
+    from archi.site.tools import _gis, _load
 
     with pytest.raises(ArchiError, match="above this site's lowest ground"):
         build_site(site_job, 500, "creality-k2-0.4", terrain="exact", datum_h=200.0)

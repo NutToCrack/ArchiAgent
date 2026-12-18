@@ -3,9 +3,9 @@
 The same calls the skill makes, with the gates answered by the options below. Needs the internet for the fetch
 (GUGiK public services) and the dev venv:
 
-    servers/print_prep/.venv/Scripts/python scripts/site_test.py                         # the Marki test
-    servers/print_prep/.venv/Scripts/python scripts/site_test.py --address "Marki, Okólna 2"
-    servers/print_prep/.venv/Scripts/python scripts/site_test.py --parcel 146510_8.0503.139/1 --scale 500 --terrain contour
+    servers/archi/.venv/Scripts/python scripts/site_test.py                         # the Marki test
+    servers/archi/.venv/Scripts/python scripts/site_test.py --address "Marki, Okólna 2"
+    servers/archi/.venv/Scripts/python scripts/site_test.py --parcel 146510_8.0503.139/1 --scale 500 --terrain contour
 
 Files go to <jobs>/<job_id>/: 00-gis (data), 02-prep (print parts and previews), cad (IFC, DXF, OBJ, CSV).
 """
@@ -38,10 +38,10 @@ def main() -> int:
         # the Marki test: a lot east of Decathlon Targówek, 250 m square around it, one 250 mm tile at 1:1000
         a.parcel, a.size = "143402_1.0056.6", a.size or 250.0
 
-    os.environ["ARCHI_JOBS_DIR"] = a.jobs
-    from archi_print_prep import core
-    from archi_print_prep.config import ArchiError
-    from archi_print_prep.site.tools import build_site, export_site_model, fetch_site_data
+    os.environ["ARCHI_HOME"] = a.jobs
+    from archi import core
+    from archi.config import ArchiError
+    from archi.site.tools import build_site, export_site_model, fetch_site_data
 
     def step(name, fn, *args, **kw):
         t = time.time()

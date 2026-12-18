@@ -8,8 +8,8 @@ import json
 import numpy as np
 import pytest
 
-from archi_print_prep.config import ArchiError
-from archi_print_prep.site.tools import export_site_model
+from archi.config import ArchiError
+from archi.site.tools import export_site_model
 from fixtures.make_site import BRIDGE_E, E0, N0, SEAM_N, write_bridge_pair
 
 

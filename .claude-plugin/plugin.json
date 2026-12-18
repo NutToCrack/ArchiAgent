@@ -1,15 +1,15 @@
 {
   "name": "archi",
   "displayName": "Archi",
-  "version": "0.8.1",
-  "description": "Prepare Archicad and Revit models for 3D printing on Creality printers",
+  "version": "0.9.0",
+  "description": "An architect's helper: a project's surroundings from open data, models from drawings and photos, and output as CAD, maps or a print",
   "author": { "name": "Karol Orzechowski" },
   "mcpServers": {
-    "archi-print-prep": {
+    "archi": {
       "command": "uvx",
-      "args": ["--python", "3.12", "--from", "${CLAUDE_PLUGIN_ROOT}/servers/print_prep", "archi-print-prep"],
+      "args": ["--python", "3.12", "--from", "${CLAUDE_PLUGIN_ROOT}/servers/archi", "archi"],
       "env": {
-        "ARCHI_JOBS_DIR": "${user_config.jobs_dir}",
+        "ARCHI_HOME": "${user_config.jobs_dir}",
         "ARCHI_PRINTER": "${user_config.printer}",
         "ARCHI_LANGUAGE": "${user_config.language}"
       }
@@ -18,8 +18,8 @@
   "userConfig": {
     "jobs_dir": {
       "type": "string",
-      "title": "Jobs folder",
-      "description": "Where Archi keeps exports, prepared parts and sliced files"
+      "title": "Archi folder",
+      "description": "Where Archi keeps site data, exports, CAD files, maps and printable parts"
     },
     "printer": {
       "type": "string",

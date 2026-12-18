@@ -14,8 +14,9 @@ REPO = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(autouse=True)
 def _own_settings_file(tmp_path, monkeypatch):
-    """Never read the developer's real ~/Archi/settings.json."""
+    """Never read the developer's real ~/Archi/settings.json, or the pre-0.9.0 folder variable."""
     monkeypatch.setenv("ARCHI_SETTINGS_FILE", str(tmp_path / "settings.json"))
+    monkeypatch.delenv("ARCHI_JOBS_DIR", raising=False)
 
 
 @pytest.fixture(scope="session")
@@ -25,19 +26,19 @@ def jobs(tmp_path_factory) -> Path:
     build_house(inbox / "house.ifc")
     build_tower(inbox / "tower.ifc")
     build_massing(inbox / "massing.ifc")
-    old = os.environ.get("ARCHI_JOBS_DIR")
-    os.environ["ARCHI_JOBS_DIR"] = str(root)
+    old = os.environ.get("ARCHI_HOME")
+    os.environ["ARCHI_HOME"] = str(root)
     yield root
     if old is None:
-        os.environ.pop("ARCHI_JOBS_DIR", None)
+        os.environ.pop("ARCHI_HOME", None)
     else:
-        os.environ["ARCHI_JOBS_DIR"] = old
+        os.environ["ARCHI_HOME"] = old
 
 
 @pytest.fixture(scope="session")
 def prepared(jobs):
     """Each reference model prepared once with the defaults: name -> prepare_model output data."""
-    from archi_print_prep import core
+    from archi import core
 
     out = {}
     for name, scale in (("house", 200), ("tower", 200), ("massing", 500)):

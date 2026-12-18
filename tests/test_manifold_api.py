@@ -1,5 +1,5 @@
 """Every manifold3d name Archi uses exists in the installed version, and the calls that differ between 3.5 and 4.x
-(archi_print_prep.mfx) work the same on both.
+(archi.model.mfx) work the same on both.
 
 manifold3d 4.0 removed names Archi called (FillRule, the circular_segments keyword, Manifold.compose), and every
 site build failed in users' hands. A breaking release should fail here instead.
@@ -14,9 +14,9 @@ import manifold3d as mf
 import numpy as np
 import pytest
 
-from archi_print_prep import mfx
+from archi.model import mfx
 
-SRC = Path(__file__).resolve().parents[1] / "servers" / "print_prep" / "src" / "archi_print_prep"
+SRC = Path(__file__).resolve().parents[1] / "servers" / "archi" / "src" / "archi"
 
 # Module and class names Archi reaches as mf.<name>. A new one in the code fails test_names_are_listed until it is
 # added here. Names only one version has are reached in mfx with getattr, and are not listed.

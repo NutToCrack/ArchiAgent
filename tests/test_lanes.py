@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 from shapely.geometry import LineString, Polygon
 
-from archi_print_prep.config import ArchiError, Deadline
-from archi_print_prep.site import geo, lanes
+from archi.config import ArchiError, Deadline
+from archi.site import geo, lanes
 from fixtures.make_site import E0, N0
 
 
@@ -127,7 +127,7 @@ def _lanes_job(jobs, name):
 
 
 def test_lane_lines_in_the_cad_files(jobs):
-    from archi_print_prep.site.tools import export_site_model
+    from archi.site.tools import export_site_model
 
     name, _ = _lanes_job(jobs, "site-synthetic-lanes-0000")
     data = export_site_model(name, formats=["dxf", "obj", "ifc"]).data
@@ -154,7 +154,7 @@ def test_lane_lines_show_on_the_map_at_1_to_500_and_not_at_1_to_2000(jobs):
     import numpy as np
     from PIL import Image
 
-    from archi_print_prep.site import sitemap
+    from archi.site import sitemap
 
     name, gis = _lanes_job(jobs, "site-synthetic-lanes-map-0000")
     with_lanes = sitemap.make_site_map(name, scale=500, pages=["plan"]).data

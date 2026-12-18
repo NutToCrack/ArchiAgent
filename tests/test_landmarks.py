@@ -7,7 +7,7 @@ import pytest
 import trimesh
 from shapely.geometry import box
 
-from archi_print_prep.site import landmarks
+from archi.site import landmarks
 from fixtures.make_site import E0, N0
 
 CELL = 0.5
@@ -142,7 +142,7 @@ def _job(jobs, name, with_surface=True, tower=True):
 def test_export_marks_and_builds_the_landmark(jobs):
     import json
 
-    from archi_print_prep.site.tools import export_site_model
+    from archi.site.tools import export_site_model
 
     name = _job(jobs, "site-synthetic-landmark-0000")
     data = export_site_model(name, formats=["obj", "dxf", "ifc"]).data
@@ -163,8 +163,8 @@ def test_export_marks_and_builds_the_landmark(jobs):
 
 
 def test_without_the_surface_model_the_export_is_as_before(jobs):
-    from archi_print_prep.config import ArchiError
-    from archi_print_prep.site.tools import export_site_model
+    from archi.config import ArchiError
+    from archi.site.tools import export_site_model
 
     name = _job(jobs, "site-synthetic-nolandmark-0000", with_surface=False)
     data = export_site_model(name, formats=["obj"]).data
@@ -175,7 +175,7 @@ def test_without_the_surface_model_the_export_is_as_before(jobs):
 
 
 def test_landmarks_can_be_added_and_left_out_by_id(jobs):
-    from archi_print_prep.site.tools import export_site_model
+    from archi.site.tools import export_site_model
 
     name = _job(jobs, "site-synthetic-landmark-ids-0000")
     left = export_site_model(name, formats=["obj"], landmarks={"leave_out": ["tower"]}).data
@@ -187,7 +187,7 @@ def test_landmarks_can_be_added_and_left_out_by_id(jobs):
 def test_a_guessed_building_is_corrected_by_the_scan_or_noted_when_it_is_not_in_it(jobs):
     import json
 
-    from archi_print_prep.site.tools import export_site_model
+    from archi.site.tools import export_site_model
 
     name = _job(jobs, "site-synthetic-landmark-guess-0000")
     path = jobs / name / "00-gis" / "buildings.json"

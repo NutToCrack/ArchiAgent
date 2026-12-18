@@ -49,7 +49,7 @@ def test_mcp_servers_point_at_real_servers():
 
 
 def test_both_skills_present():
-    assert {d.name for d in SKILLS} == {"printing-architectural-models", "preparing-site-models"}
+    assert {d.name for d in SKILLS} == {"printing-architectural-models", "building-site-context"}
 
 
 @pytest.mark.parametrize("skill", SKILLS, ids=lambda d: d.name)
@@ -64,20 +64,20 @@ def test_skill_rules(skill):
     assert len(text.splitlines()) < 500
     for link in re.findall(r"\]\((references/[^)]+)\)", text):
         assert (skill / link).is_file(), link
-    # tools are named in full
-    for tool in re.findall(r"`(archi-[a-z-]+:[a-z_]+)`", text):
+    # tools are named in full; `/archi:...` is a slash command, not a tool
+    for tool in re.findall(r"`(?<!/)(archi[a-z-]*:[a-z_]+)`", text):
         server, name = tool.split(":")
-        assert server in {"archi-print-prep", "archi-slicer", "archi-printer"}
+        assert server in {"archi", "archi-slicer", "archi-printer"}
 
 
 @pytest.mark.parametrize("skill", SKILLS, ids=lambda d: d.name)
-def test_skill_names_only_existing_print_prep_tools(skill):
-    from archi_print_prep.server import mcp  # noqa: F401  (import registers the tools)
+def test_skill_names_only_existing_tools(skill):
+    from archi.server import mcp  # noqa: F401  (import registers the tools)
     import anyio
 
     names = {t.name for t in anyio.run(mcp.list_tools)}
     text = (skill / "SKILL.md").read_text(encoding="utf-8")
-    used = set(re.findall(r"archi-print-prep:([a-z_]+)", text))
+    used = set(re.findall(r"(?<!/)\barchi:([a-z_]+)", text))
     assert used and used <= names, used - names
 
 
@@ -135,8 +135,8 @@ def test_no_secrets_in_repo():
 
 @pytest.mark.parametrize("value", ["", "${user_config.jobs_dir}"])
 def test_jobs_folder_defaults_when_the_setting_is_empty(monkeypatch, tmp_path, value):
-    from archi_print_prep import config
+    from archi import config
 
     monkeypatch.setattr(config, "DEFAULT_JOBS_DIR", tmp_path / "Archi" / "jobs")
-    monkeypatch.setenv("ARCHI_JOBS_DIR", value)
+    monkeypatch.setenv("ARCHI_HOME", value)
     assert config.jobs_dir() == (tmp_path / "Archi" / "jobs").resolve() and config.jobs_dir().is_dir()

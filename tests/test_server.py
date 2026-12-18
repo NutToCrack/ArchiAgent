@@ -18,8 +18,8 @@ ONLINE = {"fetch_site_data"}  # the only tool that may reach the internet
 
 
 async def _session(jobs, fn):
-    env = {**os.environ, "ARCHI_JOBS_DIR": str(jobs)}
-    params = StdioServerParameters(command=sys.executable, args=["-m", "archi_print_prep.server"], env=env)
+    env = {**os.environ, "ARCHI_HOME": str(jobs)}
+    params = StdioServerParameters(command=sys.executable, args=["-m", "archi.server"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -86,8 +86,8 @@ class _Ctx:
 
 def test_long_calls_send_progress(jobs, monkeypatch):
     """Claude Code stops waiting after 30 minutes of silence; a working tool keeps telling it so."""
-    from archi_print_prep import server
-    from archi_print_prep.core import ToolOutput
+    from archi import server
+    from archi.core import ToolOutput
 
     monkeypatch.setattr(server, "HEARTBEAT_S", 0.05)
     ctx = _Ctx()
@@ -106,8 +106,8 @@ def test_long_calls_send_progress(jobs, monkeypatch):
 
 def test_a_cancelled_call_stops_working(jobs, monkeypatch):
     """When the client cancels or gives up, the worker thread stops at its next deadline check."""
-    from archi_print_prep import server
-    from archi_print_prep.config import ArchiError, Deadline
+    from archi import server
+    from archi.config import ArchiError, Deadline
 
     stopped = threading.Event()
 
@@ -134,7 +134,7 @@ def test_the_gil_is_why_tools_run_in_their_own_process():
     of the server: other calls, and the event loop that sends progress. That's why each call gets a process."""
     import manifold3d as mf
 
-    from archi_print_prep import mfx
+    from archi.model import mfx
     import numpy as np
 
     rng = np.random.default_rng(1)
@@ -159,7 +159,7 @@ def test_the_gil_is_why_tools_run_in_their_own_process():
 
 
 def test_tools_run_in_their_own_process(jobs):
-    from archi_print_prep import server
+    from archi import server
     from fixtures import stand_in_tools as t
 
     res = anyio.run(server._run, "where", {}, t.where, _Out, _Ctx())
@@ -171,7 +171,7 @@ def test_tools_run_in_their_own_process(jobs):
 def test_errors_come_back_from_the_process(jobs):
     from mcp.server.mcpserver.exceptions import ToolError
 
-    from archi_print_prep import server
+    from archi import server
     from fixtures import stand_in_tools as t
 
     try:
@@ -191,7 +191,7 @@ def test_a_call_stuck_past_the_time_limit_is_stopped(jobs, monkeypatch):
     14.7 hours against a 4-hour limit)."""
     from mcp.server.mcpserver.exceptions import ToolError
 
-    from archi_print_prep import server
+    from archi import server
     from fixtures import stand_in_tools as t
 
     monkeypatch.setattr(server, "HEARTBEAT_S", 0.05)
@@ -207,7 +207,7 @@ def test_a_call_stuck_past_the_time_limit_is_stopped(jobs, monkeypatch):
 
 
 def test_a_cancelled_call_stops_its_process(jobs, tmp_path, monkeypatch):
-    from archi_print_prep import server
+    from archi import server
     from fixtures import stand_in_tools as t
 
     monkeypatch.setattr(server, "KILL_GRACE_S", 30.0)  # it stops by itself, at its next deadline check
@@ -226,7 +226,7 @@ def test_a_cancelled_call_stops_its_process(jobs, tmp_path, monkeypatch):
 
 
 def test_calls_past_the_parallel_limit_wait_their_turn(jobs, monkeypatch):
-    from archi_print_prep import server
+    from archi import server
     from fixtures import stand_in_tools as t
 
     monkeypatch.setattr(server, "HEARTBEAT_S", 0.1)

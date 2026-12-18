@@ -8,9 +8,9 @@ import pytest
 import trimesh
 from PIL import Image
 
-from archi_print_prep import config, core
-from archi_print_prep.site import bridges, sitemap
-from archi_print_prep.site.tools import build_site, export_site_model
+from archi import config, core
+from archi.site import bridges, sitemap
+from archi.site.tools import build_site, export_site_model
 from fixtures.make_site import BRIDGE_E, CUT_HALF_M, CUT_SLOPE_M, E0, GROUND_M, N0, write_bridge_site
 
 PRINTER = "creality-k2-0.4"
@@ -318,8 +318,8 @@ def test_a_measured_deck_takes_the_surface_models_top():
 
 
 def test_the_surface_model_is_read_from_the_services_ascii_grid(monkeypatch):
-    from archi_print_prep.config import Deadline
-    from archi_print_prep.site import services
+    from archi.config import Deadline
+    from archi.site import services
 
     grid = "\r\n".join(" ".join(["103.0" if 2 <= r <= 5 else "100.0"] * 20) for r in range(8))
     answer = (b"--wcs\r\nContent-Type: image/x-aaigrid\r\n\r\nncols 20\r\nnrows 8\r\nxllcorner 100.0\r\nyllcorner 0.0\r\n"

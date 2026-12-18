@@ -3,6 +3,27 @@
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
 `servers/print_prep/pyproject.toml`; to get a new one, run `/archi:update`.
 
+## 0.9.0 (2026-12-18)
+
+Archi is reframed as an architect's helper: the surroundings of a project first, printing as one of three
+outputs. See [the remodel plan](docs/remodel-plan.md). Nothing a tool does has changed in this version; what
+changed is what things are called.
+
+**Changes you will notice when you update:**
+
+- The **MCP server is now `archi`**, not `archi-print-prep`. Tool ids change with it, so a saved permission
+  allowlist that names `archi-print-prep` has to be written again (for example
+  `mcp__plugin_archi_archi-print-prep__build_site` becomes `mcp__plugin_archi_archi__build_site`). The tools
+  themselves keep their names.
+- The skill **`preparing-site-models` is now `building-site-context`**. If you uploaded it to the desktop app,
+  upload the new zip and remove the old skill.
+- The folder setting's variable is **`ARCHI_HOME`**. `ARCHI_JOBS_DIR` is still read, so an install that hasn't
+  been updated keeps working.
+
+Under the hood the Python package is `archi`, with `model/`, `printing/`, `ui/` and `site/` inside it, and the
+server folder is `servers/archi/`. Poland stays the only coverage; other countries are deferred, and a site
+outside Poland is still turned down with a reason.
+
 ## 0.8.1 (2026-12-16)
 
 - Adds the **settings app**: `Archi-settings.cmd` (or `archi-settings`) opens a local page for the jobs folder,

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from archi_print_prep import i18n
+from archi import i18n
 from fixtures.make_models import build_house
 
 PKG = Path(i18n.__file__).parent
@@ -118,7 +118,7 @@ def test_planning_limits_use_the_terms_of_the_general_plan():
 
 
 def test_preview_font_draws_polish_letters():
-    from archi_print_prep import render
+    from archi import render
 
     font = render._font(20)
     # DejaVu has real glyphs for these; a font without them draws the same empty box for each
@@ -128,7 +128,7 @@ def test_preview_font_draws_polish_letters():
 
 @pytest.fixture
 def polish_jobs(monkeypatch, tmp_path):
-    monkeypatch.setenv("ARCHI_JOBS_DIR", str(tmp_path))
+    monkeypatch.setenv("ARCHI_HOME", str(tmp_path))
     monkeypatch.setenv("ARCHI_LANGUAGE", "pl")
     monkeypatch.delenv("ARCHI_PRINTER", raising=False)
     build_house(tmp_path / "inbox" / "house.ifc")
@@ -136,7 +136,7 @@ def polish_jobs(monkeypatch, tmp_path):
 
 
 def test_a_whole_job_in_polish(polish_jobs):
-    from archi_print_prep import core
+    from archi import core
 
     plan = core.plan_print("inbox/house.ifc", 200)
     assert plan.summary.startswith("W skali 1:200 model ma")
@@ -153,7 +153,7 @@ def test_a_whole_job_in_polish(polish_jobs):
 
 
 def test_site_files_in_polish(polish_jobs):
-    from archi_print_prep.site.tools import build_site, export_site_model
+    from archi.site.tools import build_site, export_site_model
     from fixtures.make_site import write_site
 
     write_site(polish_jobs / "site-synthetic-00000000")
@@ -166,7 +166,7 @@ def test_site_files_in_polish(polish_jobs):
 
 
 def test_settings_resource_tells_claude_the_file_language(polish_jobs, monkeypatch):
-    from archi_print_prep.server import settings_resource
+    from archi.server import settings_resource
 
     s = json.loads(settings_resource())
     assert s["language"]["files_in"] == "pl" and s["language"]["note"] is None
@@ -179,4 +179,4 @@ def test_settings_resource_tells_claude_the_file_language(polish_jobs, monkeypat
 def test_plugin_passes_the_language_setting():
     plugin = json.loads((Path(__file__).resolve().parents[1] / ".claude-plugin" / "plugin.json").read_text("utf-8"))
     assert "language" in plugin["userConfig"]
-    assert plugin["mcpServers"]["archi-print-prep"]["env"]["ARCHI_LANGUAGE"] == "${user_config.language}"
+    assert plugin["mcpServers"]["archi"]["env"]["ARCHI_LANGUAGE"] == "${user_config.language}"

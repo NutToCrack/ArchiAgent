@@ -7,8 +7,8 @@ import json
 
 import pytest
 
-from archi_print_prep.site import cad
-from archi_print_prep.site.tools import export_site_model
+from archi.site import cad
+from archi.site.tools import export_site_model
 from test_cad_layers import layered_job  # noqa: F401  (a fixture)
 
 rh = pytest.importorskip("rhino3dm")
@@ -80,7 +80,7 @@ def test_objects_match_the_obj(exported):
 
 def test_unweld_splits_creases_only():
     import numpy as np
-    from archi_print_prep.site.rhino import _unweld
+    from archi.site.rhino import _unweld
 
     # two triangles sharing an edge: flat (stay welded) and folded 90° (split)
     v = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0.0]])
@@ -94,7 +94,7 @@ def test_unweld_splits_creases_only():
 def test_missing_rhino3dm_fails_clearly_and_keeps_the_other_formats(layered_job, jobs, monkeypatch):  # noqa: F811
     import sys
 
-    from archi_print_prep.config import ArchiError
+    from archi.config import ArchiError
 
     monkeypatch.setitem(sys.modules, "rhino3dm", None)  # as if there were no build for this system
     with pytest.raises(ArchiError, match="rhino3dm"):

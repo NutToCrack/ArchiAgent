@@ -12,9 +12,9 @@ import numpy as np
 import pytest
 from shapely.geometry import Point, box
 
-from archi_print_prep.site import roads as road_shapes
-from archi_print_prep.site import services
-from archi_print_prep.site.tools import export_site_model
+from archi.site import roads as road_shapes
+from archi.site import services
+from archi.site.tools import export_site_model
 from fixtures.make_site import E0, N0, _box
 from test_greenery import _dxf_pairs, write_green_site
 
@@ -214,7 +214,7 @@ def _cache(folder, teryt: str, layers: dict[str, str]) -> None:
 
 
 def test_bdot_slopes_and_car_parks(tmp_path):
-    from archi_print_prep.config import Deadline
+    from archi.config import Deadline
 
     bbox = (1000.0, 2000.0, 1100.0, 2100.0)
     square = [[1010, 2010], [1030, 2010], [1030, 2030], [1010, 2030], [1010, 2010]]

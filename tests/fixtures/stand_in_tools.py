@@ -6,8 +6,8 @@ import os
 import time
 from pathlib import Path
 
-from archi_print_prep.config import ArchiError, Deadline
-from archi_print_prep.core import ToolOutput
+from archi.config import ArchiError, Deadline
+from archi.core import ToolOutput
 
 
 def where() -> ToolOutput:

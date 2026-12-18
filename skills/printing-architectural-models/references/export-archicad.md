@@ -10,7 +10,7 @@ Archicad versions; if Archicad 30 labels something differently, the user should 
 4. Under elements to export, choose **Entire Project**, or **Visible elements** when the view was filtered in
    step 1.
 5. Save the file into the Archi jobs folder's `inbox` subfolder. The folder path is shown by
-   `archi-print-prep:inspect_model` when it finds no export.
+   `archi:inspect_model` when it finds no export.
 
 Tips that make printing easier:
 - Leave out furniture, MEP, zones and annotation layers before exporting. Archi drops most of them anyway, but a

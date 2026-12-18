@@ -13,7 +13,7 @@ versions; if Revit 2027 labels something differently, the user should look for t
    - Property Sets: turn on **Export base quantities**, so wall widths travel with the model.
    - Level of Detail: Low or Medium is enough for printing and keeps the file small.
 4. Save the file into the Archi jobs folder's `inbox` subfolder. The folder path is shown by
-   `archi-print-prep:inspect_model` when it finds no export.
+   `archi:inspect_model` when it finds no export.
 
 Revit runs only on Windows. Revit's MCP server can also export views as JPG, which covers quick visuals before
 printing.

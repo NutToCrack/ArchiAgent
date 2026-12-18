@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 import trimesh
 
-from archi_print_prep import core
-from archi_print_prep.jobs import prep_dir
-from archi_print_prep.meshutil import face_thickness
-from archi_print_prep.threemf import read_3mf_objects
+from archi import core
+from archi.jobs import prep_dir
+from archi.model.meshutil import face_thickness
+from archi.printing.threemf import read_3mf_objects
 
 
 def _sha(path):
@@ -81,7 +81,7 @@ def test_plan_cuts_are_labelled_with_building_levels(prepared, monkeypatch):
     """Plan cuts name the level in metres, as storey elevations do, not a height in model millimetres."""
     from PIL import Image
 
-    from archi_print_prep import render
+    from archi import render
 
     labels = []
 

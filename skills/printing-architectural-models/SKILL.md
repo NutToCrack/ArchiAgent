@@ -15,7 +15,7 @@ step that can't be undone. Every action is an MCP tool call; this skill only dec
   German "Architekturmodell drucken", Ukrainian "надрукувати макет будинку", Spanish "imprimir la maqueta".
 
 Not for: renders or visualisations only, structural checks, IFC export for engineers, or changing the design.
-Terrain, plot and neighbourhood models built from public map data: use preparing-site-models.
+Terrain, plot and neighbourhood models built from public map data: use building-site-context.
 
 ## Language
 - Talk to the user in the language they write in, whatever it is.
@@ -41,11 +41,11 @@ Terrain, plot and neighbourhood models built from public map data: use preparing
 - Storeys to print, removable floors (`split_by_storey`), base or no base (`base_mm`, default 3).
 
 ## Steps
-1. Call `archi-print-prep:inspect_model` with no path to find the newest export.
+1. Call `archi:inspect_model` with no path to find the newest export.
    - `found: false`: there is no export yet. Give the steps in [references/export-archicad.md](references/export-archicad.md)
      or [references/export-revit.md](references/export-revit.md) and stop until the user has exported.
    - Show storeys, size in metres and element counts. If `other_exports` lists files, confirm which one to use.
-2. Call `archi-print-prep:plan_print` with the path and `scale`, `target_mm` or neither.
+2. Call `archi:plan_print` with the path and `scale`, `target_mm` or neither.
    Show: the scale and how it was chosen (`scale_choice`), size on the bed, parts and plates, `thin_by_class`
    and the thin elements with their fix, narrow openings, and what the scale drops by default (`defaults_from`
    names the preset). When the scale is not a standard one, offer `scale_choice.standard_scale` too, and
@@ -54,16 +54,16 @@ Terrain, plot and neighbourhood models built from public map data: use preparing
    scale, re-run `plan_print` with it.
    Changes they ask for map to `prepare_model` options: `drop_classes`, `drop_guids`, `storeys`,
    `thin_policy`, `split_by_storey`, `base_mm`. Re-run `plan_print` with the new options before going on.
-4. Call `archi-print-prep:prepare_model` with exactly the options approved at gate 1, and the plan's `scale`
+4. Call `archi:prepare_model` with exactly the options approved at gate 1, and the plan's `scale`
    as a number (prepare_model takes no `target_mm`).
-   Then `archi-print-prep:check_printability` and `archi-print-prep:render_preview` (default views: axo, top,
+   Then `archi:check_printability` and `archi:render_preview` (default views: axo, top,
    section; add `exploded` for removable floors, `plans` to check thin walls). Look at every image yourself
    before describing it. Red in the thickness map is under the minimum wall, amber under the target, blue a gap
    that will fuse.
 5. **GATE 2.** Show the previews, the printability result per part and the issues. Stop until the user approves.
    A `fail` part is not ready: propose a fix (thicken, drop the element, a bigger model such as 1:100 instead
    of 1:200) and go back to step 4.
-6. Call `archi-print-prep:export_job`. It writes one 3MF per plate in the job's `02-prep/` folder.
+6. Call `archi:export_job`. It writes one 3MF per plate in the job's `02-prep/` folder.
 7. Slicing and printing:
    - If the `archi-slicer` server is connected, call `archi-slicer:slice_job` and report print time and filament.
      Then **GATE 3**: ask "Start the print on <printer>?" Only after an explicit yes in this conversation call

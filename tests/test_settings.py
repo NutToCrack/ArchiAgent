@@ -7,13 +7,14 @@ import urllib.request
 
 import pytest
 
-from archi_print_prep import config, i18n, settings_app
+from archi import config, i18n
+from archi.ui import settings_app
 
 
 def test_file_wins_over_plugin_setting(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCHI_PRINTER", "creality-k2-pro-0.4")
     monkeypatch.setenv("ARCHI_LANGUAGE", "pl")
-    monkeypatch.setenv("ARCHI_JOBS_DIR", str(tmp_path / "env"))
+    monkeypatch.setenv("ARCHI_HOME", str(tmp_path / "env"))
     assert config.default_printer_id() == "creality-k2-pro-0.4" and i18n.current() == "pl"
     own = tmp_path / "mine"
     config.write_settings({"printer": "creality-k2-0.4", "language": "en", "jobs_dir": str(own)})
@@ -32,7 +33,7 @@ def test_broken_settings_file_is_ignored(monkeypatch):
 
 @pytest.fixture
 def app(tmp_path, monkeypatch):
-    monkeypatch.setenv("ARCHI_JOBS_DIR", str(tmp_path / "jobs"))
+    monkeypatch.setenv("ARCHI_HOME", str(tmp_path / "jobs"))
     httpd, url = settings_app.serve(open_browser=False)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     base, token = url.split("/?t=")

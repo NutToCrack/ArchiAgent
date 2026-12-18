@@ -11,12 +11,13 @@ import numpy as np
 import pytest
 from shapely.geometry import Point, Polygon, box
 
-from archi_print_prep import core, mfx
-from archi_print_prep.site import cad, dxf, greenery, sitemap
-from archi_print_prep.site import roads as road_shapes
-from archi_print_prep.site.geo import from_2180
-from archi_print_prep.render import mesh_to_manifold
-from archi_print_prep.site.tools import build_site, export_site_model
+from archi import core
+from archi.model import mfx
+from archi.site import cad, dxf, greenery, sitemap
+from archi.site import roads as road_shapes
+from archi.site.geo import from_2180
+from archi.render import mesh_to_manifold
+from archi.site.tools import build_site, export_site_model
 from fixtures.make_site import E0, N0, OPEN, SHRUBS, TREE_H, TREE_R, _box, write_green_site
 
 
@@ -81,7 +82,7 @@ def test_parse_sheet_pairs_trunks_and_crowns():
 
 
 def test_model_tree_prints_without_supports():
-    from archi_print_prep import prep
+    from archi.printing import prep
 
     for crown_r, top, base, seed in ((1.2, 6.0, 2.0, 3), (2.5, 8.0, 2.0, 0), (4.0, 20.0, 6.0, 3), (6.0, 26.0, 4.0, 3)):
         man = greenery.model_tree(crown_r, top, base, 0.6, seed)
@@ -102,7 +103,7 @@ def test_trees_in_the_print(green_job, jobs):
     the one at the edge are left out and reported."""
     import trimesh
 
-    from archi_print_prep.jobs import prep_dir
+    from archi.jobs import prep_dir
 
     data = build_site(green_job, 500, "creality-k2-0.4", terrain="flat").data
     assert data["trees"] == 1
@@ -238,7 +239,7 @@ def test_cad_export_has_real_trees_greenery_and_line_weights(green_job, jobs):
 
 
 def test_map_draws_trees_sidewalks_and_hatched_shrubs(green_job, jobs):
-    from archi_print_prep.site.tools import _gis
+    from archi.site.tools import _gis
 
     d = sitemap.load(_gis(green_job))
     sheet = sitemap.choose_sheet(tuple(d.meta["bbox"]), "A3", 500, sitemap._focus(d))

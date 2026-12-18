@@ -9,9 +9,9 @@ import json
 import numpy as np
 import pytest
 
-from archi_print_prep.config import ArchiError
-from archi_print_prep.site import bridge_parts, tools
-from archi_print_prep.site.tools import export_site_model
+from archi.config import ArchiError
+from archi.site import bridge_parts, tools
+from archi.site.tools import export_site_model
 from fixtures.make_site import BRIDGE_E, E0, GROUND_M, N0, write_bridge_site
 from test_terrain_edges import _obj_groups
 
@@ -121,7 +121,7 @@ def test_a_fetch_leaves_bridges_json_alone():
 
 
 def test_the_print_model_says_what_it_leaves_out_and_the_readme_names_the_sources(jobs, job):
-    from archi_print_prep.site.tools import build_site
+    from archi.site.tools import build_site
 
     path = _bridges_json(jobs, job)
     data = json.loads(path.read_text(encoding="utf-8"))

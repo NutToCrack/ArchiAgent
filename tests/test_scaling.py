@@ -2,8 +2,8 @@
 
 import pytest
 
-from archi_print_prep import config, core
-from archi_print_prep.config import ArchiError
+from archi import config, core
+from archi.config import ArchiError
 from fixtures.make_models import build_house, build_massing
 
 
@@ -18,7 +18,7 @@ def own_jobs(tmp_path_factory):
 
 @pytest.fixture
 def in_own_jobs(own_jobs, monkeypatch):
-    monkeypatch.setenv("ARCHI_JOBS_DIR", str(own_jobs))
+    monkeypatch.setenv("ARCHI_HOME", str(own_jobs))
     monkeypatch.delenv("ARCHI_PRINTER", raising=False)
     return own_jobs
 

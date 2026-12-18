@@ -12,15 +12,15 @@ import trimesh
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from archi_print_prep import viewer
+from archi.ui import viewer
 
 APPS = {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}
 SHOWN = {"prepare_model", "check_printability", "render_preview", "export_job", "build_site", "make_site_map"}
 
 
 async def _session(jobs, fn, extensions=None):
-    env = {**os.environ, "ARCHI_JOBS_DIR": str(jobs)}
-    params = StdioServerParameters(command=sys.executable, args=["-m", "archi_print_prep.server"], env=env)
+    env = {**os.environ, "ARCHI_HOME": str(jobs)}
+    params = StdioServerParameters(command=sys.executable, args=["-m", "archi.server"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write, extensions=extensions) as session:
             init = await session.initialize()
@@ -115,7 +115,7 @@ def test_the_viewer_stays_out_of_clients_without_apps(jobs):
 def test_map_pages_come_as_images(jobs):
     from fixtures.make_site import write_site
 
-    from archi_print_prep.site import sitemap
+    from archi.site import sitemap
 
     job = "site-synthetic-viewer-00000000"
     write_site(jobs / job)

@@ -11,7 +11,7 @@ from fixtures.make_models import build_house
 @pytest.fixture
 def own_jobs(monkeypatch, tmp_path):
     """An empty jobs folder of its own, so printers.json here doesn't leak into other tests."""
-    monkeypatch.setenv("ARCHI_JOBS_DIR", str(tmp_path))
+    monkeypatch.setenv("ARCHI_HOME", str(tmp_path))
     monkeypatch.delenv("ARCHI_PRINTER", raising=False)
     return tmp_path
 
@@ -22,7 +22,7 @@ def _write_own(jobs, profiles):
 
 @pytest.mark.parametrize("value", [None, "", "${user_config.printer}", "no-such-printer"])
 def test_builtin_k2_is_the_default_when_the_setting_is_empty_or_unknown(own_jobs, monkeypatch, value):
-    from archi_print_prep import config
+    from archi import config
 
     if value is not None:
         monkeypatch.setenv("ARCHI_PRINTER", value)
@@ -31,7 +31,7 @@ def test_builtin_k2_is_the_default_when_the_setting_is_empty_or_unknown(own_jobs
 
 
 def test_the_setting_picks_the_default_printer(own_jobs, monkeypatch):
-    from archi_print_prep import config
+    from archi import config
 
     monkeypatch.setenv("ARCHI_PRINTER", "creality-k2-pro-0.4")
     prof = config.printer_profile()
@@ -40,7 +40,7 @@ def test_the_setting_picks_the_default_printer(own_jobs, monkeypatch):
 
 
 def test_own_printer_gets_limits_from_its_nozzle(own_jobs, monkeypatch):
-    from archi_print_prep import config
+    from archi import config
 
     _write_own(own_jobs, {
         "ender-3-v3-0.6": {"name": "Ender 3 V3, 0.6 mm", "bed_mm": [220, 220, 250], "nozzle_mm": 0.6},
@@ -65,8 +65,8 @@ def test_own_printer_gets_limits_from_its_nozzle(own_jobs, monkeypatch):
     (json.dumps({"x": {"name": "X", "bed_mm": [220, 220, 250], "nozzle_mm": 4}}), "nozzle_mm must be"),
 ])
 def test_a_broken_printers_file_says_what_to_fix(own_jobs, content, message):
-    from archi_print_prep import config
-    from archi_print_prep.config import ArchiError
+    from archi import config
+    from archi.config import ArchiError
 
     (own_jobs / "printers.json").write_text(content, encoding="utf-8")
     with pytest.raises(ArchiError, match=message):
@@ -74,15 +74,15 @@ def test_a_broken_printers_file_says_what_to_fix(own_jobs, content, message):
 
 
 def test_unknown_profile_points_at_printers_file(own_jobs):
-    from archi_print_prep import config
-    from archi_print_prep.config import ArchiError
+    from archi import config
+    from archi.config import ArchiError
 
     with pytest.raises(ArchiError, match="printers.json in the jobs folder"):
         config.printer_profile("ender-3")
 
 
 def test_plan_print_uses_an_own_printer_bed(own_jobs):
-    from archi_print_prep import core
+    from archi import core
 
     build_house(own_jobs / "inbox" / "house.ifc")
     _write_own(own_jobs, {"tiny": {"name": "Tiny bed", "bed_mm": [60, 60, 60], "nozzle_mm": 0.4}})
@@ -95,4 +95,4 @@ def test_plan_print_uses_an_own_printer_bed(own_jobs):
 def test_plugin_passes_the_printer_setting_to_the_server():
     plugin = json.loads((REPO / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
     assert "printer" in plugin["userConfig"]
-    assert plugin["mcpServers"]["archi-print-prep"]["env"]["ARCHI_PRINTER"] == "${user_config.printer}"
+    assert plugin["mcpServers"]["archi"]["env"]["ARCHI_PRINTER"] == "${user_config.printer}"

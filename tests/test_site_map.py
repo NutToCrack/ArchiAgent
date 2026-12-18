@@ -12,10 +12,10 @@ import pytest
 from PIL import Image
 from shapely.geometry import box
 
-from archi_print_prep.config import ArchiError, Deadline
-from archi_print_prep.site import build, greenery, osm, roads, services, sitemap, zoning
-from archi_print_prep.site.geo import from_2180
-from archi_print_prep.site.tools import build_site, fetch_site_data
+from archi.config import ArchiError, Deadline
+from archi.site import build, greenery, osm, roads, services, sitemap, zoning
+from archi.site.geo import from_2180
+from archi.site.tools import build_site, fetch_site_data
 from fixtures.make_site import E0, N0, OPEN, write_green_site, write_site
 
 
@@ -278,7 +278,7 @@ def _ground(site, opts):
 
 def test_levels_read_like_a_model_makers(jobs, site_job):
     """Green +0.4 mm, plots 0, sidewalks -0.2 mm, carriageways -0.6 mm."""
-    from archi_print_prep.site.tools import _load
+    from archi.site.tools import _load
 
     _, site = _load(jobs / site_job / "00-gis")
     at, base = _ground(site, build.SiteOptions(scale=500, terrain="flat"))
@@ -428,7 +428,7 @@ def test_an_unknown_style_is_refused(diagram_job):
 
 
 def test_fetch_saves_every_layer(jobs, monkeypatch):
-    from archi_print_prep.site import tools
+    from archi.site import tools
 
     ring = np.array([[E0, N0], [E0 + 20, N0], [E0 + 20, N0 + 20], [E0, N0 + 20], [E0, N0]])
     monkeypatch.setattr(services, "parcel_at", lambda e, n: services.Parcel("1.0001.7", [[ring]], "c", "Test", "r", "7"))
@@ -484,7 +484,7 @@ def test_fetch_saves_every_layer(jobs, monkeypatch):
 
 def test_local_plans_drawn_without_names():
     """Warsaw draws its local plans but answers no queries: say they are there, with no made-up share."""
-    from archi_print_prep.site.tools import zoning_sentence, zoning_summary
+    from archi.site.tools import zoning_sentence, zoning_summary
 
     meta = {"layers": {"mpzp": {"file": "mpzp.png", "coverage": 0.015}}, "plans": [], "plot": {}}
     z = zoning_summary(meta)

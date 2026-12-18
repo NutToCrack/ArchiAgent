@@ -2,6 +2,9 @@
 
 30 Nov 2026 · follows the spec "Archi: specification for a Claude skill and MCP system (model → print)"
 
+> Its framing is superseded by [the remodel plan](remodel-plan.md) (18 Dec 2026): context became the main
+> purpose and printing one of three outputs. The items here keep their designs; their order changed.
+
 This plan extends Archi from "model → print" to the whole early design loop: plot, massing, interiors,
 elevations and quick visuals. Every stage gets a fast, cheap check. It also sets token budgets, adds optional
 local models, and makes everything run on an older gaming laptop.

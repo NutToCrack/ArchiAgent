@@ -9,8 +9,8 @@ import re
 import pytest
 from PIL import Image
 
-from archi_print_prep.config import ArchiError
-from archi_print_prep.site.tools import export_site_model
+from archi.config import ArchiError
+from archi.site.tools import export_site_model
 from fixtures.make_site import write_site
 
 WIDTH, HEIGHT = 1200, 1200

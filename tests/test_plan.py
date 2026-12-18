@@ -1,8 +1,8 @@
 import pytest
 
-from archi_print_prep import core
-from archi_print_prep.config import ArchiError
-from archi_print_prep.meshutil import element_thickness
+from archi import core
+from archi.config import ArchiError
+from archi.model.meshutil import element_thickness
 
 
 def test_thin_partition_flagged_at_1_200(jobs):
