@@ -377,5 +377,17 @@
   "export_site.honest": " Teren: {terrain}; wysokości {guessed} z {buildings} budynków są szacowane.",
   "place.not_printed": "Model wstawiony na tym terenie jest w plikach CAD i prezentacyjnych, a nie w tym wydruku: żeby go wydrukować, uruchom prepare_model na samym budynku.",
   "check.gap_resin": "{area:g} mm2 powierzchni jest bliżej niż {gap:g} mm: z tak wąskiej szczeliny żywica nie spłynie i zasnuje ją przy utwardzaniu.",
-  "check.resin_solid": "Część jest pełna, {volume:g} cm3 żywicy. Wydrąż ją w slicerze do około {wall:g} mm i zrób dwa otwory spustowe w najniższym miejscu, inaczej skurczy się, wypaczy i oderwie od podpór."
+  "check.resin_solid": "Część jest pełna, {volume:g} cm3 żywicy. Wydrąż ją w slicerze do około {wall:g} mm i zrób dwa otwory spustowe w najniższym miejscu, inaczej skurczy się, wypaczy i oderwie od podpór.",
+  "asset.added": "Dodano {name} do biblioteki jako element kategorii {category}: {x:g} x {y:g} x {z:g} m, {n} trójkątów.",
+  "asset.no_licence": "Nie zapisano licencji. Uzupełnij ją, zanim opublikujesz wizualizację z tym elementem.",
+  "asset.not_print_ready": "W tej postaci nie do druku: siatka jest otwarta albo ma {bodies} części. Do plików CAD i prezentacyjnych wstawia się normalnie.",
+  "asset.placed": {"one": "Wstawiono {n} element {name} na terenie: {label}; razem {total}.", "few": "Wstawiono {n} elementy {name} na terenie: {label}; razem {total}.", "many": "Wstawiono {n} elementów {name} na terenie: {label}; razem {total}."},
+  "asset.outside_area": {"one": "{n} punkt leży poza pobranym obszarem i został pominięty.", "few": "{n} punkty leżą poza pobranym obszarem i zostały pominięte.", "many": "{n} punktów leży poza pobranym obszarem i zostało pominiętych."},
+  "asset.all_outside": "Wszystkie punkty leżą poza pobranym obszarem ({label}).",
+  "dxf.assets": "ELEMENTY_OTOCZENIA",
+  "site.asset_open": "{name} nie jest szczelny albo składa się z kilku brył, więc nie trafia do wydruku; w plikach CAD i prezentacyjnych zostaje.",
+  "site.asset_small": "{name} ma w tej skali {mm} mm — za mało, żeby wydrukować go jako ten przedmiot, więc go pomijamy.",
+  "site.asset_edge": "{name} stoi na szwie kafelka albo na krawędzi modelu i został pominięty; połowa byłaby gorsza niż nic.",
+  "site.asset_budget": "{name} nie mieści się już w liczbie trójkątów tego modelu i został pominięty.",
+  "site.assets_placed": {"one": " Stoi na nim {n} element z biblioteki.", "few": " Stoją na nim {n} elementy z biblioteki.", "many": " Stoi na nim {n} elementów z biblioteki."}
 }

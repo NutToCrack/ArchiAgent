@@ -108,6 +108,7 @@ class SiteOptions:
     min_gap_mm: float = 0.5
     tile_mm: tuple[float, float] | None = None  # usable bed per tile; None builds one piece
     datum_h: float | None = None  # height at the top of the base (z = base_mm); None: the lowest ground
+    assets: list[dict[str, Any]] = field(default_factory=list)  # library assets placed on this site
 
 
 @dataclass
@@ -473,6 +474,7 @@ TREE_TRIANGLES = 1_000_000  # trees get at most this many triangles; past it the
 # smallest trees go
 MIN_TREE_MM = 1.5  # a tree lower than this on the model is left out
 TREE_SINK_MM = 0.3  # a trunk reaches this far into the ground, so it fuses with it
+ASSET_TRIANGLES = 400_000  # library assets get at most this many triangles between them
 TREE_STEP_MM = (0.2, 0.3, 0.5)  # crown radius, height and crown base are rounded to these, so alike trees share
 TREE_VARIANTS = 5  # one solid; this many arrangements of balls per size
 
@@ -811,6 +813,81 @@ def _bridge_solids(decks: list[tuple[bridge_shapes.Deck, float]], f: Frame, opts
     return solids, len(built), piers
 
 
+ASSET_SINK_MM = 0.2  # an asset reaches this far into the ground, so it fuses with it
+MIN_ASSET_MM = 2.0  # an asset shorter than this on the model is left out: at 1:1000 a car is 4 mm long
+
+
+def _asset_solids(instances: list[dict[str, Any]], f: Frame, opts: SiteOptions, grid: Raster, z: np.ndarray,
+                  seams: tuple[np.ndarray, np.ndarray], outer: tuple[float, float, float, float],
+                  budget: int, deadline: Deadline | None = None) -> tuple[list[mf.Manifold], int, list[str]]:
+    """Library assets at this scale, standing on the model's ground: (solids, placed, why the rest are not).
+
+    An asset is somebody else's mesh, so it is let into a print only when the library measured it watertight and
+    in one piece, and only when it is big enough at this scale to come out as the thing it is. It never crosses
+    a tile seam or the model's edge: half a car is worse than no car.
+    """
+    from .. import assets as library
+
+    if not instances:
+        return [], 0, []
+    ground = RegularGridInterpolator((grid.ys, grid.xs), z, bounds_error=False, fill_value=None)
+    x0, y0, x1, y1 = outer
+    cache: dict[str, tuple[dict[str, Any], np.ndarray, np.ndarray]] = {}
+    solids: list[mf.Manifold] = []
+    left_out: dict[str, int] = {}
+    triangles = 0
+    for item in instances:
+        if deadline:
+            deadline.check()
+        key = f"{item['category']}/{item['asset']}"
+        if key not in cache:
+            entry = library.get(item["asset"], item["category"])
+            mesh = library.mesh_of(entry)
+            cache[key] = (entry, np.asarray(mesh.vertices, dtype=np.float64), np.asarray(mesh.faces))
+        entry, verts, faces = cache[key]
+        size = [v * f.k for v in entry["size_m"]]
+        if not entry.get("print_ready"):
+            left_out[tr("site.asset_open", name=entry["name"])] = left_out.get(
+                tr("site.asset_open", name=entry["name"]), 0) + 1
+            continue
+        if max(size) < MIN_ASSET_MM or min(size[0], size[1]) < opts.min_wall_mm:
+            reason = tr("site.asset_small", name=entry["name"], mm=round(max(size), 1))
+            left_out[reason] = left_out.get(reason, 0) + 1
+            continue
+        at = f.xy(np.array([[float(item["at"][0]), float(item["at"][1])]]))[0]
+        room = min(at[0] - x0, x1 - at[0], at[1] - y0, y1 - at[1])
+        for lines, axis in ((seams[0], 0), (seams[1], 1)):
+            for line in lines:
+                room = min(room, abs(at[axis] - line))
+        if room < max(size[0], size[1]) / 2 + TREE_CLEARANCE_MM:
+            reason = tr("site.asset_edge", name=entry["name"])
+            left_out[reason] = left_out.get(reason, 0) + 1
+            continue
+        if budget and triangles + len(faces) > budget:
+            reason = tr("site.asset_budget", name=entry["name"])
+            left_out[reason] = left_out.get(reason, 0) + 1
+            continue
+        pts = verts * f.k
+        pts[:, :2] = pts[:, :2] @ _rotation_2d(float(item.get("rotation", 0.0))).T
+        z_at = float(ground([[at[1], at[0]]])[0]) if item.get("z") is None else f.z(np.array([float(item["z"])]))[0]
+        pts += np.array([at[0], at[1], z_at - float(pts[:, 2].min()) - ASSET_SINK_MM])
+        man = mfx.from_mesh(mf.Mesh(vert_properties=pts.astype(np.float32),
+                                    tri_verts=np.ascontiguousarray(faces, dtype=np.uint32)))
+        if man.is_empty():
+            reason = tr("site.asset_open", name=entry["name"])
+            left_out[reason] = left_out.get(reason, 0) + 1
+            continue
+        solids.append(man)
+        triangles += len(faces)
+    notes = [note if n == 1 else f"{note} ({n}x)" for note, n in left_out.items()]
+    return solids, len(solids), notes
+
+
+def _rotation_2d(degrees: float) -> np.ndarray:
+    a = math.radians(degrees)
+    return np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+
+
 def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max_triangles: int | None = None
                      ) -> tuple[mf.Manifold, Frame, TerrainInfo, dict[str, Any], tuple[np.ndarray, np.ndarray]]:
     """The whole site as one closed solid, and the tile edges to cut it along (see tiles).
@@ -839,7 +916,7 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     counts: dict[str, Any] = {"buildings": 0, "buildings_skipped": 0, "roads": 0, "street_parcels": 0,
                               "sidewalks_m2": 0, "green_m2": 0, "parcel_marked": False, "bridges": 0,
                               "bridge_piers": 0, "bridges_on_ground": 0, "bridges_estimated": 0, "trees": 0,
-                              "trees_skipped": 0}
+                              "trees_skipped": 0, "assets": 0}
 
     # 1. terrain. With a shared datum, ground above it rises even where this job alone is flat
     if opts.terrain == "flat" or (relief < LAYER_MM and opts.datum_h is None):
@@ -998,6 +1075,13 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
             max(budget, 0), deadline)
         prisms += tree_solids
         triangles += sum(p.num_tri() for p in tree_solids)
+    if opts.assets:
+        budget = max(min(ASSET_TRIANGLES, max_triangles - triangles) if max_triangles else ASSET_TRIANGLES, 0)
+        asset_solids, counts["assets"], asset_notes = _asset_solids(
+            opts.assets, f, opts, grid, z, (edges[0][1:-1], edges[1][1:-1]), (x0, y0, x1, y1), budget, deadline)
+        prisms += asset_solids
+        triangles += sum(p.num_tri() for p in asset_solids)
+        info.notes += asset_notes
     if prisms:
         deadline.check()
         # the union runs in one native call that no deadline can interrupt: refuse one that is too big

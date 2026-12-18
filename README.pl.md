@@ -23,6 +23,7 @@ specyfikacji, praca nad kodem) są w angielskim [README.md](README.md).
 | Komenda `/archi:update` (aktualizacja) | Windows: aktualizuje, mówi, co nowego, i restartuje aplikację desktopową. macOS i Linux: aktualizuje, a Claude restartujesz sam |
 | Serwer MCP `archi` | Narzędzia do budynków sprawdzone na wygenerowanych modelach IFC; narzędzia terenowe na danych syntetycznych, dwóch miejscach w Warszawie i jednym w Markach |
 | Przeglądarka Archi (wyniki w czacie) | Działa w aplikacji desktopowej Claude; od 0.5.1 nie potrzebuje wywołań do serwera, sprawdzona z atrapą aplikacji, która ich odmawia tak jak aplikacja |
+| Biblioteka elementów otoczenia | Działa: własne siatki w prawdziwej skali, wstawiane na teren. Archi nie dostarcza żadnych modeli |
 | Serwer MCP `archi-slicer` | Jeszcze nie ma. Do tego czasu pliki płyt druku kroi się we własnym slicerze |
 | Serwer MCP `archi-printer` | Jeszcze nie ma. Do tego czasu ustawienia drukarki w pluginie nie są używane |
 

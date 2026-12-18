@@ -1,28 +1,27 @@
 # Changelog
 
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
-`servers/print_prep/pyproject.toml`; to get a new one, run `/archi:update`.
+`servers/archi/pyproject.toml`; to get a new one, run `/archi:update`.
 
-## 0.9.0 (2026-12-18)
+## 0.9.3 (2026-12-18)
 
-Archi is reframed as an architect's helper: the surroundings of a project first, printing as one of three
-outputs. See [the remodel plan](docs/remodel-plan.md). Nothing a tool does has changed in this version; what
-changed is what things are called.
+An asset library: the things that make a site read as a place.
 
-**Changes you will notice when you update:**
-
-- The **MCP server is now `archi`**, not `archi-print-prep`. Tool ids change with it, so a saved permission
-  allowlist that names `archi-print-prep` has to be written again (for example
-  `mcp__plugin_archi_archi-print-prep__build_site` becomes `mcp__plugin_archi_archi__build_site`). The tools
-  themselves keep their names.
-- The skill **`preparing-site-models` is now `building-site-context`**. If you uploaded it to the desktop app,
-  upload the new zip and remove the old skill.
-- The folder setting's variable is **`ARCHI_HOME`**. `ARCHI_JOBS_DIR` is still read, so an install that hasn't
-  been updated keeps working.
-
-Under the hood the Python package is `archi`, with `model/`, `printing/`, `ui/` and `site/` inside it, and the
-server folder is `servers/archi/`. Poland stays the only coverage; other countries are deferred, and a site
-outside Poland is still turned down with a reason.
+- Adds **`add_asset`**: a mesh file of your own — a tree, a car, a person, a bench, a piece of furniture —
+  goes into `~/Archi/assets/` at its real size. Archi ships none: licences differ and this is not a model
+  shop. What the library promises is that the size is real (the file's units and up axis are converted on the
+  way in and the conversion is recorded), that where it came from and under what licence is written down, and
+  that whether it could be printed has been measured rather than assumed. The source file is copied, never
+  moved or changed, and an asset whose size is not a plausible real size is turned down with the units to pass.
+- Adds **`place_assets`**: copies on a fetched site, standing on the ground, turned as you ask. Each copy is
+  a line in the job's `00-gis/assets.json`, which you can edit or delete by hand; the geometry stays in the
+  library and the exports instance it when they write, so forty cars cost forty lines rather than forty copies
+  of a car. They go into the OBJ, the glb, the 3dm and the DXF on one `ASSETS` layer, which is what an
+  architect switches off. Not in `site.ifc`, which is the surroundings as they are measured. A printed site
+  model does include them, but only an asset the library measured watertight and in one piece, and only when it
+  is big enough at that scale to come out as the thing it is: half a car on a tile seam is worse than no car,
+  and `build_site` says which it left out and why.
+- The library is a resource, `archi://assets`.
 
 ## 0.9.2 (2026-12-18)
 
@@ -64,6 +63,27 @@ Context first: the surroundings of a particular project, not a patch of city.
   from, and how many building heights are estimates.
 - The `building-site-context` skill leads with the design-software route and the map, with the print as one
   more thing the same data can become.
+
+## 0.9.0 (2026-12-18)
+
+Archi is reframed as an architect's helper: the surroundings of a project first, printing as one of three
+outputs. See [the remodel plan](docs/remodel-plan.md). Nothing a tool does has changed in this version; what
+changed is what things are called.
+
+**Changes you will notice when you update:**
+
+- The **MCP server is now `archi`**, not `archi-print-prep`. Tool ids change with it, so a saved permission
+  allowlist that names `archi-print-prep` has to be written again (for example
+  `mcp__plugin_archi_archi-print-prep__build_site` becomes `mcp__plugin_archi_archi__build_site`). The tools
+  themselves keep their names.
+- The skill **`preparing-site-models` is now `building-site-context`**. If you uploaded it to the desktop app,
+  upload the new zip and remove the old skill.
+- The folder setting's variable is **`ARCHI_HOME`**. `ARCHI_JOBS_DIR` is still read, so an install that hasn't
+  been updated keeps working.
+
+Under the hood the Python package is `archi`, with `model/`, `printing/`, `ui/` and `site/` inside it, and the
+server folder is `servers/archi/`. Poland stays the only coverage; other countries are deferred, and a site
+outside Poland is still turned down with a reason.
 
 ## 0.8.1 (2026-12-16)
 

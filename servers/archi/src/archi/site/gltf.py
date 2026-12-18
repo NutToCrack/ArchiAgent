@@ -122,6 +122,7 @@ def write(geo: Any, path: Path, label: str, colours: dict[str, str], tree_mesh: 
         add(kind, parts)
     if geo.project is not None:
         add("project", [(geo.project["vertices"], geo.project["faces"])])
+    add("assets", [(a["vertices"], a["faces"]) for a in geo.assets])
     add("trees", [tree_mesh(t) for t in geo.trees])
     add_lines("plot", geo.parcel_lines)
     add_lines("parcels", geo.land_lines)

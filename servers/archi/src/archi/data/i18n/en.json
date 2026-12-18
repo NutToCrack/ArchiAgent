@@ -366,5 +366,17 @@
   "export_site.honest": " Ground: {terrain}; {guessed} of {buildings} building heights guessed.",
   "place.not_printed": "The model placed on this site is in the CAD and presentation files, not in this print: run prepare_model on the building itself to print it.",
   "check.gap_resin": "{area:g} mm2 of faces sit closer than {gap:g} mm: resin will not drain from a gap that narrow and will web across it as it cures.",
-  "check.resin_solid": "The part is solid, {volume:g} cm3 of resin. Hollow it to about {wall:g} mm in the slicer and put two drain holes at its lowest point, or it will shrink, warp and pull off its supports."
+  "check.resin_solid": "The part is solid, {volume:g} cm3 of resin. Hollow it to about {wall:g} mm in the slicer and put two drain holes at its lowest point, or it will shrink, warp and pull off its supports.",
+  "asset.added": "Added {name} to the library as a {category} asset: {x:g} x {y:g} x {z:g} m, {n} triangles.",
+  "asset.no_licence": "No licence recorded. Add one before a render of it is published.",
+  "asset.not_print_ready": "Not printable as it is: the mesh is open or in {bodies} pieces. It still places in CAD and presentation files.",
+  "asset.placed": {"one": "Placed {n} {name} on {label}; {total} on the site now.", "other": "Placed {n} x {name} on {label}; {total} on the site now."},
+  "asset.outside_area": {"one": "{n} point lies outside the fetched area and was left out.", "other": "{n} points lie outside the fetched area and were left out."},
+  "asset.all_outside": "Every point lies outside the fetched area of {label}.",
+  "dxf.assets": "ASSETS",
+  "site.asset_open": "{name} is not watertight or is in several pieces, so it is left out of the print; it is still in the CAD and presentation files.",
+  "site.asset_small": "{name} comes out {mm} mm at this scale, too small to print as itself, so it is left out.",
+  "site.asset_edge": "{name} stands on a tile seam or the model's edge and is left out; half of it would be worse than none.",
+  "site.asset_budget": "{name} would take more triangles than this model has left and is left out.",
+  "site.assets_placed": {"one": " {n} library asset is on it.", "other": " {n} library assets are on it."}
 }

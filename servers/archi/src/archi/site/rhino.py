@@ -28,7 +28,7 @@ COLOURS = {"terrain": (184, 188, 158), "roads": (90, 90, 95), "sidewalks": (200,
            "recreation": (158, 199, 128), "trees": (84, 128, 72), "parcels": (115, 115, 115), "lane_lines": (255, 255, 255), "crossings": (245, 245, 245),
            "abutments": (128, 128, 133), "bridge_sidewalks": (178, 178, 180), "bridge_railings": (77, 77, 82),
            "piers": (140, 140, 146), "pylons": (204, 204, 209), "cables": (51, 51, 56),
-           "superstructure": (153, 153, 158), "project": (230, 140, 77)}
+           "superstructure": (153, 153, 158), "project": (230, 140, 77), "assets": (140, 153, 133)}
 
 
 def available() -> bool:
@@ -202,6 +202,8 @@ def write(geo: Any, path: Path, label: str, kinds: list[str], building_kind: Any
     if geo.project is not None:
         mesh("project", geo.project["name"], geo.project["vertices"], geo.project["faces"],
              {"Source": "the architect's own model"})
+    for a in geo.assets:
+        mesh("assets", a["name"], a["vertices"], a["faces"], {"Asset": a["asset"], "Category": a["category"]})
     for i, t in enumerate(geo.trees):
         mesh("trees", f"tree_{i + 1}", *tree_mesh(t), {"Id": t["id"], "Height": round(t["height"], 2)})
     for i, line in enumerate(geo.lane_lines):

@@ -197,6 +197,18 @@ objects worth keeping.
 Done when: an asset imported once appears, correctly scaled, in a CAD export and in a print plate, and the
 site build uses library trees where they exist and falls back to the generated ones where they don't.
 
+**Done (18 Dec), with one part left out.** `add_asset` imports a mesh into `<ARCHI_HOME>/assets/<category>/<id>/`
+in metres and Z up, with its source, licence and a measured print-ready flag; `place_assets` puts instances on a
+site as lines in the job's `00-gis/assets.json`, which the exports instance on one `ASSETS` layer of the OBJ,
+the glb, the 3dm and the DXF, and which `build_site` prints when the asset is watertight, in one piece and big
+enough at that scale, saying which it left out and why. The library is the `archi://assets` resource.
+
+Left out: **library trees in place of the procedural ones.** The generated tree is built to print — trunk never
+thinner than the target wall, crown shrunk to keep the minimum gap from buildings, neighbours and tile seams,
+coarsened when the triangle budget runs out. A scanned tree at 1:500 is a blob of triangles with none of those
+guarantees, and swapping it in would trade a printable model for a prettier one that fails. A library tree is
+placed like any other asset instead, where the architect wants that particular tree.
+
 ## R6. The helper layer · M
 
 What turns a set of tools into a helper, mostly already planned as A2 and C0:
@@ -228,7 +240,7 @@ architect has.
 | R4a | ArchiVectorizer packaged (other repo) | S | — |
 | R4b | `archi-image` server, drawings → IFC | L | R0, R4a |
 | R4c | Sketch route | S | R4b |
-| R5 | Asset library | M | R1 |
+| ~~R5~~ | ~~Asset library~~ | M | done, less library trees |
 | R6 | Projects, glance, commands | M | R0 |
 | R3b | Slicer adapters | M | R3a |
 | R3c | Printer adapters, print pack | M | R3b |

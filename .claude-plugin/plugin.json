@@ -1,7 +1,7 @@
 {
   "name": "archi",
   "displayName": "Archi",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "An architect's helper: a project's surroundings from open data, models from drawings and photos, and output as CAD, maps or a print",
   "author": { "name": "Karol Orzechowski" },
   "mcpServers": {

@@ -590,6 +590,9 @@ async def build_site(
         "the contour levels count from it. Give the same scale, terrain, contour_interval_m, "
         "vertical_exaggeration and base_mm to every job. Default: each job counts from its own lowest point"))
     ] = None,
+    assets: Annotated[bool, Field(description=(
+        "Print the library assets placed on this site (place_assets) when they are watertight and big enough at "
+        "this scale (default). The result says which were left out and why"))] = True,
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, BuildSiteOut]:
     """Builds a printable site model from the job's 00-gis data: terrain in the chosen preset, buildings joined
@@ -602,7 +605,7 @@ async def build_site(
     args = {"job_id": job_id, "scale": scale, "printer_profile_id": printer_profile, "terrain": terrain,
             "contour_interval_m": contour_interval_m, "vertical_exaggeration": vertical_exaggeration,
             "buildings": buildings, "roads": roads, "mark_parcel": mark_parcel, "base_mm": base_mm,
-            "bridges": bridges, "trees": trees, "greenery": greenery, "datum_h": datum_h}
+            "bridges": bridges, "trees": trees, "greenery": greenery, "datum_h": datum_h, "assets": assets}
     from .site.tools import build_site as fn
 
     return await _run("build_site", args, fn, BuildSiteOut, ctx)
@@ -813,6 +816,84 @@ async def place_model_on_site(
                       fn, PlaceModelOut, ctx)
 
 
+class AddAssetOut(BaseModel):
+    id: str
+    category: str
+    name: str
+    size_m: list[float] = Field(description="The asset's real size in metres, X Y Z")
+    triangles: int
+    print_ready: bool = Field(description="Watertight and in one piece, so the print chain can take it")
+    licence: str
+    folder: str
+    issues: list[str] = Field(default_factory=list)
+
+
+class PlaceAssetsOut(BaseModel):
+    job_id: str
+    asset: str
+    category: str
+    placed: int
+    total: int = Field(description="Instances on this site now, this call included")
+    file: str
+    issues: list[str] = Field(default_factory=list)
+
+
+@mcp.tool(name="add_asset", title="Add an asset to the library", annotations=WRITES_NEW)
+async def add_asset(
+    path: Annotated[str, Field(description="Mesh file inside ARCHI_HOME: obj, stl, ply, glb, gltf, off or 3mf")],
+    category: Annotated[Literal["trees", "cars", "people", "street_furniture", "furniture", "entourage"],
+                        Field(description="What kind of thing it is")],
+    name: Annotated[str | None, Field(description="What to call it. Default: the file's name")] = None,
+    units: Annotated[Literal["m", "cm", "mm", "ft", "in"] | None, Field(description=(
+        "The file's units, when they are not metres. Archi stores every asset in metres"))] = None,
+    up: Annotated[Literal["z", "y"], Field(description=(
+        "Which axis points up in the file. glTF and many asset packs are y up; CAD exports are usually z"))] = "z",
+    source: Annotated[str, Field(description="Where it came from, for the record")] = "",
+    licence: Annotated[str, Field(description=(
+        "Under what licence, for the record. The architect may publish a render of it"))] = "",
+    ctx: Context | None = None,
+) -> Annotated[CallToolResult, AddAssetOut]:
+    """Put a reusable object into the Archi folder's asset library, at its real size.
+
+    Archi ships no assets: licences differ and this is not a model shop. What the library promises is that an
+    asset's size is real (it is converted to metres and z up on the way in, and the conversion is recorded),
+    that where it came from is written down, and that whether it could be printed has been measured rather
+    than assumed. The source file is copied, never moved or changed."""
+    from .assets import add_asset as fn
+
+    return await _run("add_asset", {"path": path, "category": category, "name": name, "units": units,
+                                    "up": up, "source": source, "licence": licence},
+                      fn, AddAssetOut, ctx)
+
+
+@mcp.tool(name="place_assets", title="Place assets on a site", annotations=WRITES_NEW)
+async def place_assets(
+    job_id: Annotated[str, Field(description="Job id returned by fetch_site_data")],
+    asset: Annotated[str, Field(description="The asset's id in the library (resource archi://assets)")],
+    at: Annotated[list[list[float]], Field(description=(
+        "Where to put copies: [[easting, northing], ...] in EPSG:2180. Points outside the area are left out"))],
+    category: Annotated[str | None, Field(description="Needed only if the id is in more than one category")] = None,
+    rotation: Annotated[float | list[float] | None, Field(description=(
+        "Degrees anticlockwise seen from above: one angle for all, or one per point"))] = None,
+    replace: Annotated[bool, Field(description=(
+        "Clear the assets already placed on this site first. Default: add to them"))] = False,
+    ctx: Context | None = None,
+) -> Annotated[CallToolResult, PlaceAssetsOut]:
+    """Put copies of a library asset on a site: entourage at its real size, standing on the ground.
+
+    Each copy is a line in the job's 00-gis/assets.json, which you can edit or delete by hand; the geometry
+    itself stays in the library and the exports instance it when they write, so forty cars cost forty lines
+    rather than forty copies of a car. They go into the OBJ, the glb, the 3dm and the DXF on one `ASSETS`
+    layer, which is what an architect switches off. Not in `site.ifc`: the IFC is the surroundings as they are
+    measured. `build_site` does print them, when the library measured the asset watertight and in one piece and
+    it is big enough at that scale to come out as the thing it is; it says which were left out and why."""
+    from .site.tools import place_assets as fn
+
+    return await _run("place_assets", {"job_id": job_id, "asset": asset, "at": at, "category": category,
+                                       "rotation": rotation, "replace": replace},
+                      fn, PlaceAssetsOut, ctx)
+
+
 # ----------------------------------------------------------------------------- resources
 
 
@@ -831,6 +912,16 @@ def printers_resource() -> str:
 def settings_resource() -> str:
     return json.dumps({"language": i18n.status(), "printer": config.default_printer_id(),
                        "jobs_dir": str(config.jobs_dir()), "version": __version__}, indent=2, ensure_ascii=False)
+
+
+@mcp.resource("archi://assets", name="assets", title="Asset library", mime_type="application/json",
+              description="The reusable objects in the Archi folder: id, category, name, real size in metres, "
+                          "triangles, whether it is printable, and where it came from. Empty until the user "
+                          "adds one with add_asset; Archi ships no assets")
+def assets_resource() -> str:
+    from . import assets
+
+    return json.dumps({"categories": list(assets.CATEGORIES), "assets": assets.catalogue()}, ensure_ascii=False)
 
 
 @mcp.resource("archi://scales", name="scales", title="Scale defaults", mime_type="application/json",

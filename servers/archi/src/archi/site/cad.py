@@ -125,7 +125,7 @@ LAYERS_3D = {"terrain": (8, None), "roads": (250, None), "tracks": (8, None), "c
              "plot_buildings": (7, None), "bridges": (252, None), "abutments": (253, None), "bridge_sidewalks": (9, None),
              "bridge_railings": (7, None), "piers": (253, None), "pylons": (254, None), "cables": (7, None),
              "superstructure": (252, None), "lane_lines": (7, 0.13), "crossings": (7, 0.13), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13),
-             "project": (30, None)}
+             "project": (30, None), "assets": (14, None)}
 LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.35), "tracks": (7, 0.35),
              "kerbs": (7, 0.25), "bridges": (7, 0.25), "sidewalk_edges": (8, 0.18), "squares": (8, 0.18),
              "water": (5, 0.18), "trees": (94, 0.18), "woods": (94, 0.18), "contours_major": (34, 0.18),
@@ -303,7 +303,7 @@ class SiteGeometry:
 
     def __init__(self, site: SiteInput, frame: OutputFrame | None = None, bridge_params: dict[str, Any] | None = None,
                  texture: dict[str, Any] | None = None, landmarks: dict[str, Any] | None = None,
-                 project: dict[str, Any] | None = None):
+                 project: dict[str, Any] | None = None, assets: list[dict[str, Any]] | None = None):
         self.landmark_options = landmarks or {}  # {"add": [ids], "leave_out": [ids], "shell": [ids]}
         self.surface = (landmark_shapes.Surface(np.asarray(site.surface["es"]), np.asarray(site.surface["ns"]),
                                                 np.asarray(site.surface["heights"]))
@@ -410,6 +410,7 @@ class SiteGeometry:
         self.parcel_lines = self._parcel(site)
         self.land_lines = self._land_lines(site)
         self.study_area = self._drape(np.asarray(self.inside.exterior.coords))
+        self.assets = self._assets(assets or [])
         self.spot_heights = self._spot_heights()
         self.plan = self._plan(site, roads, local)
         self.lane_lines, self.lane_dashed, self.crossing_rings = self._markings(site)
@@ -466,6 +467,8 @@ class SiteGeometry:
             t["ground"] -= dz
             t["crown"] = (xy(t["crown"][0]), t["crown"][1])
             t["trunk"] = (xy(t["trunk"][0]), t["trunk"][1])
+        for a in self.assets:
+            a["vertices"] = xy(a["vertices"])
         if self.project is not None:
             self.project["vertices"] = xy(self.project["vertices"])
             self.project["shape"] = shape(self.project["shape"])
@@ -561,6 +564,35 @@ class SiteGeometry:
         shape = shapely.make_valid(shapely.union_all(rings)) if rings else Polygon()
         return {"vertices": verts, "faces": np.asarray(project["faces"]), "shape": shape,
                 "name": project.get("name", "project"), "base": float(project.get("base_h", 0.0))}
+
+    def _assets(self, instances: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Library assets standing on the ground, one entry per instance (archi/assets.py holds the library).
+
+        The geometry is read once per asset and instanced here rather than stored per instance in the job: a
+        street of forty cars is forty lines in assets.json, not forty copies of a car.
+        """
+        from .. import assets as library
+        from . import project as placing
+
+        if not instances:
+            return []
+        out: list[dict[str, Any]] = []
+        meshes: dict[str, Any] = {}
+        for n, item in enumerate(instances, start=1):
+            key = f"{item['category']}/{item['asset']}"
+            if key not in meshes:
+                meshes[key] = library.mesh_of(library.get(item["asset"], item["category"]))
+            mesh = meshes[key]
+            x, y = float(item["at"][0]) - self.E0, float(item["at"][1]) - self.N0
+            z = item.get("z")
+            if z is None:
+                z = float(self.ground([[y, x]])[0])
+            verts = np.asarray(mesh.vertices, dtype=np.float64).copy()
+            verts[:, :2] = verts[:, :2] @ placing.rotation(float(item.get("rotation", 0.0))).T
+            verts += np.array([x, y, float(z) - float(mesh.bounds[0][2])])
+            out.append({"name": f"{item['category']}-{item['asset']}-{n}", "category": item["category"],
+                        "asset": item["asset"], "vertices": verts, "faces": np.asarray(mesh.faces)})
+        return out
 
     def _flatten_pad(self, faces: np.ndarray) -> None:
         """The ground under the architect's building, flat at the building's own base height.
@@ -1276,6 +1308,8 @@ def write_dxf(geo: SiteGeometry, path: Path) -> None:
         d.mesh(name(building_kind(b)), b["vertices"], b["faces"])
     if geo.project is not None:
         d.mesh(name("project"), geo.project["vertices"], geo.project["faces"])
+    for a in geo.assets:
+        d.mesh(name("assets"), a["vertices"], a["faces"])
     for t in geo.trees:
         for v, fc in (t["trunk"], t["crown"]):
             d.mesh(name("trees"), v, fc, feature_edges(v, fc, 30.0))
@@ -1334,7 +1368,7 @@ OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks":
                "cables": "0.20 0.20 0.22", "superstructure": "0.60 0.60 0.62",
                "buildings": "0.92 0.91 0.88", "buildings_estimated": "0.94 0.84 0.69", "landmarks": "0.86 0.74 0.55", "plot_buildings": "0.95 0.86 0.78", "plot": "0.85 0.20 0.20",
                "lane_lines": "1.0 1.0 1.0", "crossings": "1.0 1.0 1.0", "parcels": "0.45 0.45 0.45", "study_area": "0.45 0.45 0.45",
-               "project": "0.90 0.55 0.30"}
+               "project": "0.90 0.55 0.30", "assets": "0.55 0.60 0.52"}
 
 
 def write_obj(geo: SiteGeometry, path: Path) -> None:
@@ -1389,6 +1423,8 @@ def write_obj(geo: SiteGeometry, path: Path) -> None:
         block(f"{_OBJ_BUILDING[kind]}_{i + 1}", kind, b["vertices"], b["faces"])
     if geo.project is not None:
         block(geo.project["name"], "project", geo.project["vertices"], geo.project["faces"])
+    for a in geo.assets:
+        block(a["name"], "assets", a["vertices"], a["faces"])
     for i, t in enumerate(geo.trees):
         block(f"tree_{i + 1}", "trees", *_tree_mesh(t))
     for i, line in enumerate(geo.parcel_lines):
@@ -1441,6 +1477,8 @@ def model_layers(geo: SiteGeometry) -> list[str]:
     used |= {k for b in geo.bridges for k in bridge_detail.KINDS if b["parts"][k]}
     if geo.project is not None:
         used.add("project")
+    if geo.assets:
+        used.add("assets")
     used |= {k for k, items in (("bridges", geo.bridges), ("trees", geo.trees), ("plot", geo.parcel_lines),
                                 ("lane_lines", geo.lane_lines), ("crossings", geo.crossing_rings),
                                 ("parcels", geo.land_lines)) if items}
@@ -1450,12 +1488,12 @@ def model_layers(geo: SiteGeometry) -> list[str]:
 def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sources: dict[str, Any],
            frame: OutputFrame | None = None, bridge_params: dict[str, Any] | None = None,
            texture: dict[str, Any] | None = None, landmarks: dict[str, Any] | None = None,
-           project: dict[str, Any] | None = None) -> dict[str, Any]:
+           project: dict[str, Any] | None = None, assets: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     bad = [x for x in formats if x not in FORMATS]
     if bad:
         raise ArchiError(f"Unknown format(s) {', '.join(bad)}. Use any of: {', '.join(FORMATS)}.")
     out_dir.mkdir(parents=True, exist_ok=True)
-    geo = SiteGeometry(site, frame, bridge_params, texture, landmarks, project)
+    geo = SiteGeometry(site, frame, bridge_params, texture, landmarks, project, assets)
     files, counts = [], {}
     if texture and ("obj" in formats or "3dm" in formats):
         shutil.copyfile(texture["path"], out_dir / ORTHOPHOTO_NAME)
@@ -1508,6 +1546,7 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
         "bridge_decks": len(geo.bridges),
         "buildings": len(geo.buildings),
         **({"project": geo.project["name"]} if geo.project is not None else {}),
+        **({"assets": len(geo.assets)} if geo.assets else {}),
         "buildings_on_plot": sum(b["on_plot"] for b in geo.buildings),
         "buildings_guessed_height": sum(building_kind(b) == "buildings_estimated" for b in geo.buildings),
         "buildings_lod2_roofs": sum(b["roof"] == "lod2" for b in geo.buildings),

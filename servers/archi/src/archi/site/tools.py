@@ -725,7 +725,7 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
                contour_interval_m: float | None = None, vertical_exaggeration: float = 1.0,
                buildings: bool = True, roads: str = "streets", mark_parcel: bool = True,
                base_mm: float = 3.0, bridges: bool = True, trees: bool = True, greenery: bool = True,
-               datum_h: float | None = None) -> ToolOutput:
+               datum_h: float | None = None, assets: bool = True) -> ToolOutput:
     scale = check_scale(scale, MIN_SITE_SCALE, MAX_SITE_SCALE)
     if terrain not in TERRAIN_PRESETS:
         raise ArchiError(f"terrain must be one of {', '.join(TERRAIN_PRESETS)}, not '{terrain}'.")
@@ -762,7 +762,7 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
                        min_wall_mm=float(prof["min_wall_mm"]), target_wall_mm=float(prof["target_wall_mm"]),
                        min_gap_mm=float(prof["min_gap_mm"]),
                        tile_mm=(prof["bed_mm"][0] - 2 * BED_MARGIN_MM, prof["bed_mm"][1] - 2 * BED_MARGIN_MM),
-                       datum_h=datum_h)
+                       datum_h=datum_h, assets=read_assets(gis) if assets else [])
     solid, frame, info, counts, edges = build_site_solid(site, opts, dl, limits.max_triangles)
 
     out = job_dir(job_id) / PREP_DIR
@@ -819,7 +819,7 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
     options = {"scale": scale, "printer_profile": prof["id"], "terrain": terrain,
                "contour_interval_m": contour_interval_m, "vertical_exaggeration": vertical_exaggeration,
                "buildings": buildings, "roads": roads, "bridges": bridges, "trees": trees, "greenery": greenery,
-               "mark_parcel": mark_parcel, "base_mm": base_mm, "datum_h": datum_h}
+               "mark_parcel": mark_parcel, "base_mm": base_mm, "datum_h": datum_h, "assets": assets}
     manifest = {
         "kind": "site",
         "job_id": job_id,
@@ -846,6 +846,7 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
         "roads": counts["roads"],
         "bridges": counts["bridges"],
         "trees": counts["trees"],
+        "assets": counts["assets"],
         "sidewalks_m2": counts["sidewalks_m2"],
         "green_m2": counts["green_m2"],
         "parcel_marked": counts["parcel_marked"],
@@ -858,6 +859,8 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
                 n_buildings=counts["buildings"], roads=tr("n.roads", n=counts["roads"]), n_roads=counts["roads"])
     if counts["trees"]:
         summary += tr("site.trees_placed", n=counts["trees"])
+    if counts["assets"]:
+        summary += tr("site.assets_placed", n=counts["assets"])
     return ToolOutput(data, summary, job_id=job_id)
 
 
@@ -982,6 +985,60 @@ def place_model_on_site(job_id: str, path: str | None = None, at: list[float] | 
                  area=round(shape.area), height=round(top_h - works["ground_median_m"], 1),
                  ground=works["ground_median_m"], cut=works["cut_m3"], fill=works["fill_m3"],
                  placed=tr(f"place.from.{source}"), heights=tr(f"place.height.{height_source}"))
+    for issue in issues:
+        summary += " " + issue
+    return ToolOutput(data, summary)
+
+
+ASSETS_FILE = "assets.json"
+
+
+def read_assets(gis: Path) -> list[dict[str, Any]]:
+    """The library assets placed on this site, or none. Edit or delete the file freely."""
+    path = gis / ASSETS_FILE
+    if not path.is_file():
+        return []
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    items = raw.get("instances", raw) if isinstance(raw, dict) else raw
+    if not isinstance(items, list):
+        raise ArchiError(f"{path} must hold a list of instances under \"instances\".")
+    return items
+
+
+def place_assets(job_id: str, asset: str, at: list[list[float]], category: str | None = None,
+                 rotation: float | list[float] | None = None, replace: bool = False) -> ToolOutput:
+    """Put copies of a library asset on a site: entourage, at its real size, standing on the ground.
+
+    The geometry is not copied into the job; each instance is a line in 00-gis/assets.json that the exports
+    instance when they write.
+    """
+    from .. import assets as library
+
+    gis = _gis(job_id)
+    site_meta, site = _load(gis)
+    entry = library.get(asset, category)
+    points = [[float(p[0]), float(p[1])] for p in at if len(p) == 2]
+    if not points:
+        raise ArchiError("at takes a list of [easting, northing] points in EPSG:2180.")
+    turns = rotation if isinstance(rotation, list) else [float(rotation or 0.0)] * len(points)
+    if len(turns) != len(points):
+        raise ArchiError(f"rotation as a list needs one angle per point: {len(points)} points, {len(turns)} angles.")
+    e0, n0, e1, n1 = site.bbox
+    outside = [p for p in points if not (e0 <= p[0] <= e1 and n0 <= p[1] <= n1)]
+    kept = [p for p in points if p not in outside]
+    if not kept:
+        raise ArchiError(tr("asset.all_outside", label=site_meta["label"]))
+    instances = [] if replace else read_assets(gis)
+    instances += [{"asset": entry["id"], "category": entry["category"], "at": p, "rotation": round(float(t), 3)}
+                  for p, t in zip(kept, turns)]
+    (gis / ASSETS_FILE).write_text(json.dumps({
+        "note": "Library assets on this site, instanced by the exports. Edit or delete freely; the library "
+                "itself is never changed. 'z' on an instance overrides the ground height.",
+        "instances": instances}, indent=2, ensure_ascii=False), encoding="utf-8")
+    issues = [tr("asset.outside_area", n=len(outside))] if outside else []
+    data = {"job_id": job_id, "asset": entry["id"], "category": entry["category"], "placed": len(kept),
+            "total": len(instances), "file": _rel(gis / ASSETS_FILE), "issues": issues}
+    summary = tr("asset.placed", n=len(kept), name=entry["name"], label=site_meta["label"], total=len(instances))
     for issue in issues:
         summary += " " + issue
     return ToolOutput(data, summary)
@@ -1114,8 +1171,9 @@ def export_site_model(job_id: str | None = None, formats: list[str] | None = Non
     from . import project as placing
 
     placed = None if joined else placing.read(_gis(job_id))  # a joined grid has no single model on it
+    instances = [] if joined else read_assets(_gis(job_id))
     result = cad.export(site, out, label, list(formats or cad.DEFAULT_FORMATS), sources, frame, stored, ortho,
-                        options if site.surface is not None else None, placed)
+                        options if site.surface is not None else None, placed, instances)
     if result["landmarks"] and not joined:
         _mark_landmarks(job_id, result["landmarks"])
     if result["buildings_not_in_scan"]:

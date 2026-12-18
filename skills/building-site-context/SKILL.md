@@ -70,6 +70,18 @@ and the binding text is the plan resolution.
    - The placed model goes into the CAD and presentation files on its own layer, with the ground under it flat
      at the building's base. It is not in the printed site model; to print the building, use
      printing-architectural-models on the building itself.
+3. **Entourage, when the user asks for it** (trees of their own, cars, people, benches): `archi:place_assets`
+   with the job, the asset id from the `archi://assets` resource and `at` ([[easting, northing], ...] in
+   EPSG:2180), `rotation` in degrees anticlockwise. Each copy stands on the ground; copies are lines in
+   `00-gis/assets.json`, which you may edit or delete by hand, and the exports instance them on one `ASSETS`
+   layer. Not in `site.ifc`. A printed model does include them when the library measured the asset watertight
+   and in one piece and it is big enough at that scale; `build_site` reports the ones it left out and why.
+   - The library is empty until the user puts something in it: `archi:add_asset` with a mesh file in the Archi
+     folder (obj, stl, ply, glb, gltf, off, 3mf), a category and, when the file is not in metres, `units`, and
+     `up: "y"` for a glTF or an asset pack. Archi ships no assets. Ask for the licence and record it; say so
+     when it is missing, because the architect may publish a render of it.
+   - The trees that came with the site data are already there from the fetch. Assets are for what open data
+     does not have.
 
 
 ## Site maps
@@ -131,6 +143,9 @@ result's `clip_past_area` says when the frame reaches past it: offer a bigger fe
   its own layer with its line weight. Areas are closed outlines. Straight edges stay single straight lines. Use
   it for setbacks: some programs skip IFC annotations.
 - `site.obj`: Blender, Rhino, SketchUp, FreeCAD (z up).
+- Assets placed in step 3 are on the `ASSETS` layer of the OBJ, the glb, the 3dm and site.dxf, each copy a
+  group named `<category>-<asset>-<n>`, so the architect can switch the lot off or swap them in their own
+  program.
 - `site.3dm` (only when asked for in `formats`): Rhino 8, a parent layer named after the job with the same layer names as the DXF, buildings as closed extrusions (a few as closed meshes: `rhino_mesh_buildings`), user strings with id, source and height. Needs the rhino3dm package; where it is missing the call says so and the other formats still work. Buildings with a guessed height are on their own layer (`BUILDINGS_ESTIMATED_HEIGHT` / `BUDYNKI_WYSOKOSC_SZACOWANA`) in every 3D file.
 - `terrain-points.csv`: x, y, z points for terrain tools that build from survey points (Revit Toposolid).
 Tell the user the grid, origin and zero height from the result (`crs`, `origin`, `zero_height`), and that
