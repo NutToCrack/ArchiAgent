@@ -421,5 +421,7 @@
   "image.title_differs": "{sheet}: wymiary i tabelka podają co innego — tabelka mówi 1:{stated}. Użyto pomiaru, bo tabelka przetrwa kserokopię w 94 %, a pomiar nie.",
   "image.title_only": "{sheet}: skala pochodzi z tabelki i nic jej nie weryfikuje. Arkusz skopiowany albo przycięty w złej skali odczyta się w złej skali.",
   "image.scale_given": "{sheet}: na arkuszu nie ma skali, więc przyjęto podaną.",
-  "image.no_scale": "{sheet}: brak skali — nie ma jej na arkuszu, nie wynika z wymiarów i nie została podana. Rysunek czytany jest jako geometria w prawdziwej skali, co jest słuszne dla eksportu z CAD-a i błędne dla skanu."
+  "image.no_scale": "{sheet}: brak skali — nie ma jej na arkuszu, nie wynika z wymiarów i nie została podana. Rysunek czytany jest jako geometria w prawdziwej skali, co jest słuszne dla eksportu z CAD-a i błędne dla skanu.",
+  "image.sketch": "Bryły ze szkicu ({name}): {blocks} brył, do {storeys} kondygnacji, {x:.1f} x {y:.1f} m.",
+  "image.concept": "To koncepcja: szkic nie ma wymiarów, więc wszystko wynika z jednej długości, którą podałeś. To nie jest model czegoś, co istnieje."
 }

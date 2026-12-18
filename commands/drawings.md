@@ -19,5 +19,8 @@ What they typed after the command, if anything, is the file or the folder, insid
 4. Report the guesses in full, and offer what the model is for next: Archicad or Revit, a printed scale model
    through the `archi` server's print chain, or its real surroundings with `archi:place_model_on_site`.
 
+A freehand sketch is the other route, and a different promise: `archi-image:read_sketch` with one length the
+user gives turns it into massing blocks, which is a concept and nothing more. Say so.
+
 A scan or a photograph has to be traced first, which needs the `scans` extra; the tool says what to install. A
 DXF, or a PDF drawn in CAD, needs none of it.

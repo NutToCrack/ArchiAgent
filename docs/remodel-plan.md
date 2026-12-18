@@ -177,7 +177,10 @@ Phase E of the images design, in its order (E1 → E2 → E5 → E3 → E4), wit
   `weights.py` fetches into the cache on first use with its SHA-256 pinned. The API is named
   `vectorize_image` and returns a `VectorizeResult` of written files, not a `Drawing`; `archi-image` reads
   the DXF it writes, which is a file an architect wants anyway.
-- **New: the sketch route** — `read_sketch(file, reference)`. A freehand sketch has no measurable scale and no
+- **New: the sketch route** — `read_sketch(file, reference)`. **Done 18 Dec**, as
+  `read_sketch(file, reference, metres, storeys, storey_height_m)`: closed outlines become blocks, a number
+  written inside a block is its storeys, corners that miss are closed, and the result and its report call it a
+  concept. Nothing is measured and nothing pretends to be. A freehand sketch has no measurable scale and no
   wall pairs, so E2's recognizer does not apply. It traces closed outlines, takes one reference from the user
   (a storey height, a known length, a drawn scale bar) and extrudes massing blocks. Honest output: massing,
   marked as a concept, never an existing state. This is what most architects mean by "from a sketch", and it
@@ -282,7 +285,7 @@ architect has.
 | ~~R3a~~ | ~~`technology` field, resin rules, printer catalogue~~ | M | done |
 | ~~R4a~~ | ~~ArchiVectorizer packaged (other repo)~~ | S | done, v0.1.0 |
 | ~~R4b~~ | ~~`archi-image` server, drawings → IFC~~ | L | done, on vectors |
-| R4c | Sketch route | S | R4b |
+| ~~R4c~~ | ~~Sketch route~~ | S | done |
 | ~~R5~~ | ~~Asset library~~ | M | done, less library trees |
 | ~~R6~~ | ~~Projects, glance, commands~~ | M | done |
 | R3b | Slicer adapters | M | R3a |

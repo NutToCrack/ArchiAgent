@@ -241,3 +241,79 @@ def test_the_model_goes_into_the_print_chain_unchanged(jobs, plan):
     assert seen["size_m"][0] == pytest.approx(6.0, abs=0.3)
     assert any("Wall" in cls for cls in seen["counts_by_class"])
     assert seen["triangles"] > 0 and [s["name"] for s in seen["storeys"]] == ["Parter"]
+
+
+# --- the sketch route ------------------------------------------------------------------------------------
+
+
+def test_a_sketch_closes_its_corners_and_scales_by_one_length(jobs):
+    from archi_image import sketch
+    from fixtures.make_drawing import write_sketch
+
+    entities, _ = dxfread.read(write_sketch(jobs / "inbox" / "szkic.dxf"))
+    faces = sketch.outlines(entities)
+    assert len(faces) == 2  # the corners miss by a little, as a hand's do
+    to_m = sketch.scale_from_reference(faces, "width", 36.0, 1)
+    blocks = sketch.blocks(entities, to_m, storeys=1, storey_height_m=3.0)
+    assert [b.storeys for b in blocks] == [4, 2]  # the number written inside the block
+    assert all(b.storeys_source == "written" for b in blocks)
+    assert blocks[0].height_m == pytest.approx(12.0)
+    assert blocks[0].area_m2 == pytest.approx(241, rel=0.05)
+
+
+def test_a_sketch_with_nothing_closed_is_refused(jobs):
+    from archi.site.dxf import Dxf
+    from archi_image import sketch
+
+    dxf = Dxf()
+    dxf.layer("SKETCH", 7, 0.5)
+    dxf.polyline("SKETCH", np.array([[0.0, 0.0], [5.0, 1.0]]))
+    dxf.write(jobs / "inbox" / "open.dxf")
+    entities, _ = dxfread.read(jobs / "inbox" / "open.dxf")
+    with pytest.raises(ArchiError, match="closed"):
+        sketch.scale_from_reference(sketch.outlines(entities), "width", 20.0, 1)
+
+
+def test_read_sketch_writes_massing_and_calls_it_a_concept(jobs):
+    import ifcopenshell
+
+    from archi_image.tools import read_sketch
+    from fixtures.make_drawing import write_sketch
+
+    write_sketch(jobs / "inbox" / "koncepcja.dxf")
+    out = read_sketch("inbox/koncepcja.dxf", reference="width", metres=36.0, name="Koncepcja").data
+    assert len(out["blocks"]) == 2 and out["size_m"][0] == pytest.approx(36.0, abs=0.5)
+    assert out["volume_m3"] > 1000 and out["footprint_m2"] == pytest.approx(337, rel=0.05)
+    assert out["scale_from"] == "width = 36 m"
+    assert any("concept" in i for i in out["issues"])
+    model = ifcopenshell.open(str(jobs / out["files"]["ifc"]))
+    proxies = model.by_type("IfcBuildingElementProxy")
+    assert len(proxies) == 2 and all(p.ObjectType == "massing" for p in proxies)
+    report = (jobs / out["report_path"]).read_text(encoding="utf-8")
+    assert "concept, not a building" in report and "width = 36 m" in report
+
+
+def test_a_courtyard_in_a_sketch_stays_a_hole(jobs):
+    from archi_image.tools import read_sketch
+    from fixtures.make_drawing import write_sketch
+
+    write_sketch(jobs / "inbox" / "dziedziniec.dxf", courtyard=True)
+    out = read_sketch("inbox/dziedziniec.dxf", reference="width", metres=36.0).data
+    with_hole = [b for b in out["blocks"] if b["holes"]]
+    assert with_hole, "the courtyard should be a hole, not a block of its own"
+    assert with_hole[0]["area_m2"] < 241  # the yard is taken out of the footprint
+
+
+def test_read_sketch_checks_what_it_is_given(jobs):
+    from archi_image.tools import read_sketch
+    from fixtures.make_drawing import write_sketch
+
+    write_sketch(jobs / "inbox" / "check.dxf")
+    with pytest.raises(ArchiError, match="storeys"):
+        read_sketch("inbox/check.dxf", storeys=99)
+    with pytest.raises(ArchiError, match="storey_height_m"):
+        read_sketch("inbox/check.dxf", storey_height_m=20.0)
+    with pytest.raises(ArchiError, match="reference"):
+        read_sketch("inbox/check.dxf", reference="vibes")
+    with pytest.raises(ArchiError, match="No file"):
+        read_sketch("inbox/missing.dxf")

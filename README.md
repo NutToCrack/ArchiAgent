@@ -570,6 +570,7 @@ In the `archi-image` server:
 |---|---|---|
 | `read_drawings` | Reads a set of drawings: vectors per sheet, the scale and the evidence for it, which sheet is which kind, and the walls, openings, rooms, stairs and axes on the plans | new files only, the drawings are never changed |
 | `build_model` | Builds the building the sheets describe, with the storeys and heights the architect confirmed: IFC with walls as walls, DXF, OBJ, and a report of every guess | new files only |
+| `read_sketch` | Turns a freehand sketch into massing blocks, scaled by one length you give; a number written in a block is its storeys | new files only |
 
 Resources: `archi://printers` (built-in profiles plus the user's own from `printers.json` in the jobs folder;
 the user's printer is marked `"default": true`), `archi://scales` (defaults per scale), `archi://settings`

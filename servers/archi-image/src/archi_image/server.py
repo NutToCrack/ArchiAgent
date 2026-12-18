@@ -34,6 +34,9 @@ What comes out is a draft of the existing state, never a survey: a plan gives no
 height is the architect's or a marked default, and each element carries where it came from and what about it
 was guessed. The print chain in the `archi` server runs on the result unchanged (inspect_model -> plan_print ->
 prepare_model), which is drawings to a printed scale model in one conversation.
+read_sketch is the other route: a freehand sketch, scaled by one length the architect gives, becomes
+massing blocks (a number written inside a block is its storeys). Massing is a concept and the tool says so; it
+goes into the print chain and onto a site like any other model.
 Files live in ARCHI_HOME/<job_id>/: 00-images (the drawings, copied, never changed), 01-vectors (a DXF per
 sheet, which an architect can use as an underlay on its own), 02-model, cad.
 Summaries and reports follow the language setting (archi://settings in the `archi` server); talk to the user in
@@ -130,6 +133,49 @@ async def build_model(
 
     return await _run("build_model", {"job_id": job_id, "storeys": storeys, "name": name, "formats": formats},
                       fn, BuildModelOut, ctx)
+
+
+class ReadSketchOut(BaseModel):
+    job_id: str
+    name: str
+    blocks: list[dict[str, Any]] = Field(description="Each block's outline, storeys and height")
+    size_m: list[float]
+    footprint_m2: float
+    volume_m3: float
+    files: dict[str, str]
+    report_path: str
+    scale_from: str = Field(description="The one length the massing was scaled by")
+    issues: list[str] = Field(default_factory=list)
+
+
+@mcp.tool(name="read_sketch", title="Massing from a freehand sketch", annotations=READS)
+async def read_sketch(
+    file: Annotated[str, Field(description="The sketch, inside the Archi folder: dxf, pdf, png, jpg")],
+    reference: Annotated[Literal["width", "depth", "storey_height", "longest_side"], Field(description=(
+        "What the length you give is a length of: the sketch's width, its depth, one storey's height on an "
+        "elevation sketch, or its longest side"))] = "width",
+    metres: Annotated[float, Field(gt=0.2, le=500, description=(
+        "That length in metres. There is nothing else to scale a sketch by"))] = 20.0,
+    storeys: Annotated[int, Field(ge=1, le=40, description=(
+        "How many storeys a block has when no number is written inside it"))] = 1,
+    storey_height_m: Annotated[float, Field(ge=2.0, le=8.0, description="Metres per storey")] = 3.0,
+    name: Annotated[str | None, Field(description="What to call it")] = None,
+    formats: Annotated[list[Literal["ifc", "dxf", "obj"]] | None, Field(description=(
+        "What to write. Default: all three"))] = None,
+    ctx: Context | None = None,
+) -> Annotated[CallToolResult, ReadSketchOut]:
+    """Turn a freehand sketch into massing blocks, scaled by one length you give.
+
+    A sketch is not a drawing: no dimensions, no title block, no wall pairs, nothing to measure. So this route
+    promises much less and says so — it traces the closed outlines, reads a number written inside a block as
+    its number of storeys, and extrudes. The result is a concept to look at, to print and to put on a site,
+    never a model of anything that exists. For a measured drawing use read_drawings instead, which reads walls
+    with their thickness and derives the scale from the sheet itself."""
+    from .tools import read_sketch as fn
+
+    return await _run("read_sketch", {"file": file, "reference": reference, "metres": metres,
+                                      "storeys": storeys, "storey_height_m": storey_height_m, "name": name,
+                                      "formats": formats}, fn, ReadSketchOut, ctx)
 
 
 @mcp.resource("archi://drawings/{job_id}/report", name="drawing_report", title="What was read and what was guessed",

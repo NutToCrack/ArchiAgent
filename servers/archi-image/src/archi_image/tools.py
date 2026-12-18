@@ -21,7 +21,7 @@ from archi.core import ToolOutput, _rel
 from archi.i18n import tr
 from archi.jobs import append_log, resolve_inside_jobs, sha256
 
-from . import dxfread, recognize, rebuild, sheets, vectorize
+from . import dxfread, recognize, rebuild, sheets, sketch, vectorize
 
 IMAGES_DIR = "00-images"
 VECTORS_DIR = "01-vectors"
@@ -276,5 +276,158 @@ def _write_report(building: rebuild.Building, drawing: dict[str, Any], path: Pat
     for room in building.rooms:
         stated = f"{room['label_area_m2']:.2f} m²" if room.get("label_area_m2") else "-"
         lines.append(f"| {room.get('name') or '-'} | {room['storey']} | {room['area_m2']:.2f} m² | {stated} |")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+# --- the sketch route -------------------------------------------------------------------------------------
+
+
+def read_sketch(file: str, reference: str = "width", metres: float = 20.0, storeys: int = 1,
+                storey_height_m: float = 3.0, name: str | None = None,
+                formats: list[str] | None = None) -> ToolOutput:
+    """A freehand sketch as massing blocks, scaled by one length the architect gives."""
+    source = resolve_inside_jobs(file)
+    if not source.is_file():
+        raise ArchiError(f"No file at {source}.")
+    if not 1 <= int(storeys) <= sketch.MAX_STOREYS:
+        raise ArchiError(f"storeys must be between 1 and {sketch.MAX_STOREYS}.")
+    if not 2.0 <= float(storey_height_m) <= 8.0:
+        raise ArchiError("storey_height_m must be between 2 and 8 m.")
+    digest = sha256(source)
+    job_id = f"{slugify(source.stem, 'sketch')}-{digest[:8]}"
+    job = jobs_dir() / job_id
+    (job / IMAGES_DIR).mkdir(parents=True, exist_ok=True)
+    kept = job / IMAGES_DIR / source.name
+    if source.resolve() != kept.resolve():
+        kept.write_bytes(source.read_bytes())
+    made = vectorize.to_vectors(kept, job / VECTORS_DIR)
+    entities, info = dxfread.read(made["dxf"])
+    faces = sketch.outlines(entities)
+    to_m = sketch.scale_from_reference(faces, reference, float(metres), int(storeys))
+    found = sketch.blocks(entities, to_m, int(storeys), float(storey_height_m))
+    solid = sketch.solids(found)
+    out = job / CAD_DIR
+    out.mkdir(parents=True, exist_ok=True)
+    (job / MODEL_DIR).mkdir(parents=True, exist_ok=True)
+    wanted = [f.lower() for f in (formats or ["ifc", "obj", "dxf"])]
+    unknown = [f for f in wanted if f not in ("ifc", "dxf", "obj")]
+    if unknown:
+        raise ArchiError(f"Archi writes the massing as ifc, dxf and obj, not {', '.join(unknown)}.")
+    label = name or slugify(source.stem, "massing").replace("-", " ")
+    written: dict[str, str] = {}
+    mesh = _mesh_of(solid)
+    if "ifc" in wanted:
+        _write_massing_ifc(found, label, out / "massing.ifc")
+        written["ifc"] = _rel(out / "massing.ifc")
+    if "obj" in wanted:
+        _write_obj({"massing": mesh}, out / "massing.obj")
+        written["obj"] = _rel(out / "massing.obj")
+    if "dxf" in wanted:
+        from archi.site.dxf import Dxf
+
+        dxf = Dxf()
+        dxf.layer("MASSING", 7, 0.35)
+        dxf.layer("OUTLINE", 7, 0.5)
+        dxf.mesh("MASSING", np.asarray(mesh.vertices), np.asarray(mesh.faces))
+        for block in found:
+            dxf.polyline("OUTLINE", block.outline, closed=True)
+            for hole in block.holes:
+                dxf.polyline("OUTLINE", hole, closed=True)
+        dxf.write(out / "massing.dxf")
+        written["dxf"] = _rel(out / "massing.dxf")
+    report = _write_sketch_report(found, label, reference, float(metres), to_m,
+                                 job / MODEL_DIR / "report.md")
+    (job / MODEL_DIR / "model.json").write_text(json.dumps({
+        "name": label, "kind": "massing", "from": "sketch", "reference": {"what": reference, "metres": metres},
+        "to_m": to_m, "blocks": [b.as_dict() for b in found],
+    }, indent=2, ensure_ascii=False), encoding="utf-8")
+    append_log(job_id, {"tool": "read_sketch", "blocks": len(found)})
+    size = np.asarray(mesh.bounds, dtype=float)
+    data = {"job_id": job_id, "name": label, "blocks": [b.as_dict() for b in found],
+            "size_m": [round(float(v), 2) for v in (size[1] - size[0])],
+            "footprint_m2": round(sum(b.area_m2 for b in found), 1),
+            "volume_m3": round(float(solid.volume()), 1), "files": written, "report_path": _rel(report),
+            "scale_from": f"{reference} = {metres:g} m",
+            "issues": [tr("image.concept")]}
+    summary = tr("image.sketch", name=label, blocks=len(found),
+                 storeys=max((b.storeys for b in found), default=0),
+                 x=data["size_m"][0], y=data["size_m"][1])
+    return ToolOutput(data, summary + " " + tr("image.concept"), job_id=job_id)
+
+
+def _mesh_of(solid: Any) -> Any:
+    import trimesh
+
+    mesh = solid.to_mesh()
+    return trimesh.Trimesh(vertices=np.asarray(mesh.vert_properties)[:, :3].copy(),
+                           faces=np.asarray(mesh.tri_verts).copy(), process=False)
+
+
+def _write_massing_ifc(blocks: list[Any], label: str, path: Path) -> None:
+    """Massing as IfcBuildingElementProxy, which is what a block of massing is: not a wall, not a building."""
+    import ifcopenshell.api.aggregate as aggregate
+    import ifcopenshell.api.context as context
+    import ifcopenshell.api.geometry as geometry
+    import ifcopenshell.api.project as project
+    import ifcopenshell.api.pset as pset
+    import ifcopenshell.api.root as root
+    import ifcopenshell.api.spatial as spatial
+    import ifcopenshell.api.unit as unit
+
+    f = project.create_file(version="IFC4")
+    proj = root.create_entity(f, ifc_class="IfcProject", name=f"{label} (massing)")
+    unit.assign_unit(f, length={"is_metric": True, "raw": "METERS"})
+    model = context.add_context(f, context_type="Model")
+    body = context.add_context(f, context_type="Model", context_identifier="Body", target_view="MODEL_VIEW",
+                               parent=model)
+    site = root.create_entity(f, ifc_class="IfcSite", name="Site")
+    building = root.create_entity(f, ifc_class="IfcBuilding", name=label)
+    storey = root.create_entity(f, ifc_class="IfcBuildingStorey", name="Massing")
+    aggregate.assign_object(f, products=[site], relating_object=proj)
+    aggregate.assign_object(f, products=[building], relating_object=site)
+    aggregate.assign_object(f, products=[storey], relating_object=building)
+    for el in (site, building, storey):
+        geometry.edit_object_placement(f, product=el)
+    for index, block in enumerate(blocks, start=1):
+        el = root.create_entity(f, ifc_class="IfcBuildingElementProxy", name=f"Block {index}")
+        el.ObjectType = "massing"
+        geometry.edit_object_placement(f, product=el)
+        rings = [np.asarray(block.outline, dtype=float)] + [np.asarray(h, dtype=float) for h in block.holes]
+        profile = rebuild._profile(f, rings[0]) if len(rings) == 1 else _profile_with_voids(f, rings)
+        solid = f.createIfcExtrudedAreaSolid(
+            profile, f.createIfcAxis2Placement3D(f.createIfcCartesianPoint([0.0, 0.0, 0.0]), None, None),
+            f.createIfcDirection([0.0, 0.0, 1.0]), float(block.height_m))
+        el.Representation = f.createIfcProductDefinitionShape(
+            None, None, [f.createIfcShapeRepresentation(body, "Body", "SweptSolid", [solid])])
+        spatial.assign_container(f, products=[el], relating_structure=storey)
+        props = pset.add_pset(f, product=el, name="Archi_Source")
+        pset.edit_pset(f, pset=props, properties={
+            "Source": "freehand sketch", "Guessed": "the whole of it: massing scaled by one given length",
+            "Storeys": int(block.storeys), "StoreysFrom": block.storeys_source})
+    f.write(str(path))
+
+
+def _profile_with_voids(f: Any, rings: list[np.ndarray]) -> Any:
+    def curve(pts: np.ndarray) -> Any:
+        ring = [f.createIfcCartesianPoint([float(x), float(y)]) for x, y in pts]
+        return f.createIfcPolyline(ring + ring[:1])
+
+    return f.createIfcArbitraryProfileDefWithVoids("AREA", None, curve(rings[0]),
+                                                   [curve(r) for r in rings[1:]])
+
+
+def _write_sketch_report(blocks: list[Any], label: str, reference: str, metres: float, to_m: float,
+                         path: Path) -> Path:
+    lines = [f"# {label} — massing from a sketch", "",
+             "**A concept, not a building.** A freehand sketch carries no dimensions and no conventions to "
+             "read, so everything here follows from one length you gave. It is massing to look at and to "
+             "print, not a model of anything that exists or has been designed in detail.", "",
+             f"- Scaled by: {reference} = {metres:g} m (one file unit = {to_m:.4f} m)",
+             f"- Blocks: {len(blocks)}", ""]
+    lines += ["| Block | Storeys | From | Height | Footprint |", "|---|---|---|---|---|"]
+    for index, block in enumerate(blocks, start=1):
+        lines.append(f"| {index} | {block.storeys} | {block.storeys_source} | {block.height_m:.2f} m | "
+                     f"{block.area_m2:.1f} m² |")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path

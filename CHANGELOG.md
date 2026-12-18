@@ -3,6 +3,19 @@
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
 `servers/archi/pyproject.toml`; to get a new one, run `/archi:update`.
 
+## 0.9.6 (2026-12-18)
+
+Massing from a freehand sketch.
+
+- Adds **`read_sketch`**: a sketch has no dimensions, no title block and no wall pairs, so this route promises
+  much less than `read_drawings` and says so. You give one length — the width, the depth, the longest side, or
+  one storey's height on an elevation sketch — and everything follows from it. Closed outlines become blocks, a
+  number written inside a block is that block's number of storeys, and corners that miss by a little are
+  closed, because a hand misses. Out as `massing.ifc` (blocks as `IfcBuildingElementProxy`, marked massing),
+  `massing.dxf` and `massing.obj`, with a report that opens by calling it a concept and not a building.
+- A sketch whose outlines are not closed gets a refusal with the reason, not an invented shape.
+- The massing goes into the print chain and onto a site like any other model.
+
 ## 0.9.5 (2026-12-18)
 
 Drawings to a building model: the second server, `archi-image`.

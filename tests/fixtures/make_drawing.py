@@ -94,3 +94,30 @@ def write_plan(path: Path, door: bool = True, window: bool = True, partition: bo
                 dxf.text("THIN", ((offset[0] + 0.08) * K, (h / 2) * K), 0.25 * K, text)
     dxf.write(path)
     return path
+
+
+def write_sketch(path: Path, courtyard: bool = False, numbers: bool = True) -> Path:
+    """A freehand massing sketch: two closed blobs drawn with a shaky hand, one with its storeys written in.
+
+    The corners deliberately miss each other by a little, the way a hand does, so the test covers the snapping
+    a sketch needs and a measured drawing does not.
+    """
+    dxf = Dxf()
+    dxf.layer("SKETCH", 7, 0.5)
+    dxf.layer("TEXT", 7, 0.13)
+    # a block, drawn as four strokes that do not quite meet
+    for a, b in (((0.0, 0.0), (10.0, -0.05)), ((10.02, 0.0), (10.0, 6.0)),
+                 ((10.05, 6.02), (0.05, 6.0)), ((0.0, 6.03), (-0.02, 0.02))):
+        dxf.polyline("SKETCH", np.array([a, b], dtype=float))
+    # a second, smaller block beside it
+    for a, b in (((12.0, 0.0), (18.0, 0.02)), ((18.01, 0.0), (18.0, 4.0)),
+                 ((18.02, 4.01), (12.0, 4.0)), ((12.01, 4.02), (12.0, -0.01))):
+        dxf.polyline("SKETCH", np.array([a, b], dtype=float))
+    if courtyard:  # a hole inside the first block
+        dxf.polyline("SKETCH", np.array([(3.0, 2.0), (7.0, 2.0), (7.0, 4.0), (3.0, 4.0)], dtype=float),
+                     closed=True)
+    if numbers:
+        dxf.text("TEXT", (5.0, 3.0), 0.5, "4")
+        dxf.text("TEXT", (15.0, 2.0), 0.5, "2")
+    dxf.write(path)
+    return path

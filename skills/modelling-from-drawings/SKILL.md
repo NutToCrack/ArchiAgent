@@ -1,6 +1,6 @@
 ---
 name: modelling-from-drawings
-description: Builds a 3D model of an existing building from its drawings - scanned plans, sections and elevations, PDFs or DXF - as IFC, DXF and OBJ. Use for inventory or renovation models.
+description: Builds a 3D model from architectural drawings - scanned plans, PDFs, DXF - or massing from a freehand sketch, as IFC, DXF and OBJ. Use for inventory, renovation or concept models.
 ---
 
 # Modelling from drawings
@@ -60,6 +60,21 @@ for a permit — this is a draft to check, and saying so is part of the job.
    - **A printed scale model**: the print chain in the `archi` server runs on `model.ifc` unchanged —
      `archi:inspect_model`, then printing-architectural-models from there.
    - **Its surroundings**: `archi:place_model_on_site` puts it on a fetched site, which needs the plot.
+
+## A sketch is a different promise
+A freehand sketch has no dimensions, no title block and no wall pairs — nothing to measure and no conventions
+to read. For one, call `archi-image:read_sketch` instead, with **one length the user gives**: `reference`
+("width", "depth", "longest_side", or "storey_height" on an elevation sketch) and `metres`. It traces the
+closed outlines, reads a number written inside a block as that block's number of storeys, and extrudes.
+
+- Say what it is: **massing, a concept**, never a model of anything that exists or is designed in detail. The
+  tool says so in its result; say it in your own words too.
+- A sketch whose outlines are not closed has no blocks: the tool refuses rather than inventing a shape. Ask
+  the user to close the outlines, or to say which lines are the building.
+- Corners that miss by a little are closed automatically, because a hand misses. A line that goes nowhere is
+  left alone.
+- The massing goes into the print chain (`archi:inspect_model`) and onto a site
+  (`archi:place_model_on_site`) like any other model.
 
 ## What it reads, and what it does not
 - Walls are pairs of parallel heavy strokes 6-60 cm apart; at 24 cm and over they are load-bearing. A wall
