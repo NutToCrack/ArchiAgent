@@ -30,6 +30,7 @@ specyfikacji, praca nad kodem) są w angielskim [README.md](README.md).
 | Serwer MCP `archi-slicer`: kroi w twoim slicerze, przygotowuje części pod żywicę | Pięć slicerów sterowanych bez okna; sprawdzone tutaj na silniku Cury (Creality Slicer 4.8.2). Archi nie pisze profili druku: PrusaSlicer i Cura potrzebują twojego |
 | Serwer MCP `archi-printer`: wysyła zadanie na twoją maszynę | Steruje Moonrakerem, PrusaLinkiem i OctoPrintem. Sprawdzony na atrapie odpowiadającej jak każde z tych API, nigdy na prawdziwej drukarce; Bambu po LAN-ie nie jest obsługiwane |
 | Paczka dla drukarni (`make_print_pack`) | Działa: części, płyty, podglądy i karta zlecenia w jednym zipie |
+| Serwer MCP `archi-compliance`: budynek wobec przepisów | Reguły sytuowania i wskaźników planu dla WT 2026 i WT 2002, każda dostarczona jako niezweryfikowana, więc tylko ostrzega; sprawdzony na wygenerowanych modelach i syntetycznym terenie, nie na prawdziwym projekcie budowlanym |
 
 Jeszcze niesprawdzone: dane terenowe względem Geoportalu dla prawdziwej działki, prawdziwe eksporty z
 Archicada 30 i Revita 2027 (testy używają wygenerowanych modeli IFC4) oraz prawdziwy wydruk (minimalne grubości
@@ -99,6 +100,11 @@ i powie, co w niej nowego. Rozmowa działa na wersji, z którą wystartowała, w
 - w aplikacji desktopowej na Windows Claude zamknie aplikację i otworzy ją ponownie; potem napisz wiadomość, żeby
   kontynuować;
 - w VS Code lub terminalu Claude poprosi o nową rozmowę albo ponowne uruchomienie Claude Code.
+
+**Automatycznie.** Na początku sesji Archi sprawdza, czy jest nowsza wersja, najwyżej raz dziennie, i instaluje ją
+w tle; następna sesja raz powie, że jest gotowa, a załaduje ją po ponownym uruchomieniu Claude. Archi nigdy samo nie
+restartuje Claude. Wyłączenie: ustaw `ARCHI_AUTO_UPDATE=0` albo utwórz pusty plik `auto-update.off` w
+`~/.claude/plugins/data/archi-archi-tools/`.
 
 Instalacje starsze niż 0.8.1 nie mają jeszcze tej komendy. Zaktualizuj je raz ręcznie:
 `claude plugin marketplace update archi-tools`, potem `claude plugin update archi@archi-tools`, potem uruchom

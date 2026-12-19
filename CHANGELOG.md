@@ -3,6 +3,53 @@
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
 `servers/archi/pyproject.toml`; to get a new one, run `/archi:update`.
 
+## 0.9.10 (2026-12-19)
+
+A first compliance check: the building against the Warunki Techniczne and the plan's limits, as an aid, never a
+verdict.
+
+- Adds the fifth server, **`archi-compliance`**, with `check_compliance` (a model, its site job and its project)
+  and `describe_rules`, plus the resource `archi://rules`. The design is in `docs/compliance-checks-design.md`;
+  this release builds its items K0 and K1.
+- **Rules are data, per edition of the regulation**: `pl-wt-2026` (Dz.U. 2026 poz. 1579, in force since
+  1 December 2026, the default) and `pl-wt-2002` (for applications filed before that, or where the investor
+  elects the old rules until 20 March 2028), plus the shared `pl-other` family for the road act and the plan's
+  limits. Which edition applies is the first thing the result asks the user to confirm.
+- **Three outcomes, and every rule ships `unverified`.** A rule is pass, fail or unchecked, and an unchecked
+  rule names the fact or data it lacks. Until an architect has verified a rule against the consolidated text,
+  a failing measure is reported as a **warning**, never a failure; the result says so and repeats that the
+  statement under art. 34 ust. 3d stays the designer's.
+- The site family: distance from a wall with openings (measured from the opening's edge in 2026, from the wall
+  face in 2002) and from a blind wall to the neighbour's boundary, **per wall and only against the boundary the
+  wall is turned towards** — a wall running square to the boundary does not face it, and the plot's frontage is
+  left to the road setback; the narrow-plot test (whether a 16 m square fits, by exact polygon erosion over a
+  rotation sweep, cross-checked against a MILP in the tests); distance to forest; setback from a public road by
+  category; rainwater kept on the plot.
+- The limits family: site coverage, above-ground intensity, height after WT § 6 (from the ground at the entrance
+  door to the highest roof element, railings and chimneys left out) and the biologically active share, against
+  the limits confirmed in the project or, failing that, read from the general plan at the plot with its zone
+  symbol and whether the plan is adopted or a draft.
+- Gate K: the edition, the building kind, the height group (N, SW, W, WW), the fire category and the room
+  functions are derived where the model allows and listed under **to confirm**; facts the user gives are kept
+  in `05-checks/facts.json` and a later check with changed facts supersedes the earlier one.
+- Each check writes `05-checks/<timestamp>/issues.json`, `report.md` in the language setting, and a site plan
+  with the walls coloured by result. The result stays under 600 tokens; `tests/test_token_budget.py`, promised
+  by the plan since A1, now exists and measures it.
+- Fixes `open_project` crashing on a project whose site holds a placed model (it read the placement's source
+  from the wrong level of `project.json`).
+
+## 0.9.9 (2026-12-18)
+
+Archi keeps itself up to date.
+
+- At the start of a Claude session, Archi checks for a newer version, **at most once a day**, and installs it in
+  the background. Starting Claude never waits for it. A session keeps the version it started with, so the next
+  session says once that the newer version is installed and loads when Claude starts again.
+- **It never restarts Claude**: that would close every running session. `/archi:update` still does the restart.
+- Resuming, clearing or compacting a conversation does not check again.
+- Off: set `ARCHI_AUTO_UPDATE=0`, or create an empty file `auto-update.off` in
+  `~/.claude/plugins/data/archi-archi-tools/`. A session loaded with `--plugin-dir` is left alone.
+
 ## 0.9.8 (2026-12-18)
 
 The print leaves the computer: to your own machine, or to a bureau.

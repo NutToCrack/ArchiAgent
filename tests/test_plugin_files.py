@@ -68,7 +68,7 @@ def test_skill_rules(skill):
     # tools are named in full; `/archi:...` is a slash command, not a tool
     for tool in re.findall(r"`(?<!/)(archi[a-z-]*:[a-z_]+)`", text):
         server, name = tool.split(":")
-        assert server in {"archi", "archi-image", "archi-slicer", "archi-printer"}
+        assert server in {"archi", "archi-image", "archi-slicer", "archi-printer", "archi-compliance"}
 
 
 @pytest.mark.parametrize("skill", SKILLS, ids=lambda d: d.name)
@@ -76,6 +76,7 @@ def test_skill_names_only_existing_tools(skill):
     import anyio
 
     from archi.server import mcp  # noqa: F401  (import registers the tools)
+    from archi_compliance.server import mcp as compliance_mcp
     from archi_image.server import mcp as image_mcp
     from archi_printer.server import mcp as printer_mcp
     from archi_slicer.server import mcp as slicer_mcp
@@ -84,7 +85,7 @@ def test_skill_names_only_existing_tools(skill):
     used = set(re.findall(r"(?<!/)\barchi:([a-z_]+)", text))
     assert used and used <= {t.name for t in anyio.run(mcp.list_tools)}
     for server, server_mcp in (("archi-image", image_mcp), ("archi-slicer", slicer_mcp),
-                               ("archi-printer", printer_mcp)):
+                               ("archi-printer", printer_mcp), ("archi-compliance", compliance_mcp)):
         names = {t.name for t in anyio.run(server_mcp.list_tools)}
         named = set(re.findall(rf"(?<!/)\b{server}:([a-z_]+)", text))
         assert named <= names, named - names

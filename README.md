@@ -28,6 +28,7 @@ geometry from drawings, sketches and photos, then printing on any printer rather
 | MCP server `archi-slicer`: slices in your slicer, prepares resin parts | Five slicers driven headless; verified here with the Cura engine (Creality Slicer 4.8.2). Archi writes no print profile: PrusaSlicer and Cura need yours |
 | MCP server `archi-printer`: sends the job to your machine | Drives Moonraker, PrusaLink and OctoPrint. Tested against a stand-in that answers each documented API, never against a real printer; Bambu over LAN is not supported |
 | Print pack for a bureau (`make_print_pack`) | Works: parts, plates, previews and an order sheet in one zip |
+| MCP server `archi-compliance`: the building against the regulations | Site and plan-limit rules for WT 2026 and WT 2002, every rule shipped unverified and so only able to warn; tested on generated models and a synthetic site, not on a real permit project |
 | Post-print feedback loop | Not built |
 
 Not verified yet: the site data against Geoportal for a real parcel, real Archicad 30 and Revit 2027 exports
@@ -299,6 +300,11 @@ Type `/archi:update` in Claude Code, or ask Claude to update Archi. Claude updat
 tells you what the new version brings. A session keeps the version it started with, so Claude then restarts:
 - in the desktop app on Windows, Claude closes the app and opens it again; send a message afterwards to carry on;
 - in VS Code or the terminal, Claude asks you to start a new conversation or restart Claude Code.
+
+**Automatic.** At the start of a session Archi checks for a newer version, at most once a day, and installs it in
+the background; the next session tells you once that it is ready and loads it when Claude starts again. It never
+restarts Claude by itself. To switch it off, set `ARCHI_AUTO_UPDATE=0`, or create an empty file
+`auto-update.off` in `~/.claude/plugins/data/archi-archi-tools/`.
 
 Installs older than 0.8.1 don't have the command yet. Update them once by hand:
 `claude plugin marketplace update archi-tools`, then `claude plugin update archi@archi-tools`, then restart
@@ -607,6 +613,13 @@ In the `archi-printer` server:
 | `start_print` | Starts an uploaded file. Only after you say yes in the conversation | moves the machine |
 | `cancel_print` | Stops the running print; needs `confirm`, because the part is lost | moves the machine |
 
+In the `archi-compliance` server:
+
+| Tool | What it does | Hints |
+|---|---|---|
+| `check_compliance` | Measures a model, on its site when it is placed, against one edition of the regulations and the plan's limits; each rule is pass, fail or unchecked with the missing fact named, and an unverified rule only warns | new files only, under `05-checks/` |
+| `describe_rules` | Lists an edition's rules, by family or one rule in detail, with the paragraph each cites and whether an architect has verified it | reads only |
+
 Resources: `archi://printers` (built-in profiles plus the user's own from `printers.json` in the jobs folder;
 the user's printer is marked `"default": true`), `archi://scales` (defaults per scale), `archi://settings`
 (language of the files, printer, jobs folder), `archi://jobs/{job_id}/report`, `archi://assets`
@@ -614,7 +627,8 @@ the user's printer is marked `"default": true`), `archi://scales` (defaults per 
 from), `archi://projects` (the architect's projects: name, the site job and model recorded on each, limits,
 notes, when it last changed), `archi://slicers` (every slicer Archi knows how to drive and what each family
 needs), `archi://printer` (the printer address Archi will talk to, whether a key is set, and which interfaces
-it can drive; it touches no network).
+it can drive; it touches no network), `archi://rules` (the rule editions the compliance server knows, with how
+many rules each has and how many an architect has verified).
 
 Limits, set in the server's environment: `ARCHI_MAX_IFC_MB` (300), `ARCHI_MAX_TRIANGLES` (3,000,000, also the
 most building triangles `build_site` joins onto the terrain), `ARCHI_MAX_SECONDS` (900), `ARCHI_MAX_TILES` (36
@@ -661,7 +675,8 @@ instead, as before 0.5.2.
   the interface as JSON (more output tokens); the viewer is a fixed page the server ships.
 - The MCP server is declared in `plugin.json`, not in a root `.mcp.json`. Claude Code would also read a root
   `.mcp.json` as this repo's own project config, where `${CLAUDE_PLUGIN_ROOT}` isn't set and the server fails
-  to start. It lists all four servers: `archi`, `archi-image`, `archi-slicer` and `archi-printer`.
+  to start. It lists all five servers: `archi`, `archi-image`, `archi-slicer`, `archi-printer` and
+  `archi-compliance`.
 
 ## Development
 

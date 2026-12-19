@@ -1,0 +1,84 @@
+{
+  "_edition": {
+    "id": "pl-other",
+    "title": {"en": "Rules outside the WT: road setbacks and planning limits", "pl": "Przepisy poza WT: odległości od dróg i wskaźniki planu"},
+    "act": "ustawa o drogach publicznych; ustawa o planowaniu i zagospodarowaniu przestrzennym",
+    "in_force": null,
+    "note": "Loaded with every WT edition. The planning limits themselves come from the project (confirmed by the user) or from the general plan read at the plot; these rules only compare."
+  },
+  "rules": [
+    {
+      "id": "pl.site.road_setback",
+      "family": "site",
+      "title": {"en": "Setback from a public road", "pl": "Odległość od krawędzi jezdni drogi publicznej"},
+      "source": {"act": "ustawa o drogach publicznych", "ref": "art. 43 ust. 1",
+                 "note": "Distance from the outer edge of the carriageway by the road's administrative category, inside and outside a built-up area. The category (gminna, powiatowa, wojewódzka, krajowa) is not in the site data: it is guessed from the road's technical class and can be given as a fact. A local plan's building line may bind closer or farther; that is not read here."},
+      "applies_to": {"kind": ["*"], "site": true},
+      "check": "site.road_setback",
+      "params": {
+        "built_up_m": {"autostrada": 30.0, "ekspresowa": 20.0, "krajowa": 10.0, "wojewodzka": 8.0, "powiatowa": 8.0, "gminna": 6.0},
+        "outside_m": {"autostrada": 50.0, "ekspresowa": 40.0, "krajowa": 25.0, "wojewodzka": 20.0, "powiatowa": 20.0, "gminna": 15.0},
+        "default_category": "gminna",
+        "category_by_kind": {
+          "autostrada": "autostrada", "motorway": "autostrada",
+          "droga ekspresowa": "ekspresowa", "trunk": "ekspresowa",
+          "droga główna ruchu przyspieszonego": "krajowa", "droga główna": "krajowa", "primary": "krajowa",
+          "droga zbiorcza": "powiatowa", "secondary": "wojewodzka", "tertiary": "powiatowa",
+          "droga lokalna": "gminna", "droga dojazdowa": "gminna", "minor": "gminna", "residential": "gminna",
+          "service": "gminna", "unclassified": "gminna", "living_street": "gminna"
+        },
+        "skip_levels": ["path", "rail"]
+      },
+      "severity": "fail",
+      "status": {"state": "unverified", "verified_on": null, "by": null}
+    },
+    {
+      "id": "pl.limits.site_coverage",
+      "family": "limits",
+      "title": {"en": "Site coverage", "pl": "Powierzchnia zabudowy"},
+      "source": {"act": "plan miejscowy / plan ogólny", "ref": "art. 15 ust. 2 pkt 6 upzp; art. 13a ust. 4 upzp",
+                 "note": "The building's outline at ground level over the plot area, in percent. Plans define the outline their own way; here it is the model's plan outline, roof overhangs included."},
+      "applies_to": {"kind": ["*"], "site": true},
+      "check": "limits.site_coverage",
+      "params": {"limit_key": "max_site_coverage_pct"},
+      "severity": "fail",
+      "status": {"state": "unverified", "verified_on": null, "by": null}
+    },
+    {
+      "id": "pl.limits.intensity",
+      "family": "limits",
+      "title": {"en": "Above-ground intensity", "pl": "Nadziemna intensywność zabudowy"},
+      "source": {"act": "plan miejscowy / plan ogólny", "ref": "art. 15 ust. 2 pkt 6 upzp; art. 13a ust. 4 upzp",
+                 "note": "Gross floor area of the storeys above ground over the plot area. The storey outlines come from the model's walls, slabs and columns; a massing model counts storeys at 3 m."},
+      "applies_to": {"kind": ["*"], "site": true},
+      "check": "limits.intensity",
+      "params": {"limit_key": "max_intensity", "massing_storey_m": 3.0, "below_ground_m": 1.5},
+      "severity": "fail",
+      "status": {"state": "unverified", "verified_on": null, "by": null}
+    },
+    {
+      "id": "pl.limits.height",
+      "family": "limits",
+      "title": {"en": "Building height", "pl": "Wysokość zabudowy"},
+      "source": {"act": "WT § 6; plan miejscowy / plan ogólny", "ref": "WT 2002 § 6; WT 2026 § 6",
+                 "note": "Measured after WT § 6: from the ground at the lowest entrance to the top of the highest roof element, railings and chimneys left out. A plan may define height its own way; the report says which definition was used."},
+      "applies_to": {"kind": ["*"], "site": true},
+      "check": "limits.height",
+      "params": {"limit_key": "max_height_m"},
+      "severity": "fail",
+      "status": {"state": "unverified", "verified_on": null, "by": null}
+    },
+    {
+      "id": "pl.limits.biologically_active",
+      "family": "limits",
+      "title": {"en": "Biologically active share", "pl": "Powierzchnia biologicznie czynna"},
+      "source": {"act": "plan miejscowy / plan ogólny; WT § 3 pkt 22", "ref": "art. 15 ust. 2 pkt 6 upzp",
+                 "note": "The model does not carry the paving, so only the upper bound (the plot minus the building) can be measured. The real share needs the paved area as a fact."},
+      "applies_to": {"kind": ["*"], "site": true},
+      "check": "limits.biologically_active",
+      "params": {"limit_key": "min_biologically_active_pct"},
+      "severity": "fail",
+      "status": {"state": "unverified", "verified_on": null, "by": null}
+    }
+  ]
+}

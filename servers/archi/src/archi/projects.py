@@ -97,8 +97,9 @@ def _site_state(job_id: str) -> dict[str, Any]:
                fetched=site.get("fetched"), layers=site.get("layers", []))
     placed = gis / "project.json"
     if placed.is_file():
-        p = json.loads(placed.read_text(encoding="utf-8"))
-        out["model_placed"] = {"name": p.get("name", ""), "source": p.get("source"),
+        meta = json.loads(placed.read_text(encoding="utf-8"))
+        p = meta.get("placement", meta)  # the placement sits under its own key since the file got a footprint
+        out["model_placed"] = {"name": p.get("name", ""), "source": p.get("source") or "given",
                                "rotation_deg": p.get("rotation_deg")}
     assets = gis / "assets.json"
     if assets.is_file():

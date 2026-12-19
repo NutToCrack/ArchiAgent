@@ -1,6 +1,6 @@
 [project]
 name = "archi"
-version = "0.9.8"
+version = "0.9.10"
 description = "MCP server that builds a project's surroundings from open data, and takes models to CAD, maps and print"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

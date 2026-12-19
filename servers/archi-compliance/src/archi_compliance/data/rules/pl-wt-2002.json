@@ -1,0 +1,47 @@
+{
+  "_edition": {
+    "id": "pl-wt-2002",
+    "title": {"en": "Technical conditions for buildings, 2002, as amended", "pl": "Warunki techniczne 2002 z późniejszymi zmianami"},
+    "act": "Rozporządzenie Ministra Infrastruktury z dnia 12 kwietnia 2002 r. w sprawie warunków technicznych, jakim powinny odpowiadać budynki i ich usytuowanie, as amended to 20 September 2026",
+    "in_force": "2002-12-16",
+    "note": "Replaced on 1 December 2026, but still the law for an application filed before that date, and electable for a new design until 20 March 2028, for the whole design at once. Paragraph numbers are the ones usually cited; every rule is unverified until an architect reads its paragraph in the consolidated text."
+  },
+  "rules": [
+    {
+      "id": "wt2002.site.boundary_distance",
+      "family": "site",
+      "title": {"en": "Distance of external walls to the plot boundary", "pl": "Odległość ścian zewnętrznych od granicy działki"},
+      "source": {"act": "WT 2002", "ref": "§ 12 ust. 1-2",
+                 "note": "4 m for a wall with windows or doors, 3 m for a blind wall, measured from the wall face. On a plot 16 m wide or narrower a blind wall may stand at the boundary or 1.5 m from it. The plan may allow less; that is not read here."},
+      "applies_to": {"kind": ["*"], "site": true},
+      "check": "site.boundary_distance",
+      "params": {"with_openings_m": 4.0, "blind_m": 3.0, "measure_from": "wall_face", "narrow_blind_m": 1.5},
+      "severity": "fail",
+      "status": {"state": "unverified", "verified_on": null, "by": null}
+    },
+    {
+      "id": "wt2002.site.narrow_plot",
+      "family": "site",
+      "title": {"en": "Narrow plot", "pl": "Działka wąska"},
+      "source": {"act": "WT 2002", "ref": "§ 12 ust. 2",
+                 "note": "A plot 16 m wide or narrower. Informational: it relaxes the blind-wall distance."},
+      "applies_to": {"kind": ["*"], "site": true},
+      "check": "site.narrow_plot",
+      "params": {"side_m": 16.0, "method": "width"},
+      "severity": "warn",
+      "status": {"state": "unverified", "verified_on": null, "by": null}
+    },
+    {
+      "id": "wt2002.site.forest_distance",
+      "family": "site",
+      "title": {"en": "Distance to the forest boundary", "pl": "Odległość od granicy lasu"},
+      "source": {"act": "WT 2002", "ref": "§ 271 ust. 8",
+                 "note": "12 m from the forest boundary, counted from the building's external wall."},
+      "applies_to": {"kind": ["*"], "site": true},
+      "check": "site.forest_distance",
+      "params": {"min_m": 12.0},
+      "severity": "fail",
+      "status": {"state": "unverified", "verified_on": null, "by": null}
+    }
+  ]
+}

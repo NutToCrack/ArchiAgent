@@ -1,0 +1,17 @@
+{
+  "description": "Archi checks for a newer version at the start of a session, at most once a day",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --python 3.12 \"${CLAUDE_PLUGIN_ROOT}/scripts/auto_update.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 [project]
 name = "archi-image"
-version = "0.9.8"
+version = "0.9.10"
 description = "MCP server that turns architectural drawings into a building model: vectors in, IFC out"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

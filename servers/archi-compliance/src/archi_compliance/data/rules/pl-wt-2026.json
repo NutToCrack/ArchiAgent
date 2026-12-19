@@ -1,0 +1,59 @@
+{
+  "_edition": {
+    "id": "pl-wt-2026",
+    "title": {"en": "Technical conditions for buildings, 2026", "pl": "Warunki techniczne 2026"},
+    "act": "Rozporządzenie Ministra Finansów i Gospodarki z dnia 20 listopada 2026 r. w sprawie warunków technicznych, jakim powinny odpowiadać budynki i ich usytuowanie, oraz warunków technicznych użytkowania budynków mieszkalnych (Dz.U. 2026 poz. 1579)",
+    "in_force": "2026-12-01",
+    "note": "In force since 1 December 2026. An application filed before that date stays under the 2002 edition, and a new design may elect the 2002 edition until 20 March 2028, for the whole design at once (art. 102a-102c Prawa budowlanego). The paragraph numbers below were first written from trade-press summaries of the new text, not from the Dziennik Ustaw: every rule is unverified until an architect reads its paragraph."
+  },
+  "rules": [
+    {
+      "id": "wt2026.site.boundary_distance",
+      "family": "site",
+      "title": {"en": "Distance of external walls to the plot boundary", "pl": "Odległość ścian zewnętrznych od granicy działki"},
+      "source": {"act": "WT 2026", "ref": "§ 11 ust. 1-3",
+                 "note": "4 m for a wall with windows or doors, measured from the outer edge of the opening; 3 m for a blind wall. Boundaries along a public road are governed by the road setback instead. On a narrow plot a blind wall may stand at the boundary or 1.5 m from it. The plan may allow less; that is not read here."},
+      "applies_to": {"kind": ["*"], "site": true},
+      "check": "site.boundary_distance",
+      "params": {"with_openings_m": 4.0, "blind_m": 3.0, "measure_from": "opening_edge", "narrow_blind_m": 1.5},
+      "severity": "fail",
+      "status": {"state": "unverified", "verified_on": null, "by": null}
+    },
+    {
+      "id": "wt2026.site.narrow_plot",
+      "family": "site",
+      "title": {"en": "Narrow plot", "pl": "Działka wąska"},
+      "source": {"act": "WT 2026", "ref": "§ 11 ust. 3 pkt 3",
+                 "note": "A plot is narrow when a 16 x 16 m square does not fit inside it. Informational: it relaxes the blind-wall distance."},
+      "applies_to": {"kind": ["*"], "site": true},
+      "check": "site.narrow_plot",
+      "params": {"side_m": 16.0, "method": "square"},
+      "severity": "warn",
+      "status": {"state": "unverified", "verified_on": null, "by": null}
+    },
+    {
+      "id": "wt2026.site.forest_distance",
+      "family": "site",
+      "title": {"en": "Distance to the forest boundary", "pl": "Odległość od granicy lasu"},
+      "source": {"act": "WT 2026", "ref": "§ ? (fire separation; WT 2002 had it in § 271 ust. 8)",
+                 "note": "12 m from the forest boundary, as in the 2002 text. The 2026 paragraph number has not been read yet."},
+      "applies_to": {"kind": ["*"], "site": true},
+      "check": "site.forest_distance",
+      "params": {"min_m": 12.0},
+      "severity": "fail",
+      "status": {"state": "unverified", "verified_on": null, "by": null}
+    },
+    {
+      "id": "wt2026.site.rainwater",
+      "family": "site",
+      "title": {"en": "Rainwater kept on the plot", "pl": "Zagospodarowanie wód opadowych na działce"},
+      "source": {"act": "WT 2026", "ref": "§ 22 ust. 4",
+                 "note": "Rainwater is managed on the plot (retention, infiltration). Only the presence of such an element in the model can be seen here."},
+      "applies_to": {"kind": ["*"], "site": true},
+      "check": "site.rainwater",
+      "params": {"name_patterns": ["retenc", "rozs[aą]cz", "zbiornik", "studni[ae] chłon", "retention", "soakaway", "cistern", "infiltration", "drywell", "rain ?tank"]},
+      "severity": "warn",
+      "status": {"state": "unverified", "verified_on": null, "by": null}
+    }
+  ]
+}
