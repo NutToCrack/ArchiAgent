@@ -12,6 +12,9 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   stripes), laid on the road's own camber, in four layers: `MARKING_LINE_CONTINUOUS`, `MARKING_LINE_BROKEN`,
   `MARKING_STOP_LINE`, `MARKING_CROSSING`, in DXF, glTF and 3dm. Broken lines keep their dash rhythm across the
   pieces a line is cut into.
+- **Paint on a bridge lies on its deck.** Every marking was laid on the ground, so the lanes of a viaduct ended up
+  beneath it, out of sight. The photo looks from above: paint it shows within a deck's outline is now on the deck,
+  and a line it shows only on both sides of a bridge passes under it.
 - **A zebra is stripes along the road, not rungs across it.** Both the crossing drawn from OpenStreetMap and the
   one read from the orthophoto had the stripes turned through 90°. The photo reader now looks for a stretch of
   paint across the road, 3 m or longer, striped at about 0.5 m, and gives the stripes the widths and the length

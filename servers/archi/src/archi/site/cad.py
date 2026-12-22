@@ -55,7 +55,7 @@ import shapely.affinity
 from scipy import ndimage
 from scipy.interpolate import RegularGridInterpolator
 from shapely.geometry import LineString, Point, Polygon, box
-from shapely.ops import polylabel
+from shapely.ops import polylabel, substring
 
 from ..model import mfx
 from ..config import ArchiError, env_limits
@@ -75,6 +75,9 @@ DEFAULT_FORMATS = ("ifc", "dxf", "obj", "csv", "gltf")  # what an export writes 
 BUILDING_SINK_M = 0.3  # buildings start a little below the lowest ground under them, so none float
 SMOOTHING_M = 0.7
 DECK_CLEARANCE_M = 1.0  # a bridge whose deck nowhere clears the ground by this much is left to the terrain
+PAINT_LIFT_M = 0.02  # road paint lies this far over the ground or the deck, so that the two do not flicker
+DECK_RIM_M = 1.0  # a deck's outline, drawn from the way's width, may be off by this at its sides
+DECK_ALONG_M = 5.0  # paint this long at the very side of a deck runs along it: a line passing beneath leaves less there
 CUT_BLOCK = 16  # grid cells per side of the blocks outlines are split into before triangles are clipped
 SNAP_M = 1e-4  # clipped edges are snapped to this grid
 STRAIGHT_M = 0.05  # derived outlines (buildings, kerbs, sidewalks, green) keep no bend smaller than this
@@ -637,11 +640,30 @@ class SiteGeometry:
         z = self.ground(np.column_stack([dense[:, 1], dense[:, 0]])) + lift
         return np.column_stack([dense, z])
 
+    def _painted_on(self, seen: Any, road: str) -> list[tuple[Any, Any, set[str]]]:
+        """The bridge decks a marking is painted on. The photo looks from above: the paint it shows (`seen`) well
+        inside a deck's outline, or along its side, is on that deck, and a line with none there passes beneath. A
+        calculated marking (`seen` None) is on the deck of its own road."""
+        if seen is None:
+            return [d for d in self.deck_tops if road in d[2]]
+        return [d for d in self.deck_tops if seen.intersection(d[0].buffer(-DECK_RIM_M)).length >= DECK_RIM_M
+                or seen.intersection(d[0]).length >= DECK_ALONG_M]
+
+    def _lay(self, pts: np.ndarray, decks: list[tuple[Any, Any, set[str]]]) -> np.ndarray:
+        """Points (n, 2) with the height of paint on them: over the ground, and over the decks where one is there."""
+        z = self.ground(np.column_stack([pts[:, 1], pts[:, 0]]))
+        for outline, top, _ in decks:
+            over = shapely.contains_xy(outline.buffer(DECK_RIM_M), pts[:, 0], pts[:, 1])
+            if over.any():
+                z[over] = np.fmax(z[over], top(pts[over]))
+        return np.column_stack([pts, z + PAINT_LIFT_M])
+
     def _markings(self, site: SiteInput, roads: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
         """Road markings from lanes.json as painted surfaces, by layer (see markings.py).
 
-        Each is cut to the area, laid 2 cm over the ground and widened to the width that marking really has, so
-        a lane line is 12 cm of paint rather than a hairline. A broken line becomes its separate dashes.
+        Each is cut to the area, laid on the ground or on the bridge deck it is painted on, and widened to the width
+        that marking really has, so a lane line is 12 cm of paint rather than a hairline. A broken line becomes its
+        separate dashes.
         """
         data = site.lanes or {}
         by_road = {r["id"]: r for r in roads}
@@ -660,11 +682,15 @@ class SiteGeometry:
             kind = road_markings.kind_of(x)
             width = road_markings.line_width(kind, by_road.get(str(x.get("road", ""))), x.get("sign"))
             whole = LineString(pts)
+            seen = None
+            if x.get("source") == "orthophoto":
+                seen = shapely.union_all([substring(whole, a, b) for a, b in x["dashes"]]) if x.get("dashes") else whole
+            decks = self._painted_on(seen, str(x.get("road", "")))
             cut = whole.intersection(self.inside)
             for g in getattr(cut, "geoms", [cut]):
                 if g.geom_type != "LineString" or g.length < road_markings.MIN_RUN_M:
                     continue
-                centre = self._drape(np.asarray(g.coords), 0.02)
+                centre = self._lay(self._drape(np.asarray(g.coords))[:, :2], decks)
                 if kind != "marking_dashed":
                     add(kind, centre, width)
                     continue
@@ -686,7 +712,9 @@ class SiteGeometry:
                     continue
                 axis = road_markings.ring_axis(pts)
                 if axis is not None:
-                    add("marking_crossing", self._drape(axis[0], 0.02), axis[1])
+                    seen = Polygon(pts) if c.get("source") == "orthophoto" else None
+                    decks = self._painted_on(seen, str(c.get("road", "")))
+                    add("marking_crossing", self._lay(self._drape(axis[0])[:, :2], decks), axis[1])
         for s in (data.get("orthophoto") or {}).get("symbols", []):  # arrows and symbols: the standard's drawings
             for rings in s.get("shape", []):
                 if len(rings[0]) < 4:
@@ -695,7 +723,7 @@ class SiteGeometry:
                                [self.local(np.asarray(r, dtype=np.float64)) for r in rings[1:] if len(r) >= 4])
                 if not poly.is_valid:
                     poly = poly.buffer(0)
-                cut = poly.intersection(self.inside)
+                cut, decks = poly.intersection(self.inside), self._painted_on(poly, "")
                 for g in getattr(cut, "geoms", [cut]):
                     if g.geom_type != "Polygon" or g.area < 0.01:
                         continue
@@ -703,9 +731,8 @@ class SiteGeometry:
                     if built is None:
                         continue
                     v2, faces = built
-                    lift = lambda xy: np.column_stack([xy, self.ground(np.column_stack([xy[:, 1], xy[:, 0]])) + 0.02])
-                    out["marking_symbol"].append({"vertices": lift(v2), "faces": faces,
-                                                  "ring": lift(np.asarray(g.exterior.coords))})
+                    out["marking_symbol"].append({"vertices": self._lay(v2, decks), "faces": faces,
+                                                  "ring": self._lay(np.asarray(g.exterior.coords)[:, :2], decks)})
         return out
 
     def _plot_shape(self, site: SiteInput) -> Any:
@@ -905,6 +932,7 @@ class SiteGeometry:
         if self.clip is not None:
             area = area ^ bridge_shapes.to_cross_section(self.clip)
         out, on_ground = [], []
+        self.deck_tops: list[tuple[Any, Any, set[str]]] = []  # each deck's outline, its top at points, its ways' ids
         deck_h = np.asarray(site.deck_heights, dtype=np.float64).reshape(-1, 3)
         measured = np.column_stack([self.local(deck_h[:, :2]), deck_h[:, 2]]) if len(deck_h) else None
         water = bridge_shapes.water_shapes(site.cover, self.local)
@@ -921,6 +949,7 @@ class SiteGeometry:
             cs = bridge_shapes.to_cross_section(d.outline) ^ area
             if cs.is_empty():
                 continue
+            self.deck_tops.append((d.outline, d.top, {str(site.roads[i]["id"]) for i in d.roads}))
             mesh = bridge_shapes.deck_solid(cs, d.top, bridge_shapes.DECK_M, step=2.0).to_mesh()
             abutments = []
             for foot in bridge_shapes.abutment_feet(d, bridge_shapes.ABUTMENT_LEN_M):

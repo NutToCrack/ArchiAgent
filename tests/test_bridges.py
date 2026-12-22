@@ -11,7 +11,7 @@ from PIL import Image
 from archi import config, core
 from archi.site import bridges, sitemap
 from archi.site.tools import build_site, export_site_model
-from fixtures.make_site import BRIDGE_E, CUT_HALF_M, CUT_SLOPE_M, E0, GROUND_M, N0, write_bridge_site
+from fixtures.make_site import BRIDGE_E, CUT_DEPTH_M, CUT_HALF_M, CUT_SLOPE_M, E0, GROUND_M, N0, write_bridge_site
 
 PRINTER = "creality-k2-0.4"
 
@@ -159,6 +159,45 @@ def test_cad_export_has_the_deck_at_real_size(jobs, bridge_job):
     z = np.asarray(verts)[:, 2]
     assert z.max() == pytest.approx(GROUND_M, abs=0.05) and z.min() == pytest.approx(GROUND_M - bridges.DECK_M, abs=0.05)
     assert "Bridge decks: 1" in (out / "README.txt").read_text(encoding="utf-8")
+
+
+def test_paint_on_a_bridge_lies_on_its_deck(jobs, bridge_job):
+    """The photo looks from above: what it shows within the deck's outline is on the deck, and a line it shows on both
+    sides of the bridge but not on it passes beneath. A calculated line is on its own road."""
+    from archi.site import cad
+    from archi.site.tools import _load
+
+    def box(x, y, w, h):  # as a zebra's stripe: the first two corners along a long side
+        return [[x, y], [x, y + h], [x + w, y + h], [x + w, y], [x, y]]
+
+    seen, tags = {"source": "orthophoto", "type": "continuous"}, {"source": "osm", "type": "continuous"}
+    along = [[BRIDGE_E, N0 - 70], [BRIDGE_E, N0 + 70]]
+    beneath = [[E0 - 70, N0 - 5], [E0 + 70, N0 - 5]]  # the deck is 85.5 to 94.5 m along it
+    site = _load(jobs / bridge_job / "00-gis")[1]
+    geo = {}
+    for name, lanes in {
+            "over": {"lines": [{**seen, "id": "a", "road": "osm-m", "line": along, "dashes": [[0, 60], [62, 140]]}]},
+            "rim": {"lines": [{**seen, "id": "a", "road": "osm-b1", "line": [[BRIDGE_E + 4.4, N0 - 20],
+                                                                              [BRIDGE_E + 4.6, N0 + 20]]}]},
+            "dashed": {"lines": [{**seen, "id": "a", "type": "dashed", "line": along,
+                                  "dashes": [[s, s + 2] for s in range(0, 140, 6)]}]},
+            "under": {"lines": [{**seen, "id": "a", "road": "osm-m", "line": beneath, "dashes": [[0, 86], [94, 140]]}]},
+            "tags_over": {"lines": [{**tags, "id": "a", "road": "osm-b1", "line": along}]},
+            "tags_under": {"lines": [{**tags, "id": "a", "road": "osm-m", "line": beneath}]},
+            "zebra": {"crossings": [{"id": "z", "source": "orthophoto", "road": "osm-b1",
+                                     "stripes": [box(BRIDGE_E - 1, N0, 0.5, 4), box(BRIDGE_E, N0, 0.5, 4)]}]},
+            "arrow": {"orthophoto": {"symbols": [{"shape": [[box(BRIDGE_E - 1, N0, 1, 3)]]}]}}}.items():
+        site.lanes = lanes
+        made = cad.SiteGeometry(site)
+        v = np.vstack([m["vertices"] for items in made.markings.values() for m in items])
+        ring = np.vstack([m["ring"] for items in made.markings.values() for m in items])
+        assert ring[:, 2].max() == pytest.approx(v[:, 2].max(), abs=0.02)
+        geo[name] = v[(np.abs(v[:, 0] - (BRIDGE_E - E0)) < 5.5) & (np.abs(v[:, 1]) < CUT_HALF_M)]
+        assert len(geo[name])
+    for name in ("over", "rim", "dashed", "tags_over", "zebra", "arrow"):
+        assert np.allclose(geo[name][:, 2], GROUND_M + cad.PAINT_LIFT_M, atol=0.03), name
+    for name in ("under", "tags_under"):
+        assert np.allclose(geo[name][:, 2], GROUND_M - CUT_DEPTH_M + cad.PAINT_LIFT_M, atol=0.03), name
 
 
 def _way(i, line, level="road", brunnel="", width=7.0, **tags):
