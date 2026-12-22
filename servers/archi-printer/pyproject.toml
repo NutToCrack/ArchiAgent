@@ -1,6 +1,6 @@
 [project]
 name = "archi-printer"
-version = "0.9.10"
+version = "0.9.11"
 description = "Sends an Archi print job to the architect's own printer, over its own local interface"
 requires-python = ">=3.12"
 dependencies = [

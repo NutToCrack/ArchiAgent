@@ -3,6 +3,14 @@
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
 `servers/archi/pyproject.toml`; to get a new one, run `/archi:update`.
 
+## 0.9.11 (2026-12-22)
+
+Fixes sites with a bridge that could not be exported.
+
+- Where GUGiK's surface model gave the heights of a bridge's deck, the CAD export and the report of a print
+  failed with `KeyError: 'layer.deck_heights'`: the source had no name to be listed under. A site already fetched
+  exports as it is, without a new fetch.
+
 ## 0.9.10 (2026-12-19)
 
 A first compliance check: the building against the Warunki Techniczne and the plan's limits, as an aid, never a

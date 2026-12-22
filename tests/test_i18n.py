@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from archi import i18n
+from archi.site import services
 from fixtures.make_models import build_house
 
 PKG = Path(i18n.__file__).parent
@@ -66,6 +67,12 @@ def test_every_key_the_code_uses_exists():
     assert len(calls) > 80
     missing = sorted(k for k in calls if k not in CATALOGS["en"])
     assert not missing, missing
+
+
+def test_every_source_of_a_site_has_a_name():
+    """An export's README and a print's report list the sources by name, and fail without one. Roads from BDOT10k are
+    kept as "roads"."""
+    assert not [k for k in services.SOURCES if k != "roads_bdot10k" and f"layer.{k}" not in CATALOGS["en"]]
 
 
 def test_every_placeholder_is_passed_by_every_call():

@@ -238,6 +238,7 @@
   "layer.parcels": "działki",
   "layer.landcover": "pokrycie terenu",
   "layer.bridge_details": "szczegóły mostów",
+  "layer.deck_heights": "wysokości pomostów mostów (numeryczny model pokrycia terenu)",
   "layer.zoning": "plany",
   "map.summary": "Mapa {job}: {pages} w skali 1:{scale}, arkusz {paper}.",
   "map.title_plan": "Mapa sytuacyjno-wysokościowa",

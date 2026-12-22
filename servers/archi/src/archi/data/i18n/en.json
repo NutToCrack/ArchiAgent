@@ -227,6 +227,7 @@
   "layer.parcels": "parcels",
   "layer.landcover": "land cover",
   "layer.bridge_details": "bridge details",
+  "layer.deck_heights": "bridge deck heights (surface model)",
   "layer.zoning": "zoning",
   "map.summary": "Map of {job}: {pages} at 1:{scale} on {paper}.",
   "map.title_plan": "Site plan",
