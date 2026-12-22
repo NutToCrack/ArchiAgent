@@ -536,6 +536,14 @@ def _piece(frame: dict[str, np.ndarray], s0: float, s1: float, d: float) -> list
     return None if pts is None else np.round(pts, 3).tolist()
 
 
+def _entry(t: dict[str, Any], n: int) -> dict[str, Any]:
+    """A traced line (lane_trace) as an entry of lanes.json."""
+    return {"id": f"trace-{t.get('id', n)}", "road": t.get("road"), "type": t.get("type", "continuous"),
+            "line": t["line"], "source": "orthophoto", "guessed": False, "traced": True, "width_m": t["width_m"],
+            "painted_m": t["painted_m"], "strokes": t["strokes"], "gaps_m": t["gaps_m"],
+            **{k: t[k] for k in ("flow", "sign", "dash_m", "gap_m", "dashes") if k in t}}
+
+
 def combine(report: dict[str, Any], roads: list[dict[str, Any]], lines: list[dict[str, Any]],
             crossings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     """The calculated lines and crossings (lanes.build) with what the photo shows. Where the photo was read as a
@@ -555,6 +563,10 @@ def combine(report: dict[str, Any], roads: list[dict[str, Any]], lines: list[dic
         summary["flow"] = report["field"].summary()  # how much of the carriageway the direction field knows
     if report.get("classifier"):
         summary["classifier"] = report["classifier"]  # strokes the classifier (lane_class) kept out of the lines
+    if "checked" in report:  # which witnesses the traced lines passed (lane_check), and what they rejected
+        summary["checked"] = {**report["checked"], "left_out": [
+            {**_entry(t, n), "length_m": t["length_m"], "why": t["why"]}
+            for n, t in enumerate(report["checked"]["left_out"])]}
     calc_by_road: dict[str, list[dict[str, Any]]] = {}
     for x in lines:
         calc_by_road.setdefault(x["road"], []).append(x)
@@ -683,10 +695,5 @@ def combine(report: dict[str, Any], roads: list[dict[str, Any]], lines: list[dic
         if road is None or road.get("kind") == "service":
             continue
         out_lines.append(z)
-    for n, t in enumerate(traced or []):
-        out_lines.append({"id": f"trace-{n}", "road": t.get("road"), "type": t.get("type", "continuous"),
-                          "line": t["line"], "source": "orthophoto", "guessed": False, "traced": True,
-                          "width_m": t["width_m"], "painted_m": t["painted_m"], "strokes": t["strokes"],
-                          "gaps_m": t["gaps_m"],
-                          **{k: t[k] for k in ("flow", "sign", "dash_m", "gap_m", "dashes") if k in t}})
+    out_lines += [_entry(t, n) for n, t in enumerate(traced or [])]
     return out_lines, out_cross, summary

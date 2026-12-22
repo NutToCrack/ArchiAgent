@@ -159,6 +159,17 @@ def test_edits_survive_a_new_fetch():
     assert [(x["id"], x["type"]) for x in lines] == [("lane-osm-1-2", "dashed"), ("lane-osm-1-3", "dashed")]
 
 
+def test_a_busy_overpass_is_quoted_without_its_markup(monkeypatch):
+    page = (b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"\n "x.dtd">'
+            b'<html><head><title>OSM3S Response</title></head><body><p>The data is made available under ODbL.</p>\n'
+            b'<p><strong style="color:#FF0000">Error</strong>: runtime error: timeout. The server is probably too busy'
+            b' to handle your request. </p></body></html>')
+    monkeypatch.setattr(lanes.time, "sleep", lambda s: None)
+    with pytest.raises(ArchiError) as told:
+        lanes.fetch((E0 - 50, N0 - 50, E0 + 50, N0 + 50), Deadline(60, "x"), post=lambda *a: page)
+    assert "(Error : runtime error: timeout. The server is probably too busy to handle your request.)" in str(told.value)
+
+
 def test_overpass_gives_up_with_a_clear_message(monkeypatch):
     monkeypatch.setattr(lanes.time, "sleep", lambda s: None)
     calls = []

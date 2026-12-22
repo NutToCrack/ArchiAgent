@@ -15,6 +15,7 @@ import hashlib
 import json
 import math
 import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -482,28 +483,45 @@ LANES_FILE = "lanes.json"
 def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, Any]],
                  buildings: list[dict[str, Any]], gis: Path, dl: Deadline, sources: dict[str, Any],
                  warnings: list[str], now: str) -> None:
-    """Lane lines and zebra crossings from OpenStreetMap's lane tags into 00-gis/lanes.json, keeping the entries
-    a person edited."""
-    from . import lanes
+    """Lane lines and zebra crossings from OpenStreetMap's lane tags and the orthophoto into 00-gis/lanes.json,
+    keeping the entries a person edited. Where Overpass does not answer, the tags of the last fetch do as well, and
+    a photo fine enough to show the paint needs none."""
+    from . import lane_check, lane_detect, lanes
 
+    path = gis / LANES_FILE
+    old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    info = None
+    if (gis / ORTHOPHOTO_FILE).is_file() and (gis / ORTHOPHOTO_INFO).is_file():
+        info = json.loads((gis / ORTHOPHOTO_INFO).read_text(encoding="utf-8"))
+    dated: str | None = now  # when OpenStreetMap's tags were read
     try:
         elements = lanes.fetch(area, dl)
+        ways = lanes.match_ways(elements, roads)
+        lines, crossings = lanes.build(roads, ways, lanes.crossings_of(elements))
     except ArchiError as exc:
-        warnings.append(tr("site.no_lanes", error=str(exc)))
-        return
-    ways = lanes.match_ways(elements, roads)
-    lines, crossings = lanes.build(roads, ways, lanes.crossings_of(elements))
+        ways, crossings = lanes.remembered(old)
+        lines, _ = lanes.build(roads, ways, [])
+        dated = sources.get("lanes", {}).get("fetched", "") if ways else None
+        shows_paint = info is not None and float(info.get("pixel_m") or 1.0) <= lane_detect.PIXEL_ALL_M
+        if time.monotonic() > dl.end or not (ways or shows_paint):
+            warnings.append(tr("site.no_lanes", error=str(exc)))
+            return
+        if ways:
+            warnings.append(tr("site.lanes_old_tags", error=str(exc)))
+        else:
+            warnings.append(tr("site.lanes_photo_only", error=str(exc)))
     seen = None
-    if (gis / ORTHOPHOTO_FILE).is_file() and (gis / ORTHOPHOTO_INFO).is_file():
-        from . import lane_detect
-
-        info = json.loads((gis / ORTHOPHOTO_INFO).read_text(encoding="utf-8"))
+    sources.pop("lanes_check", None)
+    if info is not None:
         land: dict[str, Any] = {}
         for name in ("street_land.json", "greenery.json"):
             if (gis / name).is_file():
                 land.update(json.loads((gis / name).read_text(encoding="utf-8")))
         try:
             report = lane_detect.detect(gis / ORTHOPHOTO_FILE, info, roads, buildings, land)
+            if report.get("traced"):
+                checked = lane_check.check(gis / ORTHOPHOTO_FILE, info, report["traced"], roads, dl)
+                report.update(traced=checked.pop("lines"), checked=checked)
             lines, crossings, seen = lane_detect.combine(report, roads, lines, crossings)
         except (OSError, ValueError) as exc:  # a photo that cannot be read leaves the calculated lines
             warnings.append(tr("site.lane_detect_failed", error=str(exc)))
@@ -514,22 +532,44 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
                 warnings.append(tr("site.lane_photo_coarse", px=round(seen["pixel_m"] * 100)))
             else:
                 few = sum(1 for r in seen["roads"].values() if not r["photo"])
-                if few:
+                if few and dated is not None:
                     warnings.append(tr("site.lane_photo_hidden", n=few))
                 warnings.append(tr("site.lane_photo_year", year=seen["year"] or "?"))
+            if "checked" in seen:
+                _tell_checked(seen["checked"], sources, warnings, now)
     lines = lanes.trim(lines, crossings, roads)  # no paint in the junction box, across a zebra, past a stop line
-    path = gis / LANES_FILE
-    old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     lines, crossings = lanes.merge(old, lines, crossings)
     path.write_text(json.dumps({
         "note": "Lane lines and zebra crossings. Generated from OpenStreetMap lane tags (source osm, guessed true) "
                 "and, after detect_lanes, from the orthophoto. Edit freely: an entry with \"edited\": true is kept "
-                "by a new fetch and used by every rebuild.",
+                "by a new fetch and used by every rebuild. What looked like a line on the photo and was not believed "
+                "is under orthophoto.checked.left_out, with the reason: \"survey\" (on a kerb or off the carriageway "
+                "in the county's base map) or \"edge\" (the edge of a vehicle, a roof or a kerb by its looks, and no "
+                "paint on the photos of other years either). To put one back, move its entry to \"lines\" and add "
+                "\"edited\": true.",
         "ways": ways, "lines": lines, "crossings": crossings,
         **({"orthophoto": seen} if seen else {})}, indent=1, ensure_ascii=False), encoding="utf-8")
-    sources["lanes"] = {**services.SOURCES["lanes"], "fetched": now, "lines": len(lines), "crossings": len(crossings)}
-    if not ways:
+    if dated is None:
+        sources.pop("lanes", None)
+    else:
+        sources["lanes"] = {**services.SOURCES["lanes"], "fetched": dated, "lines": len(lines),
+                            "crossings": len(crossings)}
+    if not ways and dated == now:
         warnings.append(tr("site.no_lane_tags"))
+
+
+def _tell_checked(checked: dict[str, Any], sources: dict[str, Any], warnings: list[str], now: str) -> None:
+    """What lane_check did with the traced lane lines, as a source and in words."""
+    if not checked["survey"] and not checked["years"]:
+        if checked["years"] is not None:  # None: every line is plainly paint, and no other photo was needed
+            warnings.append(tr("site.lanes_unchecked"))
+        return
+    sources["lanes_check"] = {**services.SOURCES["lanes_check"], "fetched": now, "survey": checked["survey"],
+                              "years": checked["years"]}
+    gone = {why: round(sum(x["length_m"] for x in checked["left_out"] if x["why"] == why))
+            for why in ("survey", "edge")}
+    if sum(gone.values()):
+        warnings.append(tr("site.lanes_left_out", m=sum(gone.values()), survey=gone["survey"], edge=gone["edge"]))
 
 
 def _add_roofs(area: tuple[float, float, float, float], buildings: list[dict[str, Any]], cache: Path, dl: Deadline,

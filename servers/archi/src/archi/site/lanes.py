@@ -16,6 +16,7 @@ the final lines.
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.parse
 from typing import Any
@@ -88,8 +89,9 @@ def fetch(bbox: tuple[float, float, float, float], deadline: Deadline, post: Any
                 continue
             try:
                 return list(json.loads(raw)["elements"])
-            except (ValueError, KeyError):
-                last = raw[:120].decode("utf-8", "replace")
+            except (ValueError, KeyError):  # a busy server answers with a page that says so
+                text = " ".join(re.sub(r"<[^>]*>", " ", raw.decode("utf-8", "replace")).split())
+                last = text[max(0, text.find("Error")):][:160]
         time.sleep(min(2.0 * (attempt + 1), 6.0))
     raise ArchiError(f"OpenStreetMap's Overpass servers gave no answer ({last}).")
 
@@ -432,6 +434,13 @@ def trim(lines: list[dict[str, Any]], crossings: list[dict[str, Any]], roads: li
             out.append({**x, "id": f"{x['id']}-t{k}", "line": np.round(np.asarray(q.coords), 3).tolist(),
                         "part_of": origin, "from_m": round(base + start, 2)})
     return out
+
+
+def remembered(old: dict[str, Any] | None) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """(ways, crossings) as an earlier lanes.json had them from OpenStreetMap, for when Overpass does not answer."""
+    if not old:
+        return {}, []
+    return dict(old.get("ways") or {}), [c for c in old.get("crossings", []) if c.get("source") == "osm"]
 
 
 def merge(old: dict[str, Any] | None, lines: list[dict[str, Any]], crossings: list[dict[str, Any]]

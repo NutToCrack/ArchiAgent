@@ -50,6 +50,7 @@ ORTHO_WMS = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/HighResolu
 ORTHO_ANY_WMS = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution"  # the newest of any pixel
 ORTHO_INDEX = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WFS/Skorowidze"  # sheets by year, with pixel size
 EGIB_WFS = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza"
+BDOT500_WMS = "https://integracja.gugik.gov.pl/cgi-bin/KrajowaIntegracjaBazDanychObiektowTopograficznych"  # by county
 # The height service answers at most 1,000 heights per request (checked December 2026): past that it lists the
 # points without a height. Larger requests left nine points in ten to be filled from a neighbour.
 POINTS_PER_REQUEST = 1000
@@ -72,6 +73,11 @@ SOURCES = {
     "lanes_orthophoto": {"source": "Lane lines and zebra crossings detected on the GUGiK orthophoto, where it is fine enough "
                                    "(finer than 10 cm for lines, 25 cm for crossings)",
                          "url": ORTHO_WMS, "licence": "Free for any use (Polish open geodata)"},
+    "lanes_check": {"source": "County base maps 1:500 (BDOT500) through GUGiK's national view service, asked only whether "
+                              "a traced line lies on a carriageway and off its kerbs (nothing of the map is kept), and "
+                              "GUGiK's orthophotos of other years",
+                    "url": BDOT500_WMS, "licence": "View services, free of charge and without access limits; the base "
+                                                   "map's own vector data is sold by the counties and is not used"},
     "lanes": {"source": "OpenStreetMap lane tags and crossings (Overpass API); lines are calculated from them and "
                         "marked guessed",
               "url": "https://overpass-api.de", "licence": "(c) OpenStreetMap contributors, ODbL"},
@@ -805,31 +811,37 @@ def _ortho_shown(year: int, service: str, east: float, north: float) -> bool:
     return float(np.abs(now - before).mean()) >= ORTHO_SAME
 
 
+def _ortho_sheet_of(year: int, east: float, north: float) -> dict[str, Any] | None:
+    """The finest photo of that year GUGiK's services show at a point: {"year", "pixel_m", "sheet"}, from the sheet
+    index, or None. Only colour photos: the index lists infrared sheets as well."""
+    q = {"SERVICE": "WFS", "VERSION": "2.0.0", "REQUEST": "GetFeature", "TYPENAMES": f"gugik:SkorowidzOrtofomapy{year}",
+         "COUNT": "50", "BBOX": f"{north},{east},{north + 1},{east + 1},EPSG:2180"}  # northing first in this CRS
+    try:
+        text = _request(ORTHO_INDEX + "?" + urllib.parse.urlencode(q)).decode("utf-8", "replace")
+    except ArchiError:
+        return None
+    found = []
+    for member in text.split("<wfs:member>")[1:]:
+        field = dict(re.findall(r"<gugik:(piksel|kolor|godlo)>([^<]*)<", member))
+        if field.get("piksel") and field.get("kolor", "RGB") == "RGB":
+            found.append({"year": year, "pixel_m": float(field["piksel"]), "sheet": field.get("godlo", "")})
+    for service, of in ((ORTHO_WMS, [s for s in found if s["pixel_m"] <= ORTHO_FINE_M]),
+                        (ORTHO_ANY_WMS, [s for s in found if s["pixel_m"] > ORTHO_FINE_M])):
+        if of and _ortho_shown(year, service, east, north):
+            return min(of, key=lambda s: s["pixel_m"])
+    return None
+
+
 def orthophoto_sheets(bbox: tuple[float, float, float, float], deadline: Deadline) -> Iterator[dict[str, Any]]:
-    """The photos of the centre of the area that GUGiK's services show, newest year first, the finest of each year:
-    {"year", "pixel_m", "sheet"}, from the sheet index (one layer per year), read as far back as the caller goes on.
-    Only colour photos: the index lists infrared sheets as well."""
+    """The photos of the centre of the area that GUGiK's services show, newest year first, the finest of each year,
+    as _ortho_sheet_of gives them, read as far back as the caller goes on."""
     e0, n0, e1, n1 = bbox
-    ce, cn = (e0 + e1) / 2, (n0 + n1) / 2
     this_year = datetime.now(timezone.utc).year
     for year in range(this_year, this_year - ORTHO_YEARS, -1):
         deadline.check()
-        q = {"SERVICE": "WFS", "VERSION": "2.0.0", "REQUEST": "GetFeature", "TYPENAMES": f"gugik:SkorowidzOrtofomapy{year}",
-             "COUNT": "50", "BBOX": f"{cn},{ce},{cn + 1},{ce + 1},EPSG:2180"}  # northing first in this CRS
-        try:
-            text = _request(ORTHO_INDEX + "?" + urllib.parse.urlencode(q)).decode("utf-8", "replace")
-        except ArchiError:
-            continue
-        found = []
-        for member in text.split("<wfs:member>")[1:]:
-            field = dict(re.findall(r"<gugik:(piksel|kolor|godlo)>([^<]*)<", member))
-            if field.get("piksel") and field.get("kolor", "RGB") == "RGB":
-                found.append({"year": year, "pixel_m": float(field["piksel"]), "sheet": field.get("godlo", "")})
-        for service, of in ((ORTHO_WMS, [s for s in found if s["pixel_m"] <= ORTHO_FINE_M]),
-                            (ORTHO_ANY_WMS, [s for s in found if s["pixel_m"] > ORTHO_FINE_M])):
-            if of and _ortho_shown(year, service, ce, cn):
-                yield min(of, key=lambda s: s["pixel_m"])
-                break
+        sheet = _ortho_sheet_of(year, (e0 + e1) / 2, (n0 + n1) / 2)
+        if sheet is not None:
+            yield sheet
 
 
 def orthophoto_sheet(bbox: tuple[float, float, float, float], deadline: Deadline) -> dict[str, Any] | None:
@@ -843,6 +855,25 @@ def orthophoto_sheet(bbox: tuple[float, float, float, float], deadline: Deadline
         if sheet["pixel_m"] <= ORTHO_FINE_M:
             return sheet
     return newest
+
+
+def orthophoto_years(bbox: tuple[float, float, float, float], before: int, most: int, back: int,
+                     deadline: Deadline) -> list[dict[str, Any]]:
+    """The photos of ORTHO_FINE_M or finer older than the year `before`, as orthophoto_sheets gives them: the `most`
+    newest, none over `back` years older than that. The years are asked about together: the index is slow."""
+    e0, n0, e1, n1 = bbox
+    with ThreadPoolExecutor(ORTHO_WORKERS) as pool:
+        sheets = list(pool.map(lambda year: _ortho_sheet_of(year, (e0 + e1) / 2, (n0 + n1) / 2),
+                               range(before - 1, before - back - 1, -1)))
+    deadline.check()
+    return [s for s in sheets if s is not None and s["pixel_m"] <= ORTHO_FINE_M][:most]
+
+
+def orthophoto_part(bbox: tuple[float, float, float, float], pixel: float, year: int) -> np.ndarray:
+    """The fine photo of that year over a box of at most ORTHO_TILE_PX pixels a side: rows of (red, green, blue) from
+    the north, white where the year has none."""
+    size = [max(1, min(ORTHO_TILE_PX, round(d / pixel))) for d in (bbox[2] - bbox[0], bbox[3] - bbox[1])]
+    return np.asarray(_ortho_picture(bbox, size[0], size[1], ORTHO_WMS, year))
 
 
 def _boxes(cells: np.ndarray, bbox: tuple[float, float, float, float]) -> list[list[float]]:
@@ -911,6 +942,42 @@ def orthophoto(bbox: tuple[float, float, float, float], deadline: Deadline, path
     return {"file": path.name, "bbox": [e0, n0, e1, n1], "pixel_m": round((e1 - e0) / width, 4), "size_px": [width, height],
             "year": year, "sheet": sheet.get("sheet", ""), "native_pixel_m": sheet.get("pixel_m"),
             **({"coarse": coarse} if coarse else {})}
+
+
+# ----------------------------------------------------------------------------- county base maps, 1:500
+
+BDOT500_INK = 24  # a pixel at least this opaque and not white is drawn on
+BDOT500_ASK_M = 6.0  # a question is asked at the middle of a map this far across to each side
+
+
+def _bdot500(request: str, bbox: tuple[float, float, float, float], width: int, height: int, **more: str) -> bytes:
+    q = {"SERVICE": "WMS", "VERSION": "1.1.1", "REQUEST": request, "LAYERS": "bdot", "STYLES": "", "SRS": "EPSG:2180",
+         "BBOX": ",".join(f"{v:.3f}" for v in bbox), "WIDTH": str(width), "HEIGHT": str(height), "FORMAT": "image/png",
+         **more}
+    return _request(BDOT500_WMS + "?" + urllib.parse.urlencode(q), timeout=30, retries=1)
+
+
+def survey_outlines(bbox: tuple[float, float, float, float], pixel: float) -> np.ndarray:
+    """Where the county's base map (BDOT500) draws anything, the outlines of its carriageways and pavements among it:
+    a mask of cells `pixel` wide, north up. Empty where the county has no such map."""
+    from PIL import Image
+
+    width, height = (max(1, round(d / pixel)) for d in (bbox[2] - bbox[0], bbox[3] - bbox[1]))
+    data = _bdot500("GetMap", bbox, width, height, TRANSPARENT="TRUE")
+    if not data.startswith(b"\x89PNG"):
+        raise ArchiError("The BDOT500 view service did not return an image: " + data[:200].decode("utf-8", "replace"))
+    a = np.asarray(Image.open(io.BytesIO(data)).convert("RGBA"))
+    return (a[:, :, 3] > BDOT500_INK) & (a[:, :, :3].min(axis=2) < 250)
+
+
+def survey_codes(east: float, north: float) -> set[str]:
+    """What the county's base map has at a point, as the codes of the national schema: OTKJ a carriageway, OTKC a
+    pavement, OTKU a paved yard. Empty where nothing is mapped, and always in the counties whose servers draw the map
+    but answer no questions (14 of 40 towns, December 2026)."""
+    r = BDOT500_ASK_M
+    data = _bdot500("GetFeatureInfo", (east - r, north - r, east + r, north + r), 240, 240, QUERY_LAYERS="bdot",
+                    X="120", Y="120", INFO_FORMAT="text/xml", FEATURE_COUNT="10")
+    return set(re.findall(r"\bOT[A-Z]{2}(?=\d{0,2}\b)", data.decode("utf-8", "replace")))
 
 
 # ----------------------------------------------------------------------------- LoD2 roofs

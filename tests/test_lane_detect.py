@@ -416,12 +416,17 @@ def test_nothing_is_read_where_a_coarser_photo_fills_in(tmp_path):
     assert max(p[0] for x in lines if x["source"] == "orthophoto" for p in x["line"]) < E0 - 39.5
 
 
-def test_fetch_reads_the_photo_and_keeps_edits(tmp_path, monkeypatch):
+def _fetched(tmp_path, monkeypatch):
+    """A job with the drawn photo, and a fetch of its lanes that does not go online: () -> (lanes.json, sources,
+    warnings)."""
     import json
 
-    from archi.config import Deadline
-    from archi.site import geo
+    from archi.config import ArchiError, Deadline
+    from archi.site import geo, services
     from archi.site.tools import ORTHOPHOTO_FILE, ORTHOPHOTO_INFO, _fetch_lanes
+
+    def offline(*args, **kwargs):
+        raise ArchiError("offline")
 
     gis = tmp_path / "00-gis"
     gis.mkdir()
@@ -432,9 +437,21 @@ def test_fetch_reads_the_photo_and_keeps_edits(tmp_path, monkeypatch):
     elements = [{"type": "way", "id": 1, "tags": {"highway": "secondary", **TAGS},
                  "geometry": [{"lat": float(a), "lon": float(b)} for a, b in zip(lat, lon)]}]
     monkeypatch.setattr(lanes, "fetch", lambda area, dl: elements)
-    sources, warnings = {}, []
-    _fetch_lanes(tuple(BBOX), [ROAD], [], gis, Deadline(60, "x"), sources, warnings, "now")
-    data = json.loads((gis / "lanes.json").read_text(encoding="utf-8"))
+    monkeypatch.setattr(services, "_request", offline)
+
+    def fetch():
+        sources, warnings = {}, []
+        _fetch_lanes(tuple(BBOX), [ROAD], [], gis, Deadline(600, "x"), sources, warnings, "now")
+        return json.loads((gis / "lanes.json").read_text(encoding="utf-8")), sources, warnings
+
+    return gis, fetch
+
+
+def test_fetch_reads_the_photo_and_keeps_edits(tmp_path, monkeypatch):
+    import json
+
+    gis, fetch = _fetched(tmp_path, monkeypatch)
+    data, sources, warnings = fetch()
     assert data["orthophoto"]["mode"] == "all" and data["orthophoto"]["roads"]["osm-1"]["photo"] is True
     assert {x["source"] for x in data["lines"]} == {"orthophoto"}  # the photo shows the whole road
     assert sources["lanes_orthophoto"]["year"] == 2025 and any("2025" in w for w in warnings)
@@ -442,6 +459,77 @@ def test_fetch_reads_the_photo_and_keeps_edits(tmp_path, monkeypatch):
     edited = data["lines"][1]
     edited.update(type="continuous", edited=True)
     (gis / "lanes.json").write_text(json.dumps(data), encoding="utf-8")
-    _fetch_lanes(tuple(BBOX), [ROAD], [], gis, Deadline(60, "x"), {}, [], "later")
-    again = json.loads((gis / "lanes.json").read_text(encoding="utf-8"))
+    again, _, _ = fetch()
     assert [x for x in again["lines"] if x["id"] == edited["id"]] == [edited]
+
+
+def test_fetch_goes_on_without_overpass(tmp_path, monkeypatch):
+    """The paint on the photo needs no lane tags; a road the photo hides has its lines from the tags of an earlier
+    fetch, or none. Without a photo that shows paint there is nothing to go on."""
+    import json
+
+    from archi.config import ArchiError
+
+    def down(area, dl):
+        raise ArchiError("Overpass is busy")
+
+    gis, fetch = _fetched(tmp_path, monkeypatch)
+    answers = lanes.fetch
+    monkeypatch.setattr(lanes, "fetch", down)
+    data, sources, warnings = fetch()
+    assert data["lines"] and {x["source"] for x in data["lines"]} == {"orthophoto"} and data["ways"] == {}
+    assert "lanes" not in sources and "lanes_orthophoto" in sources
+    assert any("painted on the orthophoto" in w for w in warnings) and not any("has lane tags" in w for w in warnings)
+
+    monkeypatch.setattr(lanes, "fetch", answers)
+    whole, _, _ = fetch()
+    monkeypatch.setattr(lanes, "fetch", down)
+    again, _, warnings = fetch()
+    assert again["ways"] == whole["ways"] != {} and again["lines"] == whole["lines"]
+    assert any("tags are those of the last fetch" in w for w in warnings)
+
+    (gis / "lanes.json").unlink()
+    info = json.loads((gis / "orthophoto.json").read_text(encoding="utf-8"))
+    (gis / "orthophoto.json").write_text(json.dumps({**info, "pixel_m": 0.25}), encoding="utf-8")
+    with pytest.raises(FileNotFoundError):  # nothing is written
+        fetch()
+
+
+def test_fetch_leaves_out_what_the_check_rejects_and_says_so(tmp_path, monkeypatch):
+    import json
+
+    from archi.site import lane_check
+
+    gis, fetch = _fetched(tmp_path, monkeypatch)
+    before, sources, warnings = fetch()  # the base map does not answer, but every line is plainly paint
+    assert before["orthophoto"]["checked"] == {"left_out": [], "survey": None, "years": None}
+    assert "lanes_check" not in sources and not any("could not be checked" in w for w in warnings)
+    with monkeypatch.context() as m:  # were they edges by their looks, somebody should have been asked
+        m.setattr(lane_check, "on_even_ground", lambda bits, rgb, bbox: np.zeros(len(bits), dtype=bool))
+        m.setattr(lane_check, "regular", lambda lines, bits: np.zeros(len(bits), dtype=bool))
+        doubted, sources, warnings = fetch()
+    assert doubted["orthophoto"]["checked"] == {"left_out": [], "survey": None, "years": []}
+    assert doubted["lines"] == before["lines"] and "lanes_check" not in sources
+    assert any("could not be checked" in w for w in warnings)
+    ids = [x["id"] for x in before["lines"] if x.get("traced")]
+    whole = lane_check.check
+
+    def strict(path, info, lines, roads, deadline):
+        found = whole(path, info, lines, roads, deadline)
+        gone = found["lines"].pop(1)
+        return {**found, "survey": "areas", "years": [2023, 2021], "left_out": [{**gone, "why": "survey"}]}
+
+    monkeypatch.setattr(lane_check, "check", strict)
+    after, sources, warnings = fetch()
+    left = [x["id"] for x in after["lines"] if x.get("traced")]
+    assert len(ids) > 2 and set(ids) - set(left) == {"trace-1"} and set(left) < set(ids)  # the others keep their ids
+    gone = after["orthophoto"]["checked"]["left_out"]
+    assert [x["line"] for x in gone] == [x["line"] for x in before["lines"] if x["id"] == "trace-1"]
+    assert sources["lanes_check"]["survey"] == "areas" and sources["lanes_check"]["years"] == [2023, 2021]
+    told = [w for w in warnings if "left out" in w]
+    assert len(told) == 1 and f"{round(gone[0]['length_m'])} m lies on a kerb" in told[0]
+    # a person puts it back, as the note in the file says, and it stays
+    after["lines"].append({**gone[0], "edited": True})
+    (gis / "lanes.json").write_text(json.dumps(after), encoding="utf-8")
+    again, _, _ = fetch()
+    assert sorted(x["id"] for x in again["lines"] if x.get("traced")) == sorted(ids)

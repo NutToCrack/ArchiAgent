@@ -184,6 +184,24 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   distances are exact, so a drawing is never rasterized; a drawing whose strokes the photo shows under 1.5
   pixels wide (the mini bicycle at 5 cm a pixel) is not looked for. Not drawn yet: the U-turn arrows, the
   lane-change arrows, the give-way triangles and lettering (BUS, STOP), which have no drawing here.
+- **What looks like a lane line is checked before it is drawn** (`site/lane_check.py`). From above, the side of
+  a tram, a parked car, a roof, a barrier and a kerb can all pass for paint, and two witnesses now have their
+  say about every traced line. The county's 1:500 base map (BDOT500, through GUGiK's public view service, which
+  is only asked: nothing of it is kept) knows where the carriageway ends, and a line on a kerb or off the
+  carriageway goes. Paint has the same ground on both sides, and an edge has not: a stroke whose sides differ
+  goes when at least two photos of other years show the place and none of them shows it as paint. A regular row
+  of dashes stays, and a line is cut where its paint ends. What was left out is listed in `lanes.json` under
+  `orthophoto.checked.left_out` with the reason (`survey` or `edge`), and the user is told how much it is. On
+  the three labelled sites the check takes out 641 of the 744 m that are no lane line and none of the 94 m
+  labelled real; of the 2,248 m it took out in eight towns it was never tuned on, judged by eye, about 180 m
+  were real, some of them where a street was rebuilt since the base map was drawn. About one kept stroke in six
+  is still no lane line, for one in four before: cars, kerbs, signal masts, single zebra stripes. Of 40 towns
+  looked at the base map names its surfaces in 22, is only drawn in 14 (there a line along a drawn outline
+  counts as a kerb) and is missing in 4 (Poznań, Białystok, Koszalin and Nowy Sącz), where only the photos are
+  left to judge by.
+- **Lane lines no longer depend on Overpass.** When OpenStreetMap's Overpass service refused, the site got no
+  lane lines at all, painted or not. Now the lane tags of the last fetch are used, or, where there are none, the
+  lines painted on the photo alone, and the user is told which.
 
 ## 0.9.11 (2026-12-22)
 

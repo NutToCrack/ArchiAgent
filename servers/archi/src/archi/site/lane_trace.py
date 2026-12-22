@@ -237,6 +237,16 @@ def paint_of(value: np.ndarray, surface: np.ndarray) -> np.ndarray:
     return ndimage.binary_propagation(strong, mask=weak)
 
 
+def colours(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(brightness, colour, unseen) of a photo: each pixel's brightest channel, how far apart its channels lie, and
+    whether it shows nothing of a road (greenery, deep shade, anything coloured)."""
+    c = rgb.astype(np.int16)
+    mx, mn = c.max(axis=2), c.min(axis=2)
+    sat = mx - mn
+    green = (c[:, :, 1] > c[:, :, 0] + 8) & (c[:, :, 1] > c[:, :, 2] + 8)
+    return mx, sat, green | (mx < DEEP_DARK_V) | (sat > LD.PAINT_MAX_SAT)
+
+
 def paint_mask(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[str, Any]],
                land: dict[str, Any] | None = None, lean_mask: bool = True, with_raw: bool = False) -> Any:
     """(paint, looked, ground): the paint pixels of the carriageways, the pixels the photo shows of those
@@ -253,11 +263,7 @@ def paint_mask(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
         return (empty, empty.copy(), empty.copy(), empty.copy(), empty.copy()) if with_raw \
             else (empty, empty.copy(), empty.copy())
     seed = LD._mask(shapes, (0, 0, w, h), photo.to_px)
-    c = photo.rgb.astype(np.int16)
-    mx, mn = c.max(axis=2), c.min(axis=2)
-    sat = mx - mn
-    green = (c[:, :, 1] > c[:, :, 0] + 8) & (c[:, :, 1] > c[:, :, 2] + 8)
-    unseen = green | (mx < DEEP_DARK_V) | (sat > LD.PAINT_MAX_SAT)
+    mx, sat, unseen = colours(photo.rgb)
     footprints = [Polygon(b["footprint"]).buffer(FOOTPRINT_M) for b in buildings if len(b.get("footprint", [])) >= 3]
     if footprints or photo.coarse:
         unseen |= LD._mask(footprints + photo.coarse, (0, 0, w, h), photo.to_px)
