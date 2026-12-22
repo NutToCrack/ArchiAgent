@@ -56,7 +56,7 @@ BARE = (18.0, 0.6)  # bare: brightness within the first of the row's own ground,
 UNEVEN = 0.15  # cars stand beyond the ends of its lines where this share of the ground there is off its own median
 COURSE = ((0.16, 0.02), (0.02, 0.005), (0.005, 0.001))  # slopes tried for a row's course: so far to both sides, in
 COURSE_BETTER = 1.02  # such steps; and by how much the best must be better than the one it was found with
-COURSE_FINE = 0.03  # a line along the row, where there is one, makes its course exact within this
+COURSE_FINE = 0.06  # a line along the row, where there is one, makes its course exact within this
 LEAN_DEG = 8.0  # a row's lines run this far off the direction it was found in, at most
 REACH_M = 8.0  # a line is followed this far beyond its core: two bays end to end,
 GAP_M = 0.8  # and over holes this long
@@ -70,7 +70,8 @@ INTERLOCKED = (20.0, 10.0, 0.6)  # unless their lines run the first many degrees
 DEPTH_M = 4.5  # no line between two bays is shorter than this: what cars hide of it is guessed,
 SHORT_M = 0.3  # from this much on
 SNAP_M = 0.65  # a line that ends this near the back of its row ends there
-TWO_ROWS_M = 8.5  # lines this long part two rows of bays that stand back to back
+TWO_ROWS_M = 8.5  # lines this long part two rows of bays that stand back to back,
+TWO_SIDES_M = 3.5  # and so do shorter ones, if this much is seen of them on both sides of a line along the row
 
 # what is painted along a row and in its bays, against the contrast of the row's own lines
 BACK = (0.5, 0.6)  # a line along the row: this much contrast, over this share of the bays
@@ -567,19 +568,46 @@ def _trace_out(photo: Any, whole: Any, row: Row, turn: bool) -> tuple[Row, np.nd
 def _halves(row: Row, light: np.ndarray, bad: np.ndarray, along: list[float]) -> list[Row]:
     """A row whose lines part two rows of bays standing back to back as those two rows, cut at the line between them
     or halfway; any other row as it is."""
-    if row.length < TWO_ROWS_M:
-        return [row]
     middle = (row.a + row.b) / 2
-    cut = min(along, key=lambda t: abs(t - middle), default=middle)
-    cut = cut if abs(cut - middle) <= 1.0 else middle
-    out = []
-    for a, b in ((row.a, cut), (cut, row.b)):
-        p, q = (np.column_stack([row.x, row.y(row.x) + t]) for t in (a, b))
-        contrast = mean_known(contrast_along(light, bad, p, q, 60))
-        seen = np.nan_to_num(contrast) >= max(SEEN[0], SEEN[1] * row.strength)
-        state = ["seen" if o else "open" if s == "open" else "hidden" for o, s in zip(seen, row.state)]
-        out.append(replace(row, a=a, b=b, state=state) if any(seen) else replace(row, a=a, b=b))
-    return out
+    cut = min(along, key=lambda t: abs(t - middle), default=None)
+    if row.length >= TWO_ROWS_M:
+        cut = cut if cut is not None and abs(cut - middle) <= 1.0 else middle
+        return [_half(row, light, bad, row.a, cut), _half(row, light, bad, cut, row.b)]
+    # cars on one of two rows may leave little of its lines at any one place along them, and so end them early
+    before, after = (_reach(row, light, bad, cut, way) for way in (-1, 1)) if cut is not None else (0.0, 0.0)
+    if min(before, after) < TWO_SIDES_M:
+        return [row]
+    return [_half(row, light, bad, cut - before, cut), _half(row, light, bad, cut, cut + after)]
+
+
+def _reach(row: Row, light: np.ndarray, bad: np.ndarray, cut: float, way: int) -> float:
+    """How far a row's lines go to one side of a line along it, by those of them that are seen there."""
+    p = np.column_stack([row.x, row.y(row.x) + cut])
+    n, core = round(REACH_M / 0.1), round(CORE_M / 0.1)
+    c = contrast_along(light, bad, p, p + [0.0, way * REACH_M], n)
+    c = c[np.nan_to_num(mean_known(c[:, :core])) >= max(SEEN[0], SEEN[1] * row.strength)]
+    if len(c) < 3:
+        return 0.0
+    known = np.isfinite(c)
+    mean = np.where(known, np.clip(np.nan_to_num(c), -5, 30), 0.0).sum(axis=0) / np.maximum(known.sum(axis=0), 1)
+    mean = ndimage.uniform_filter1d(mean, round(0.4 / 0.1))
+    ends = np.flatnonzero(mean < 0.5 * np.median(mean[:core]))
+    return float(ends[ends >= 5][0] if (ends >= 5).any() else n) * 0.1  # not at the line along the row itself
+
+
+def _half(row: Row, light: np.ndarray, bad: np.ndarray, a: float, b: float) -> Row:
+    """One of two rows back to back, from a to b along their common lines, with the lines that are seen there. The other
+    row may be longer: several lines past the last one seen are its own, but a single one is where a kerb ends this
+    row's last bay."""
+    half = replace(row, a=a, b=b)
+    p, q = (np.column_stack([row.x, row.y(row.x) + t]) for t in (a, b))
+    seen = np.nan_to_num(mean_known(contrast_along(light, bad, p, q, 60))) >= max(SEEN[0], SEEN[1] * row.strength)
+    if not seen.any():
+        return half
+    state = ["seen" if o else "open" if s == "open" else "hidden" for o, s in zip(seen, row.state)]
+    first, last = int(np.argmax(seen)), len(seen) - 1 - int(np.argmax(seen[::-1]))
+    first, last = 0 if first == 1 else first, len(seen) - 1 if last == len(seen) - 2 else last
+    return replace(half, x=row.x[first:last + 1], state=state[first:last + 1])
 
 
 def _lines_along(row: Row, light: np.ndarray, bad: np.ndarray) -> tuple[Row, list[float]]:

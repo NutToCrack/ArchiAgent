@@ -12,7 +12,8 @@ data. So the maps say where to look, and the photo says what is painted there:
   to about 0.3 m, and most of the bays the photo cannot show (cars on them, pavers darker than the ground) are theirs.
 
 What is read here is taken out of the lane lines (clear): the side of a bay is no lane line, and lane_trace, which
-follows any thin paint along a street, brings a good many of them.
+follows any thin paint along a street, brings a good many of them. So is all else it follows within a car park: there it
+is hatching, the cross of a single bay, the solar panels on a roof over the cars or the cars themselves.
 
 lanes.json holds the result under "parking", an entry for each row, strip or group of mapped bays, with its lines:
 {"id", "sign", "source", "guessed", "bays", "lines": [{"line", "part": "side" | "along" | "tick" | "cross" | "edge",
@@ -53,6 +54,7 @@ STREETS_NOT = ("motorway", "trunk")
 LANES = 0.15  # a row there is lane lines where this share of it lies on a carriageway they run along,
 FOOTPATH = 0.6  # and the slabs of a pavement where a mapped footpath follows it over this share of its length
 ROOF_M = 0.3
+ARROW_M = 0.15  # an arrow across the end of an aisle lies as far off the last bay as the next line would
 BACK_M = 0.25  # the line two rows share is read this close to itself from both
 MARK_AREA, MARK_BESIDE = 0.5, 1.0  # the least mark (bays.mark) of a row in a mapped car park, and beside a street
 
@@ -65,6 +67,7 @@ EDGE_M = 0.8  # a bay with a strip's edge along its side stands in that strip, w
 
 LINE_CLEAR_M = 0.35  # a lane line this near the lines read here over this share of its length is one of them
 LINE_SHARE = 0.5
+INSIDE_M, INSIDE_SHARE = 0.8, 0.5  # and so is one this far inside a car park, off its streets, over the second share
 
 
 def areas_of(elements: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -117,6 +120,10 @@ def _shape(ring: Any, holes: Any = ()) -> Any:
     return shapely.make_valid(Polygon(ring, holes))
 
 
+def _line(x: dict[str, Any]) -> LineString:
+    return LineString(np.asarray(x["line"], dtype=np.float64)[:, :2])
+
+
 def _tiles(shape: Any) -> list[Any]:
     """A large shape in overlapping pieces."""
     if shape.area <= PIECES_FROM_M2:
@@ -151,7 +158,7 @@ def _beside(roads: list[dict[str, Any]], ground: Any) -> list[tuple[Any, float]]
     streets = [r for r in roads if r.get("level", "road") == "road" and not r.get("brunnel")
                and r.get("kind") not in STREETS_NOT and len(r.get("line", [])) >= 2]
     for r in sorted(streets, key=lambda r: -float(r["width_m"])):
-        line = LineString(np.asarray(r["line"], dtype=np.float64)[:, :2])
+        line = _line(r)
         if line.length < 8.0:
             continue
         near = shapely.union_all([d for d in done if d.distance(line) < 2 * BESIDE_M])
@@ -348,12 +355,13 @@ def from_map(mapped: list[dict[str, Any]], frame: Any, rows: Any = Polygon(), ed
 
 
 def read(photo: Any, roads: list[dict[str, Any]], buildings: list[dict[str, Any]], mapped: list[dict[str, Any]],
-         land: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+         land: dict[str, Any] | None = None, painted: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """The parking of a site, as entries of lanes.json. `mapped` is areas_of's list, `land` the job's
-    street_land.json."""
+    street_land.json, `painted` the arrows read before (arrows.find), which are no lines of bays."""
     frame = box(photo.e0, photo.n0, photo.e1, photo.n1)
     roofs = shapely.union_all([_shape(b["footprint"]).buffer(ROOF_M) for b in buildings if len(b["footprint"]) >= 3])
-    ground = shapely.union_all([frame]).difference(shapely.union_all([roofs, *photo.coarse]))
+    marks = [MultiPoint(a["outline"]).convex_hull.buffer(ARROW_M) for a in painted or [] if a.get("outline")]
+    ground = shapely.union_all([frame]).difference(shapely.union_all([roofs, *photo.coarse, *marks]))
     jobs: list[tuple[Any, Any, float, float | None]] = []
     places = []
     for where, shape in _car_parks(mapped, land):
@@ -364,7 +372,7 @@ def read(photo: Any, roads: list[dict[str, Any]], buildings: list[dict[str, Any]
     jobs += [(p, p.buffer(10.0).intersection(beyond), MARK_BESIDE, course) for p, course in _beside(roads, beyond)]
     jobs.sort(key=lambda j: -j[0].area)
     ways = [r for r in roads if len(r.get("line", [])) >= 2 and r.get("brunnel") != "tunnel"]
-    lines = [LineString(np.asarray(r["line"], dtype=np.float64)[:, :2]) for r in ways]
+    lines = [_line(r) for r in ways]
     tree = STRtree(lines)
 
     def read_rows(job: tuple[Any, Any, float, float | None]) -> list[bays.Row]:
@@ -388,14 +396,19 @@ def read(photo: Any, roads: list[dict[str, Any]], buildings: list[dict[str, Any]
     return out
 
 
-def clear(traced: list[dict[str, Any]], parking: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The traced lane lines without those that are lines of parking."""
-    if not parking or not traced:
-        return traced
+def clear(traced: list[dict[str, Any]], parking: list[dict[str, Any]], mapped: list[dict[str, Any]] | None = None,
+          roads: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """The traced lane lines without those that are lines of parking: the ones read here, and all within the car parks
+    OpenStreetMap maps (`mapped`), save on a street that crosses one. BDOT10k's car parks do not count for that: they
+    reach out over the streets beside them."""
     near = shapely.union_all([LineString(x["line"]) for p in parking for x in p["lines"]]).buffer(LINE_CLEAR_M)
-    shapely.prepare(near)
-    lines = [LineString(np.asarray(t["line"], dtype=np.float64)[:, :2]) for t in traced]
-    return [t for t, g in zip(traced, lines) if g.intersection(near).length < LINE_SHARE * g.length]
+    inside = [_shape(a["ring"], a.get("holes", ())).buffer(-INSIDE_M) for a in mapped or [] if a["kind"] == "car_park"]
+    streets = [_line(r).buffer(float(r["width_m"]) / 2, cap_style="flat") for r in roads or []
+               if r.get("level", "road") == "road" and r.get("kind") != "service"]
+    inside = shapely.union_all(inside).difference(shapely.union_all(streets))
+    shapely.prepare([near, inside])
+    return [t for t, g in ((t, _line(t)) for t in traced) if g.intersection(near).length < LINE_SHARE * g.length
+            and g.intersection(inside).length < INSIDE_SHARE * g.length]
 
 
 def _ground_of(entry: dict[str, Any]) -> Any:

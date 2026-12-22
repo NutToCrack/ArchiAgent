@@ -30,7 +30,7 @@ RESERVED = 5  # this bay of the southern row has a cross
 CROWN = (45.0, 35.5, 1.6)  # a tree over a line of the northern row
 
 
-def _photo(tmp_path, bays=True, strip=True, yard=ASPHALT, marks=(), cars=()):
+def _photo(tmp_path, bays=True, strip=True, yard=ASPHALT, marks=(), cars=(), shorter=0, parked=(), arrow=()):
     rng = np.random.default_rng(7)
     img = Image.new("RGB", (round(SIZE[0] / PIXEL), round(SIZE[1] / PIXEL)), GRASS)
     d = ImageDraw.Draw(img)
@@ -52,14 +52,18 @@ def _photo(tmp_path, bays=True, strip=True, yard=ASPHALT, marks=(), cars=()):
             line((x, STRIP_Y), (x + 0.5, STRIP_Y), 0.24)
         fill(VAN[0], STRIP_Y - 0.4, VAN[1], STRIP_Y + 1.6, CAR)
     if bays:
-        for x in BAYS_X:
-            line((x, BAYS_Y[0]), (x, BAYS_Y[1]), 0.12)
+        for k, x in enumerate(BAYS_X):
+            line((x, BAYS_Y[0]), (x, BAYS_Y[1] if k < len(BAYS_X) - shorter else BACK_Y), 0.12)
         line((BAYS_X[0], BACK_Y), (BAYS_X[-1], BACK_Y), 0.12)
         x0, x1 = BAYS_X[RESERVED], BAYS_X[RESERVED + 1]
         line((x0, BAYS_Y[0]), (x1, BACK_Y), 0.12)
         line((x0, BACK_Y), (x1, BAYS_Y[0]), 0.12)
         x, y, r = CROWN
         d.ellipse([(x - r) / PIXEL, (SIZE[1] - y - r) / PIXEL, (x + r) / PIXEL, (SIZE[1] - y + r) / PIXEL], fill=(52, 84, 46))
+        for k in parked:  # over a line of the northern row, but for its two ends
+            fill(BAYS_X[k] - 0.9, BACK_Y + 1.0, BAYS_X[k] + 0.9, BAYS_Y[1] - 0.6, CAR)
+    if arrow:
+        d.polygon([(x / PIXEL, (SIZE[1] - y) / PIXEL) for x, y in arrow], fill=PAINT)
     for x, colour in cars:  # each with a gleam along the middle of its roof
         fill(x - 0.9, 28.2, x + 0.9, 32.8, CAR)
         line((x, 28.2), (x, 32.8), 0.12, colour)
@@ -77,8 +81,8 @@ def _ring(x0, y0, x1, y1):
     return [[E0 + x, N0 + y] for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0))]
 
 
-def _read(tmp_path, mapped=(), **how):
-    return parking.read(lane_detect.Photo(*_photo(tmp_path, **how)), [STREET], [], list(mapped))
+def _read(tmp_path, mapped=(), painted=(), **how):
+    return parking.read(lane_detect.Photo(*_photo(tmp_path, **how)), [STREET], [], list(mapped), painted=list(painted))
 
 
 CAR_PARK = {"id": "way-7", "kind": "car_park", "ring": _ring(*YARD)}
@@ -167,6 +171,30 @@ def test_a_double_row_of_bays_is_read_line_by_line(yard):
     assert along and all(abs(s[:, 1].mean() - BACK_Y) < 0.1 for s in along)
 
 
+def test_a_row_ends_where_its_own_lines_do(tmp_path):
+    """The northern row is four bays shorter than the one at its back, and bare asphalt lies beside it."""
+    rows = _of(_read(tmp_path, [CAR_PARK], strip=False, shorter=4), "P-18")
+    assert sorted(p["bays"] for p in rows) == [12, 16]
+    assert max(_local(x)[:, 0].max() for p in rows for x in p["lines"] if _local(x)[:, 1].mean() > BACK_Y + 0.5) < BAYS_X[-5] + 0.5
+
+
+def test_two_rows_back_to_back_are_two_where_cars_hide_half_of_one(tmp_path):
+    parked = (1, 2, 3, 5, 7, 9, 11, 13, 14, 15)
+    rows = _of(_read(tmp_path, [CAR_PARK], strip=False, parked=parked), "P-18")
+    assert [p["bays"] for p in rows] == [16, 16] and all(abs(p["length_m"] - 5.0) < 0.3 for p in rows)
+
+
+def test_an_arrow_beside_a_row_is_no_line_of_it(tmp_path):
+    """It lies across the end of the aisle, as far off the last bay as the next line would, and is known as an arrow."""
+    x = BAYS_X[-1] + 2.5
+    arrow = [(x - 0.07, 30.6), (x + 0.07, 30.6), (x + 0.07, 34.0), (x + 0.35, 34.0), (x, 35.6), (x - 0.35, 34.0),
+             (x - 0.07, 34.0)]
+    known = {"type": "straight", "outline": [[E0 + u, N0 + v] for u, v in arrow]}
+    rows = _of(_read(tmp_path, [CAR_PARK], painted=[known], strip=False, arrow=arrow), "P-18")
+    assert sum(p["bays"] for p in rows) == 32
+    assert max(_local(q)[:, 0].max() for p in rows for q in p["lines"]) < BAYS_X[-1] + 0.5
+
+
 def test_a_line_under_a_tree_is_guessed_and_a_reserved_bay_keeps_its_cross(yard):
     lines = [(x, _local(x)) for p in _of(yard, "P-18") for x in p["lines"]]
     tree = Point(CROWN[0], CROWN[1])
@@ -225,6 +253,19 @@ def test_lines_of_parking_are_no_lane_lines(yard):
         "side": [(25.05, 28.5), (25.05, 32.5)], "partly": [(50.0, 13.0), (80.0, 13.0)]}.items()]
     assert [t["id"] for t in parking.clear(traced, yard)] == ["lane", "partly"]
     assert parking.clear(traced, []) == traced and parking.clear([], yard) == []
+
+
+def test_what_is_traced_within_a_mapped_car_park_is_no_lane_line():
+    """Hatching, single bays, a roof of solar panels: only a street that crosses the car park has lane lines in it."""
+    traced = [{"id": k, "line": (np.asarray(pts) + [E0, N0]).tolist()} for k, pts in {
+        "lane": [(5.0, 9.0), (80.0, 9.0)], "hatch": [(62.0, 36.0), (66.0, 40.0)], "edge": [(20.0, 20.4), (60.0, 20.4)],
+        "street": [(20.0, 24.0), (65.0, 24.0)], "aisle": [(20.0, 43.0), (60.0, 43.0)]}.items()]
+    across = [{**STREET, "id": k, "kind": kind, "width_m": 6.0, "line": [[E0 + 10, N0 + y], [E0 + 80, N0 + y]]}
+              for k, kind, y in (("osm-2", "minor", 24.0), ("osm-3", "service", 43.0))]
+    left = parking.clear(traced, [], [CAR_PARK], [STREET, *across])
+    assert [t["id"] for t in left] == ["lane", "edge", "street"]
+    alone = [{"id": "way-8", "kind": "bay", "ring": CAR_PARK["ring"]}]  # a single bay is no car park
+    assert parking.clear(traced, [], alone, [STREET]) == traced
 
 
 def test_edited_parking_stays_and_what_was_read_on_its_ground_gives_way(yard):
