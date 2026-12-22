@@ -270,6 +270,13 @@ def fits(row: Row) -> bool:
     return bare and row.length >= 2.4 and int(row.seen.sum()) >= max(3, SEEN_SHARE * len(row.x))
 
 
+def even(row: Row) -> bool:
+    """Does the row show that its lines are evenly spaced? Three do so only side by side: with a line missing among
+    them, the edges of a few parked cars fit as well."""
+    seen = np.flatnonzero(row.seen)
+    return len(seen) > 3 or len(seen) == 3 and seen[-1] - seen[0] == 2
+
+
 def _peak(cores: np.ndarray, j: int, x: float, reach: float) -> tuple[float, float]:
     """The strongest line within `reach` of x: (its place, its contrast)."""
     a, b = max(0, round((x - reach) / SAMPLE_M)), min(cores.shape[1], round((x + reach) / SAMPLE_M) + 1)
@@ -688,13 +695,13 @@ def rows_of(photo: Any, piece: Any, whole: Any, least: float, street: float | No
         if not fits(first) or mark(first) < least - MARK_FIRST:
             continue
         ways = [_trace_out(photo, whole, first, True), _trace_out(photo, whole, first, False)]
-        ways = [w for w in ways if fits(w[0]) and mark(w[0]) >= least]
+        ways = [w for w in ways if fits(w[0]) and even(w[0]) and mark(w[0]) >= least]
         if not ways:  # of worn lines among cars a small turn may show more or lose them
             continue
         row, light, bad = max(ways, key=lambda w: w[0].worth * w[0].length)  # the most paint
         row, spine = _lines_along(row, light, bad)
         for part in _halves(row, light, bad, spine):
-            if part.seen.sum() < 3:
+            if not even(part):
                 continue
             part, along = _lines_along(part, light, bad)
             ticks = _ticks_at(part, light, bad, along)

@@ -17,7 +17,7 @@ from fixtures.make_site import E0, N0
 
 PIXEL, SIZE = 0.05, (90.0, 50.0)  # metres
 BBOX = [E0, N0, E0 + SIZE[0], N0 + SIZE[1]]
-GRASS, ASPHALT, PAINT = (112, 145, 92), (105, 105, 108), (226, 226, 222)
+GRASS, ASPHALT, PAINT, CAR = (112, 145, 92), (105, 105, 108), (226, 226, 222), (60, 62, 70)
 STREET = {"id": "osm-1", "level": "road", "kind": "secondary", "subclass": "secondary", "width_m": 13.0, "oneway": False,
           "line": [[E0, N0 + 9.0], [E0 + SIZE[0], N0 + 9.0]]}  # from y = 2.5 to 15.5
 LANES = (6.0, 9.0)  # its broken lane lines
@@ -30,7 +30,7 @@ RESERVED = 5  # this bay of the southern row has a cross
 CROWN = (45.0, 35.5, 1.6)  # a tree over a line of the northern row
 
 
-def _photo(tmp_path, bays=True, strip=True, yard=ASPHALT):
+def _photo(tmp_path, bays=True, strip=True, yard=ASPHALT, marks=(), cars=()):
     rng = np.random.default_rng(7)
     img = Image.new("RGB", (round(SIZE[0] / PIXEL), round(SIZE[1] / PIXEL)), GRASS)
     d = ImageDraw.Draw(img)
@@ -38,9 +38,9 @@ def _photo(tmp_path, bays=True, strip=True, yard=ASPHALT):
     def fill(x0, y0, x1, y1, colour):
         d.rectangle([x0 / PIXEL, (SIZE[1] - y1) / PIXEL, x1 / PIXEL - 1, (SIZE[1] - y0) / PIXEL - 1], fill=colour)
 
-    def line(a, b, width):
+    def line(a, b, width, colour=PAINT):
         d.polygon([(x / PIXEL, (SIZE[1] - y) / PIXEL) for x, y in
-                   LineString([a, b]).buffer(width / 2, cap_style="flat").exterior.coords], fill=PAINT)
+                   LineString([a, b]).buffer(width / 2, cap_style="flat").exterior.coords], fill=colour)
 
     fill(0.0, 2.5, SIZE[0], 15.5, ASPHALT)
     fill(*YARD, yard)
@@ -50,7 +50,7 @@ def _photo(tmp_path, bays=True, strip=True, yard=ASPHALT):
     if strip:
         for x in np.arange(STRIP[0], STRIP[1], 1.0):
             line((x, STRIP_Y), (x + 0.5, STRIP_Y), 0.24)
-        fill(VAN[0], STRIP_Y - 0.4, VAN[1], STRIP_Y + 1.6, (60, 62, 70))
+        fill(VAN[0], STRIP_Y - 0.4, VAN[1], STRIP_Y + 1.6, CAR)
     if bays:
         for x in BAYS_X:
             line((x, BAYS_Y[0]), (x, BAYS_Y[1]), 0.12)
@@ -60,6 +60,11 @@ def _photo(tmp_path, bays=True, strip=True, yard=ASPHALT):
         line((x0, BACK_Y), (x1, BAYS_Y[0]), 0.12)
         x, y, r = CROWN
         d.ellipse([(x - r) / PIXEL, (SIZE[1] - y - r) / PIXEL, (x + r) / PIXEL, (SIZE[1] - y + r) / PIXEL], fill=(52, 84, 46))
+    for x, colour in cars:  # each with a gleam along the middle of its roof
+        fill(x - 0.9, 28.2, x + 0.9, 32.8, CAR)
+        line((x, 28.2), (x, 32.8), 0.12, colour)
+    for x in marks:
+        line((x, 28.0), (x, 33.0), 0.12)
     a = np.asarray(img.filter(ImageFilter.GaussianBlur(0.8))).astype(float)
     a += rng.normal(0.0, 2.5, a.shape[:2])[:, :, None]
     path = tmp_path / "yard.png"
@@ -189,6 +194,21 @@ def test_the_dashed_edge_of_a_strip_is_read_with_the_dashes_under_a_van_guessed(
 def test_lane_lines_and_bare_ground_are_no_parking(tmp_path):
     assert _read(tmp_path, [CAR_PARK], bays=False, strip=False) == []
     assert _read(tmp_path, bays=False, strip=False) == []
+
+
+def test_three_lines_are_a_row_only_side_by_side(tmp_path):
+    """Where the fourth is the gleam on the roof of a car, edges of other cars might be the three."""
+    car = [(35.0, (68, 70, 78))]
+    assert _read(tmp_path, [CAR_PARK], bays=False, strip=False, marks=(30.0, 32.5, 37.5), cars=car) == []
+    row, = _read(tmp_path, [CAR_PARK], bays=False, strip=False, marks=(30.0, 32.5, 37.5, 40.0), cars=car)
+    assert row["bays"] == 4 and [x["guessed"] for x in row["lines"]].count(True) == 1
+
+
+def test_a_line_that_bounds_no_bay_is_not_drawn(tmp_path):
+    """The one past a place that is plainly bare."""
+    row, = _read(tmp_path, [CAR_PARK], bays=False, strip=False, marks=(30.0, 32.5, 35.0, 37.5, 42.5))
+    assert row["bays"] == 3
+    assert sorted(round(float(_local(x)[:, 0].mean()), 1) for x in row["lines"]) == [30.0, 32.5, 35.0, 37.5]
 
 
 def test_bays_the_map_does_not_know_are_read_beside_a_street(tmp_path):

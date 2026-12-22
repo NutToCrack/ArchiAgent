@@ -200,13 +200,20 @@ def _lines(parts: list[tuple[np.ndarray, str, bool]], frame: Any) -> list[dict[s
 
 
 def _row_entry(row: bays.Row, where: str | None, frame: Any) -> dict[str, Any] | None:
-    """A row of bays as an entry of lanes.json. The lines that stand on plainly bare ground are left out."""
+    """A row of bays as an entry of lanes.json. Left out are the lines that would stand on plainly bare ground, and any
+    that is alone between two of those: one line bounds no bay."""
     x, y, known = row.x, row.y(row.x), [s != "open" for s in row.state]
+    runs: list[list[int]] = []  # of lines with a bay between each and the next: first and last
+    for k in range(len(x) - 1):
+        if known[k] and known[k + 1]:
+            if runs and runs[-1][1] == k:
+                runs[-1][1] = k + 1
+            else:
+                runs.append([k, k + 1])
     world = row.frame.world
     parts: list[tuple[np.ndarray, str, bool]] = []
-    for k, state in enumerate(row.state):
-        if state == "open":
-            continue
+    for k in [k for a, b in runs for k in range(a, b + 1)]:
+        state = row.state[k]
         ends = y[k] + np.array([row.a - row.low, row.a, row.b, row.b + row.high])
         at = world(np.full(4, x[k]), ends)
         if state == "hidden":
@@ -216,13 +223,6 @@ def _row_entry(row: bays.Row, where: str | None, frame: Any) -> dict[str, Any] |
         for t in row.ticks:
             s = np.array([-bays.TICK_M, bays.TICK_M]) / np.hypot(1.0, row.slope)
             parts.append((world(x[k] + s, y[k] + row.slope * s + t), "tick", state == "hidden"))
-    runs: list[list[int]] = []
-    for k in range(len(x) - 1):
-        if known[k] and known[k + 1]:
-            if runs and runs[-1][1] == k:
-                runs[-1][1] = k + 1
-            else:
-                runs.append([k, k + 1])
     parts += [(world(x[[a, b]], y[[a, b]] + t), "along", False) for t in row.along for a, b in runs]
     for k, lo, hi in row.crossed:
         parts += [(world(x[[k, k + 1]], y[[k, k + 1]] + np.array(e)), "cross", False) for e in ((lo, hi), (hi, lo))]
