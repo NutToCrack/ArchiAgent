@@ -61,14 +61,16 @@ def _tags(raw: dict[str, str]) -> dict[str, str]:
 
 def query(bbox: tuple[float, float, float, float]) -> str:
     """The Overpass query for an EPSG:2180 area: the road ways with their tags and geometry, crossing nodes and
-    crossing ways. Only the bbox is sent."""
+    crossing ways, car parks and parking bays (parking.areas_of). Only the bbox is sent."""
     e0, n0, e1, n1 = bbox
     lat, lon = grids.from_2180(np.array([e0, e1, e0, e1]), np.array([n0, n0, n1, n1]))
     box = f"{lat.min():.6f},{lon.min():.6f},{lat.max():.6f},{lon.max():.6f}"
     return ('[out:json][timeout:60];('
             f'way["highway"]["highway"!~"^(footway|path|steps|cycleway|pedestrian|track|bridleway|corridor|proposed|'
             f'construction|platform)$"]({box});'
-            f'way["footway"="crossing"]({box});node["highway"="crossing"]({box}););out geom tags;')
+            f'way["footway"="crossing"]({box});node["highway"="crossing"]({box});'
+            f'way["amenity"~"^(parking|parking_space)$"]({box}););out geom tags;'
+            f'relation["amenity"="parking"]({box});out geom;')  # "tags" alone leaves a relation without its outline
 
 
 def fetch(bbox: tuple[float, float, float, float], deadline: Deadline, post: Any = None) -> list[dict[str, Any]]:

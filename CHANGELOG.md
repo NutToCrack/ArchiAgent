@@ -15,6 +15,16 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
 - **Paint on a bridge lies on its deck.** Every marking was laid on the ground, so the lanes of a viaduct ended up
   beneath it, out of sight. The photo looks from above: paint it shows within a deck's outline is now on the deck,
   and a line it shows only on both sides of a bridge passes under it.
+- **Parking bays are a layer of their own**, `MARKING_PARKING` (`site/parking.py`, `bays.py`, `strips.py`). The
+  sides of bays used to come out as lane lines, some chained right across the aisles of a car park. Now a row of
+  bays (P-18) is read as a row, evenly spaced parallel lines a bay's width apart, with the line along its back, the
+  ticks at its open end and the crosses of reserved bays (P-20). The edge of a parking strip (P-19) is found by its
+  rhythm of one dash a metre, under a parked van too. A line a car hides is drawn and marked `guessed`. The map
+  helps: OpenStreetMap's car parks say where to look, and the bays it has one by one are drawn, `guessed`, where the
+  photo shows no paint; no Polish city was found that publishes its bays. Of 30 rows drawn at random from the 35
+  towns looked at, 28 are bays; 41 of 44 strip edges are found, and none of 120 lines that only look like one. Still
+  wrong now and then: cars parked close together on bare ground, where the daylight between them looks like lines.
+  Not read: bays marked by darker pavers, and a single bay the map does not have.
 - **A zebra is stripes along the road, not rungs across it.** Both the crossing drawn from OpenStreetMap and the
   one read from the orthophoto had the stripes turned through 90°. The photo reader now looks for a stretch of
   paint across the road, 3 m or longer, striped at about 0.5 m, and gives the stripes the widths and the length

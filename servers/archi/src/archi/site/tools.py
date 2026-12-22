@@ -483,10 +483,12 @@ LANES_FILE = "lanes.json"
 def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, Any]],
                  buildings: list[dict[str, Any]], gis: Path, dl: Deadline, sources: dict[str, Any],
                  warnings: list[str], now: str) -> None:
-    """Lane lines and zebra crossings from OpenStreetMap's lane tags and the orthophoto into 00-gis/lanes.json,
-    keeping the entries a person edited. Where Overpass does not answer, the tags of the last fetch do as well, and
-    a photo fine enough to show the paint needs none."""
-    from . import lane_check, lane_detect, lanes
+    """Lane lines, zebra crossings and parking bays from OpenStreetMap's tags and the orthophoto into
+    00-gis/lanes.json, keeping the entries a person edited. Where Overpass does not answer, what the last fetch had
+    from it does as well, and a photo fine enough to show the paint needs none."""
+    from shapely.geometry import box
+
+    from . import lane_check, lane_detect, lanes, parking
 
     path = gis / LANES_FILE
     old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
@@ -498,8 +500,10 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
         elements = lanes.fetch(area, dl)
         ways = lanes.match_ways(elements, roads)
         lines, crossings = lanes.build(roads, ways, lanes.crossings_of(elements))
+        mapped = parking.areas_of(elements)
     except ArchiError as exc:
         ways, crossings = lanes.remembered(old, roads)
+        mapped = (old or {}).get("car_parks", [])
         lines, _ = lanes.build(roads, ways, [])
         dated = sources.get("lanes", {}).get("fetched", "") if ways else None
         shows_paint = info is not None and float(info.get("pixel_m") or 1.0) <= lane_detect.PIXEL_ALL_M
@@ -510,7 +514,7 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
             warnings.append(tr("site.lanes_old_tags", error=str(exc)))
         else:
             warnings.append(tr("site.lanes_photo_only", error=str(exc)))
-    seen = None
+    seen, parked = None, None
     sources.pop("lanes_check", None)
     if info is not None:
         land: dict[str, Any] = {}
@@ -518,7 +522,8 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
             if (gis / name).is_file():
                 land.update(json.loads((gis / name).read_text(encoding="utf-8")))
         try:
-            report = lane_detect.detect(gis / ORTHOPHOTO_FILE, info, roads, buildings, land)
+            report = lane_detect.detect(gis / ORTHOPHOTO_FILE, info, roads, buildings, land, mapped)
+            parked = report.get("parking")
             if report.get("traced"):
                 checked = lane_check.check(gis / ORTHOPHOTO_FILE, info, report["traced"], roads, dl)
                 report.update(traced=checked.pop("lines"), checked=checked)
@@ -539,21 +544,28 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
                 _tell_checked(seen["checked"], sources, warnings, now)
     lines = lanes.trim(lines, crossings, roads)  # no paint in the junction box, across a zebra, past a stop line
     lines, crossings = lanes.merge(old, lines, crossings)
+    parked = parking.merge(old, parking.from_map(mapped, box(*area)) if parked is None else parked)
+    guessed = sum(p.get("bays", 0) for p in parked if p.get("source") == "osm")
+    if guessed:
+        warnings.append(tr("site.parking_mapped", n=guessed))
     path.write_text(json.dumps({
-        "note": "Lane lines and zebra crossings. Generated from OpenStreetMap lane tags (source osm, guessed true) "
+        "note": "Lane lines, zebra crossings and parking bays. Generated from OpenStreetMap (source osm, guessed true) "
                 "and, after detect_lanes, from the orthophoto. Edit freely: an entry with \"edited\": true is kept "
                 "by a new fetch and used by every rebuild. What looked like a line on the photo and was not believed "
                 "is under orthophoto.checked.left_out, with the reason: \"survey\" (on a kerb or off the carriageway "
                 "in the county's base map) or \"edge\" (by its looks the edge of a vehicle, a roof or a kerb, or the "
                 "arm of a mast over the lanes, and no paint on the photos of other years either). To put one back, "
-                "move its entry to \"lines\" and add \"edited\": true.",
-        "ways": ways, "lines": lines, "crossings": crossings,
+                "move its entry to \"lines\" and add \"edited\": true. \"parking\" has the rows of bays (P-18, their "
+                "lines one by one, \"guessed\" where a car hides them) and the edges of parking strips (P-19); an "
+                "entry of source osm is mapped there and not seen on the photo. \"car_parks\" is where OpenStreetMap "
+                "has them.",
+        "ways": ways, "lines": lines, "crossings": crossings, "parking": parked, "car_parks": mapped,
         **({"orthophoto": seen} if seen else {})}, indent=1, ensure_ascii=False), encoding="utf-8")
     if dated is None:
         sources.pop("lanes", None)
     else:
         sources["lanes"] = {**services.SOURCES["lanes"], "fetched": dated, "lines": len(lines),
-                            "crossings": len(crossings)}
+                            "crossings": len(crossings), "parking_bays": sum(p.get("bays", 0) for p in parked)}
     if not ways and dated == now:
         warnings.append(tr("site.no_lane_tags"))
 

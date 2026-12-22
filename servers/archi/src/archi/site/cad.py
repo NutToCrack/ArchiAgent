@@ -130,7 +130,7 @@ LAYERS_3D = {"terrain": (8, None), "roads": (250, None), "tracks": (8, None), "c
              "bridge_railings": (7, None), "piers": (253, None), "pylons": (254, None), "cables": (7, None),
              "superstructure": (252, None), "marking_continuous": (7, 0.13), "marking_dashed": (7, 0.13),
              "marking_stop_line": (7, 0.13), "marking_crossing": (7, 0.13), "marking_symbol": (7, 0.13),
-             "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13),
+             "marking_parking": (7, 0.13), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13),
              "project": (30, None), "assets": (14, None)}
 LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.35), "tracks": (7, 0.35),
              "kerbs": (7, 0.25), "bridges": (7, 0.25), "sidewalk_edges": (8, 0.18), "squares": (8, 0.18),
@@ -140,7 +140,7 @@ LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.
              "contours": (32, 0.13), "slopes": (33, 0.13), "waterways": (5, 0.13), "trails": (8, 0.13),
              "spot_heights": (7, 0.13), "parcel_numbers": (8, 0.13), "study_area": (8, 0.13),
              "marking_continuous": (7, 0.13), "marking_dashed": (7, 0.13), "marking_stop_line": (7, 0.13),
-             "marking_crossing": (7, 0.13), "marking_symbol": (7, 0.13)}
+             "marking_crossing": (7, 0.13), "marking_symbol": (7, 0.13), "marking_parking": (7, 0.13)}
 DASHED = ("trails", "study_area")
 
 
@@ -705,6 +705,20 @@ class SiteGeometry:
                     runs = road_markings.dash_runs(centre, dash, gap, phase=road_markings.phase_of(x) + offset)
                 for run in runs:
                     add(kind, run, width)
+        for p in data.get("parking", []):  # the lines of bays, and the dashes at the edge of a parking strip
+            width = road_markings.PARKING_M.get(str(p.get("sign")), road_markings.LINE_M)
+            for x in p.get("lines", []):
+                whole = LineString(self.local(np.asarray(x["line"], dtype=np.float64)))
+                decks = self._painted_on(whole, "") if p.get("source") == "orthophoto" else []
+                cut = whole.intersection(self.inside)
+                for g in getattr(cut, "geoms", [cut]):
+                    if g.geom_type != "LineString" or g.length < road_markings.MIN_RUN_M:
+                        continue
+                    centre = self._lay(self._drape(np.asarray(g.coords))[:, :2], decks)
+                    runs = [centre] if "dashes" not in x else \
+                        road_markings.dash_runs_at(centre, x["dashes"], whole.project(Point(g.coords[0])))
+                    for run in runs:
+                        add("marking_parking", run, width)
         for c in data.get("crossings", []):
             for ring in c.get("stripes", []):
                 pts = self.local(np.asarray(ring, dtype=np.float64))
@@ -1467,6 +1481,7 @@ OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks":
                "buildings": "0.92 0.91 0.88", "buildings_estimated": "0.94 0.84 0.69", "landmarks": "0.86 0.74 0.55", "plot_buildings": "0.95 0.86 0.78", "plot": "0.85 0.20 0.20",
                "marking_continuous": "0.93 0.93 0.90", "marking_dashed": "0.93 0.93 0.90",
                "marking_stop_line": "0.93 0.93 0.90", "marking_crossing": "0.95 0.95 0.93", "marking_symbol": "0.93 0.93 0.90",
+               "marking_parking": "0.93 0.93 0.90",
                "parcels": "0.45 0.45 0.45", "study_area": "0.45 0.45 0.45",
                "project": "0.90 0.55 0.30", "assets": "0.55 0.60 0.52"}
 

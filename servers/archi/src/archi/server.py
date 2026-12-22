@@ -581,8 +581,8 @@ async def fetch_site_data(
     land use (GUGiK land register), green areas and water (OpenStreetMap), high, medium and low greenery
     (BDOT10k), trees with their height and crown (GUGiK 3D tree models, laser-scanned), and zoning: local plans
     and the general plan (GUGiK services). Optional layers, only when listed: orthophoto (GUGiK's photo, a
-    texture for the CAD export), lanes (lane lines and zebra crossings from OpenStreetMap lane tags, corrected
-    by the orthophoto where it is fine enough) and surface (GUGiK's surface model, for landmarks); roofs=lod2
+    texture for the CAD export), lanes (lane lines, zebra crossings and parking bays from OpenStreetMap,
+    corrected by the orthophoto where it is fine enough) and surface (GUGiK's surface model, for landmarks); roofs=lod2
     adds LoD2 roof shapes. The only Archi tool that goes online. Give exactly one of parcel_id, address, point or bbox. Returns the model size and tile
     count at 1:200, 1:500 and 1:1000, scale_fit (the largest scale on one tile), and the plans and zone limits
     on the plot."""

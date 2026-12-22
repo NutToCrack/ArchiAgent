@@ -70,7 +70,8 @@ SOURCES = {
     "orthophoto": {"source": "GUGiK orthophoto (WMS): the newest photo of 10 cm or finer over the area, or the newest of "
                              "any pixel size where the last years have none that fine", "url": ORTHO_WMS,
                    "licence": "Free for any use (Polish open geodata)"},
-    "lanes_orthophoto": {"source": "Lane lines and zebra crossings detected on the GUGiK orthophoto, where it is fine enough "
+    "lanes_orthophoto": {"source": "Lane lines, zebra crossings and parking bays detected on the GUGiK orthophoto, "
+                                   "where it is fine enough "
                                    "(finer than 10 cm for lines, 25 cm for crossings)",
                          "url": ORTHO_WMS, "licence": "Free for any use (Polish open geodata)"},
     "lanes_check": {"source": "County base maps 1:500 (BDOT500) through GUGiK's national view service, asked only whether "
@@ -78,8 +79,8 @@ SOURCES = {
                               "GUGiK's orthophotos of other years",
                     "url": BDOT500_WMS, "licence": "View services, free of charge and without access limits; the base "
                                                    "map's own vector data is sold by the counties and is not used"},
-    "lanes": {"source": "OpenStreetMap lane tags and crossings (Overpass API); lines are calculated from them and "
-                        "marked guessed",
+    "lanes": {"source": "OpenStreetMap lane tags, crossings, car parks and parking bays (Overpass API); what is drawn "
+                        "from them alone is marked guessed",
               "url": "https://overpass-api.de", "licence": "(c) OpenStreetMap contributors, ODbL"},
     "surface": {"source": "GUGiK NMPT, the surface model (WCS), PL-KRON86-NH heights: the top of buildings and "
                           "everything else, on a 0.5 m grid in cities and 1 m elsewhere; used to rebuild landmarks",

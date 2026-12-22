@@ -472,10 +472,11 @@ def _member_crossings(found: list[dict[str, Any]], s0: float, s1: float, length:
 
 
 def detect(path: Any, info: dict[str, Any], roads: list[dict[str, Any]], buildings: list[dict[str, Any]],
-           land: dict[str, Any] | None = None) -> dict[str, Any]:
+           land: dict[str, Any] | None = None, mapped: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """What the photo shows of every carriageway: {"mode", "roads": {id: {"coverage", "lines", "crossings"}}}.
     The photo is read along whole streets (chains) and the result handed back to each way of them. `land` is
-    the job's street land and greenery (street_land.json and greenery.json merged), for the road surface."""
+    the job's street land and greenery (street_land.json and greenery.json merged), for the road surface; `mapped`
+    the car parks and bays OpenStreetMap has (parking.areas_of)."""
     pixel = float(info.get("pixel_m") or 1.0)
     mode = "all" if pixel <= PIXEL_ALL_M else "bars" if pixel <= PIXEL_BARS_M else "none"
     report: dict[str, Any] = {"mode": mode, "pixel_m": pixel, "year": info.get("year"), "roads": {}}
@@ -483,10 +484,11 @@ def detect(path: Any, info: dict[str, Any], roads: list[dict[str, Any]], buildin
         return report
     photo = Photo(path, info)
     if mode == "all":  # the lane lines come from the paint's own course (lane_trace); the frame reads the bars
-        from . import lane_trace
+        from . import lane_trace, parking
 
         read = lane_trace.read_paint(photo, roads, buildings, land)
-        traced = read["lines"]
+        report["parking"] = parking.read(photo, roads, buildings, mapped or [], land)
+        traced = parking.clear(read["lines"], report["parking"])  # the side of a bay is no lane line
         lane_trace.attach(traced, roads)
         report["traced"] = traced
         report["arrows"] = read["arrows"]

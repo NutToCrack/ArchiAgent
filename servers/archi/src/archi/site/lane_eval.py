@@ -388,8 +388,8 @@ def _paint_pixels(photo: LD.Photo, street: dict[str, Any], frame: dict[str, np.n
             "xy": xy, "s": s, "d": d, "half": half}
 
 
-def _marking_shapes(lines: LineSet, crossings: LineSet, roads_by_id: dict[str, dict[str, Any]], buffer: float
-                    ) -> list[Any]:
+def _marking_shapes(lines: LineSet, crossings: LineSet, roads_by_id: dict[str, dict[str, Any]], buffer: float,
+                    parking: LineSet = ()) -> list[Any]:
     """Every drawn marking as the area it covers, widened by the buffer: lines as ribbons, zebras as stripes."""
     shapes = []
     for e in lines:
@@ -402,11 +402,15 @@ def _marking_shapes(lines: LineSet, crossings: LineSet, roads_by_id: dict[str, d
         u = _stripes_union(c)
         if not u.is_empty:
             shapes.append(u.buffer(buffer))
+    for p in parking:
+        half = markings.PARKING_M.get(p.get("sign"), markings.LINE_M) / 2
+        shapes += [LineString(x["line"]).buffer(half + buffer, cap_style="flat") for x in p.get("lines", [])]
     return shapes
 
 
 def paint_check(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[str, Any]],
-                lines: LineSet, crossings: LineSet, land: dict[str, Any] | None = None) -> dict[str, Any]:
+                lines: LineSet, crossings: LineSet, land: dict[str, Any] | None = None, parking: LineSet = ()
+                ) -> dict[str, Any]:
     """The drawn markings against the paint the photo reader sees, street by street, with no ground truth.
 
     For every lane line and stop line, sampled every GEO_STEP_M: is there paint within CORRIDOR_M across the
@@ -423,7 +427,7 @@ def paint_check(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[di
         h = float(b["top_h"]) - float(b["base_h"])
         if h >= LD.LEAN_MIN_HEIGHT_M and len(b["footprint"]) >= 3:
             tall.append(Polygon(b["footprint"]).buffer(min(LD.LEAN * h, LD.LEAN_MAX_M)))
-    shapes = _marking_shapes(lines, crossings, roads_by_id, EXPLAINED_M)
+    shapes = _marking_shapes(lines, crossings, roads_by_id, EXPLAINED_M, parking)
     marking_tree = shapely.STRtree(shapes) if shapes else None
     mask = lane_trace.paint_mask(photo, roads, buildings, land)[:2]
 

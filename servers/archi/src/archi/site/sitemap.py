@@ -639,6 +639,10 @@ def plan_page(d: SiteData, sheet: Sheet, style: Style = PLAN
             c.stroke([x["line"] for x in lines if x.get("type") == "continuous"], LANE_WHITE, lw["lanes"])
             c.stroke([x["line"] for x in lines if x.get("type") != "continuous"], LANE_WHITE, lw["lanes"],
                      dash_mm=(1.2, 2.4))
+            bays = [x for p in d.lanes.get("parking", []) for x in p.get("lines", [])]
+            c.stroke([x["line"] for x in bays if "dashes" not in x], LANE_WHITE, lw["lanes"])
+            c.stroke([x["line"] for x in bays if "dashes" in x and not x["guessed"]], LANE_WHITE, lw["lanes"],
+                     dash_mm=(500 / sheet.scale, 500 / sheet.scale))
             for cr in d.lanes.get("crossings", []):
                 for stripe in cr.get("stripes", []):
                     c.fill([stripe], LANE_WHITE)

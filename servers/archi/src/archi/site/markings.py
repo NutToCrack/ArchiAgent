@@ -12,9 +12,9 @@ Widths and patterns follow the Polish marking standard (Załącznik 2 to the reg
 for road signs and signals, Dz.U. 2019 poz. 2311), in SIGNS: a broken line P-1a is 4 m of paint and 8 m bare,
 P-1b 2 and 4, P-1c 2 and 2 at 0.24 m wide, the guide lines P-1d and P-1e 1 and 1; P-2a and P-2b are continuous
 at 0.12 and 0.24 m; the edge lines P-7a to P-7d the same at the carriageway's edge; P-4 is two P-2a lines 0.12 m
-apart. P-12 stop line: 0.50 m. P-10 zebra crossing: the bar's own width, as drawn in lanes.json (0.50 m). A line
-with no sign (one calculated from the tags) is P-1b or P-2a, widened to 0.24 m on a motorway, an expressway or a
-trunk road.
+apart. P-12 stop line: 0.50 m. P-10 zebra crossing: the bar's own width, as drawn in lanes.json (0.50 m). The lines
+of parking bays (P-18, P-20) are 0.12 m, the dashed edge of a parking strip (P-19) 0.24 m. A line with no sign (one
+calculated from the tags) is P-1b or P-2a, widened to 0.24 m on a motorway, an expressway or a trunk road.
 
 A broken line is cut into real dashes. A line traced from the orthophoto carries the dashes the photo saw
 (`dashes`, along the line) and is cut there; a calculated line is cut to its sign's pattern, matching the
@@ -32,7 +32,8 @@ import numpy as np
 import shapely
 
 # The layers markings go on, widest paint last so a stop line wins where it meets a lane line.
-KINDS = ("marking_continuous", "marking_dashed", "marking_stop_line", "marking_crossing", "marking_symbol")
+KINDS = ("marking_parking", "marking_continuous", "marking_dashed", "marking_stop_line", "marking_crossing",
+         "marking_symbol")
 
 LINE_M = 0.12           # P-1, P-2 on an ordinary road
 WIDE_LINE_M = 0.24      # P-1, P-2 where traffic is fast
@@ -48,10 +49,11 @@ SIGNS = {"P-1a": (4.0, 8.0, 0.12), "P-1b": (2.0, 4.0, 0.12), "P-1c": (2.0, 2.0, 
          "P-4": (None, None, 0.12), "P-6": (4.0, 2.0, 0.12),
          "P-7a": (1.0, 1.0, 0.24), "P-7b": (None, None, 0.24), "P-7c": (1.0, 1.0, 0.12), "P-7d": (None, None, 0.12)}
 EDGE_SIGNS = ("P-7a", "P-7b", "P-7c", "P-7d")
+PARKING_M = {"P-18": 0.12, "P-19": 0.24}  # the paint's width around parking bays, and at the edge of a parking strip
 
 NAMES = {"marking_continuous": "Continuous lane lines", "marking_dashed": "Broken lane lines",
          "marking_stop_line": "Stop lines", "marking_crossing": "Zebra crossings",
-         "marking_symbol": "Arrows and symbols"}
+         "marking_symbol": "Arrows and symbols", "marking_parking": "Parking bays"}
 
 
 def kind_of(entry: dict[str, Any]) -> str:

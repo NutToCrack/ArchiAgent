@@ -63,7 +63,7 @@ def check(args) -> int:
         if (gis / name).is_file():
             land.update(_read(gis, name))
     out = lane_eval.paint_check(photo, _roads(gis), _buildings(gis), lanes.get("lines", []),
-                                lanes.get("crossings", []), land)
+                                lanes.get("crossings", []), land, lanes.get("parking", []))
     print(f"{job.name}: {out['streets_read']} streets read, pixel {info.get('pixel_m')} m, photo {info.get('year')}")
     print(f"{'marking':12s} {'lines':>5s} {'samples':>7s} {'under paint':>11s} {'paint near':>10s} "
           f"{'off median':>10s} {'off p95':>8s}")
