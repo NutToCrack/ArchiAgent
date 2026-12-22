@@ -544,9 +544,9 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
                 "and, after detect_lanes, from the orthophoto. Edit freely: an entry with \"edited\": true is kept "
                 "by a new fetch and used by every rebuild. What looked like a line on the photo and was not believed "
                 "is under orthophoto.checked.left_out, with the reason: \"survey\" (on a kerb or off the carriageway "
-                "in the county's base map) or \"edge\" (the edge of a vehicle, a roof or a kerb by its looks, and no "
-                "paint on the photos of other years either). To put one back, move its entry to \"lines\" and add "
-                "\"edited\": true.",
+                "in the county's base map) or \"edge\" (by its looks the edge of a vehicle, a roof or a kerb, or the "
+                "arm of a mast over the lanes, and no paint on the photos of other years either). To put one back, "
+                "move its entry to \"lines\" and add \"edited\": true.",
         "ways": ways, "lines": lines, "crossings": crossings,
         **({"orthophoto": seen} if seen else {})}, indent=1, ensure_ascii=False), encoding="utf-8")
     if dated is None:

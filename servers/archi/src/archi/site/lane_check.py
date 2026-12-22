@@ -6,12 +6,17 @@ a signal mast: all of them bright, straight and beside asphalt. Two other source
 - the survey: the county's 1:500 base map (BDOT500) has the outline of every carriageway, and a line on the kerb or
   beyond it is no lane line. The map is only asked: the areas between its outlines that a traced line runs through
   are named by one question each, and neither the drawing nor the answers are kept. A third of the counties draw
-  the map but answer no questions; there a line that runs along a drawn outline is taken for the kerb it is;
+  the map but answer no questions; there a line that runs along a drawn outline is taken for the kerb it is, unless
+  it has the look of the paint on the rest of the photo: an edge line runs beside the kerb, closer to it than the map
+  and the photo agree;
 - the photos of other years, about a stroke that looks like an edge: paint has the same ground on both sides, a roof,
   a vehicle and a kerb have not. Where a car stood beside a line, or a tree's shade ended on it, another year shows
-  it as paint; an edge is one in all of them, or gone. A stroke that does look like paint needs no other photo, and
-  would not always have it: streets are rebuilt and painted anew, and in many a photo one lies in the shade of its
-  houses or behind their roofs.
+  it as paint; an edge is one in all of them, or gone. They are also asked about a stroke that runs steeply over the
+  lane lines, as the arm of a signal mast does: it hangs above the road, so a photo taken from elsewhere shows it
+  elsewhere. A stroke that does look like paint needs no other photo, and would not always have it: streets are
+  rebuilt and painted anew, and in many a photo one lies in the shade of its houses or behind their roofs. Nor does
+  one with the very brightness, colour and width of the photo's paint: on pale concrete that is hardly brighter than
+  its ground, and between two tracks of worn asphalt the ground is not the same.
 
 A line is judged by its bits (a dash, or BIT_M of a continuous line), and the bits of a line vote along it, so that
 one dash with a car beside it does not cut it in two. The survey is not believed where the streets
@@ -27,7 +32,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import shapely
@@ -52,6 +57,22 @@ PEAK_M = 0.2  # PEAK_M of the traced one
 PROFILE_M = 0.05
 SAME_GROUND = 0.3  # it is the same on both sides when they differ by no more than this share of the stroke's height
 STANDS_OUT = 0.15  # above the darker one, and paint when it is brighter than the brighter one by this share of that
+LIKE_V = 0.93  # a stroke is like the paint of its photo from this share of the brightness that has,
+LIKE_TINT = 10  # where red less blue is no further than this from what it is there, and no wider than an edge line of
+LIKE_M = 0.3  # 0.24 m gets in a photo: a kerb of pale concrete is as bright and as grey, and broader
+NEAR_TINT = 5  # one of a colour this near is paint with less: on the same ground when it is brighter by FAINT, and,
+FAINT = 0.08  # where the survey tells the kerbs, on ground that differs by up to UNEVEN of its height, when it stands
+UNEVEN = 0.45  # out as paint does; but only in a line with this much paint: the ridges of a pale roof, the bar of a
+DOUBT_M = 6.0  # gate and the letters on a bus lane are shorter
+
+OVER_M = 2.0  # a stroke at least this long lies over another line when it crosses it OVER_END_M or more from its own
+OVER_END_M = 0.4  # ends and OVER_PAST_M from the other line's, at no less than OVER_DEG,
+OVER_PAST_M = 1.0
+OVER_DEG = 40.0
+OVER_NEAR_M = 10.0  # and across the lanes when less of the paint this close by runs its way, within OVER_SAME_DEG, than
+OVER_SAME_DEG = 15.0  # the other line's. The nearest street that close counts as so much paint running along it, but
+OVER_STREET_M = 10.0  # not a service road: in a car park lines run along those and across them.
+OVER_YEARS = 2  # Such a stroke stays where this many other years show it as paint
 
 SURVEY_PIXEL_M = 0.1
 SURVEY_BLOCK_M = 100.0  # the base map is read in blocks this wide, with SURVEY_MARGIN_M more on every side
@@ -82,6 +103,16 @@ EVEN_MAX_M = 5.0
 
 Bits = list[dict[str, Any]]
 Box = tuple[float, float, float, float]
+
+
+class Look(NamedTuple):
+    """What a photo shows of the bits, each array with an entry a bit: on_even_ground."""
+
+    even: np.ndarray  # does it look like paint by itself: brighter than the ground beside it, the same on both sides?
+    apart: np.ndarray  # how far the ground differs between the sides, as a share of the bit's height above the darker
+    above: np.ndarray  # how much brighter the bit is than the brighter side, as a share of that
+    colour: np.ndarray  # its own colour, where it is brightest
+    width: np.ndarray  # m, to where it is nearer to the ground than to its brightest
 
 
 def bits_of(lines: list[dict[str, Any]]) -> Bits:
@@ -116,27 +147,90 @@ def regular(lines: list[dict[str, Any]], bits: Bits) -> np.ndarray:
     return np.array([any(a <= b["a"] and b["b"] <= z for a, z in rows[b["line"]]) for b in bits], dtype=bool)
 
 
-def on_even_ground(bits: Bits, rgb: np.ndarray, bbox: Box) -> np.ndarray:
-    """The bits that look like paint in a photo: brighter than the ground beside them, and that the same on both
-    sides. The edge of a roof, of a vehicle or of a kerb has something else on either side. The sides are compared by
-    each quartile along the bit, the closest counts: beside a hatched area's border the ground shows only between the
-    stripes."""
+def on_even_ground(bits: Bits, rgb: np.ndarray, bbox: Box) -> Look:
+    """How the bits look in a photo. The edge of a roof, of a vehicle or of a kerb has something else on either side,
+    paint the same ground. The sides are compared by each quartile along the bit, the closest counts: beside a hatched
+    area's border, or beside the dashes of a double line, the ground shows only between the stripes."""
     off = np.arange(-PEAK_M - GROUND_M[1], PEAK_M + GROUND_M[1] + 1e-6, PROFILE_M)
     middle = np.flatnonzero(np.abs(off) <= PEAK_M + 1e-6)
-    out = np.zeros(len(bits), dtype=bool)
+    even, colour = np.zeros(len(bits), dtype=bool), np.zeros((len(bits), 3))
+    apart, above, width = np.zeros((3, len(bits)))
     for k, b in enumerate(bits):
         course = np.gradient(b["pts"], axis=0)
         course /= np.maximum(np.linalg.norm(course, axis=1), 1e-9)[:, None]
         at = b["pts"][:, None] + off[None, :, None] * np.column_stack([-course[:, 1], course[:, 0]])[:, None]
-        across = np.percentile(rgb[_cells(at, bbox, rgb.shape)].mean(axis=2), (25, 50, 75), axis=0)
+        seen = rgb[_cells(at, bbox, rgb.shape)]
+        across = np.percentile(seen.mean(axis=2), (25, 50, 75), axis=0)
         value = across[1]
         top = middle[np.argmax(value[middle])]
+        colour[k] = np.median(seen[:, top], axis=0)
         far = off - off[top]
         beside = (np.abs(far) >= GROUND_M[0] - 1e-6) & (np.abs(far) <= GROUND_M[1] + 1e-6)
         left, right = np.median(across[:, beside & (far < 0)], axis=1), np.median(across[:, beside & (far > 0)], axis=1)
         dark, light = sorted((left[1], right[1]))
-        out[k] = (np.abs(left - right).min() <= SAME_GROUND * (value[top] - dark)
-                  and value[top] - light >= STANDS_OUT * light)
+        even[k] = (np.abs(left - right).min() <= SAME_GROUND * (value[top] - dark)
+                   and value[top] - light >= STANDS_OUT * light)
+        low, high = np.minimum(left, right), np.maximum(left, right)
+        differ = np.where(value[top] > low, (high - low) / np.maximum(value[top] - low, 1.0), np.inf)
+        q = int(np.argmin(differ))
+        apart[k], above[k] = differ[q], (value[top] - high[q]) / max(high[q], 1.0)
+        dim = np.flatnonzero(value < (value[top] + light) / 2)
+        width[k] = PROFILE_M * (dim[dim > top].min(initial=len(off)) - dim[dim < top].max(initial=-1) - 1)
+    return Look(even, apart, above, colour, width)
+
+
+def like_the_paint(look: Look, sure: np.ndarray, tints: float) -> np.ndarray:
+    """The bits as narrow as a line, as bright as the paint of their photo and within `tints` of its colour, which is
+    that of the bits that are `sure`ly paint. A kerb is broader, duller or yellower, a barrier bluer."""
+    if not sure.any():
+        return sure
+    value, tint = look.colour.mean(axis=1), look.colour[:, 0] - look.colour[:, 2]
+    return ((look.width <= LIKE_M + 1e-6) & (value >= LIKE_V * np.median(value[sure]))
+            & (np.abs(tint - np.median(tint[sure])) <= tints))
+
+
+def in_doubt(lines: list[dict[str, Any]], bits: Bits, look: Look, surveyed: bool) -> np.ndarray:
+    """The bits whose ground speaks neither for paint nor against it: hardly darker than they are, or, where the town
+    is `surveyed`, darker on one side than on the other. Elsewhere that is what the edge of a pavement looks like."""
+    enough = np.array([lines[b["line"]]["painted_m"] >= DOUBT_M for b in bits])
+    faint = (look.apart <= SAME_GROUND) & (look.above >= FAINT)
+    return enough & (faint | (surveyed & (look.apart <= UNEVEN) & (look.above >= STANDS_OUT)))
+
+
+def _course(g: LineString, s: float) -> np.ndarray:
+    """The direction of a line at a place along it."""
+    p = shapely.get_coordinates(shapely.line_interpolate_point(g, [max(s - 1.0, 0.0), s + 1.0]))
+    return (p[1] - p[0]) / max(float(np.linalg.norm(p[1] - p[0])), 1e-9)
+
+
+def across(lines: list[dict[str, Any]], bits: Bits, sure: np.ndarray, roads: list[dict[str, Any]]) -> np.ndarray:
+    """The bits that lie across the lanes: those within VOTE_M of a place where a stroke of their line goes steeply over
+    another line and more of the paint around, of the bits that are `sure`ly paint, runs the other line's way. Lane
+    lines run side by side and along their street; what lies over them is the arm of a signal mast or a rail, or, in a
+    car park, the line between two rows of bays."""
+    g = [LineString(x["line"]) for x in lines]
+    streets = [q for q, service in _centre_lines(roads) if not service]
+    of, m, mid = np.array([b["line"] for b in bits]), np.array([b["m"] for b in bits]), _middles(bits)
+    along = np.array([(b["a"] + b["b"]) / 2 for b in bits])
+    way = np.array([_course(g[k], s) for k, s in zip(of, along)])
+    out = np.zeros(len(bits), dtype=bool)
+    for i, j in shapely.STRtree(g).query(g, predicate="crosses").T.tolist():
+        strokes = [(a + OVER_END_M, b - OVER_END_M) for a, b in lines[i]["dashes"] if b - a >= OVER_M]
+        for p in shapely.get_parts(shapely.intersection(g[i], g[j])):
+            s, t = g[i].project(p), g[j].project(p)
+            own, other = _course(g[i], s), _course(g[j], t)
+            if (abs(own @ other) > np.cos(np.radians(OVER_DEG)) or not any(a <= s <= b for a, b in strokes)
+                    or not OVER_PAST_M <= t <= g[j].length - OVER_PAST_M):
+                continue
+            near = sure & (of != i) & (of != j) & (np.linalg.norm(mid - (p.x, p.y), axis=1) <= OVER_NEAR_M)
+            ways, metres = way[near], m[near]
+            street = min(streets, key=p.distance, default=None)
+            if street is not None and street.distance(p) <= OVER_NEAR_M:
+                ways = np.vstack([ways, _course(street, street.project(p))])
+                metres = np.append(metres, OVER_STREET_M)
+            same = [metres[np.abs(ways @ c) >= np.cos(np.radians(OVER_SAME_DEG))].sum() for c in (own, other)]
+            if same[0] < same[1]:
+                out |= (of == i) & (np.abs(along - s) <= VOTE_M)
     return out
 
 
@@ -180,17 +274,23 @@ def _squares(bits: Bits, of: np.ndarray, side: float) -> dict[tuple[float, float
     return out
 
 
+def _centre_lines(roads: list[dict[str, Any]]) -> list[tuple[LineString, bool]]:
+    """The centre line of every carriageway, and whether it is a service road's."""
+    return [(LineString(np.asarray(r["line"], dtype=np.float64)[:, :2]), r.get("kind") == "service")
+            for r in roads if r.get("level") == "road" and len(r.get("line", [])) >= 2]
+
+
 def _streets(bits: Bits, roads: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray]:
     """For each bit the nearest point of a carriageway's centre line (NaN without any), and whether that is a service
     road's."""
-    cand = [r for r in roads if r.get("level") == "road" and len(r.get("line", [])) >= 2]
-    if not cand:
+    lines = _centre_lines(roads)
+    if not lines:
         return np.full((len(bits), 2), np.nan), np.zeros(len(bits), dtype=bool)
     mid = shapely.points(_middles(bits))
-    geoms = np.array([LineString(np.asarray(r["line"], dtype=np.float64)[:, :2]) for r in cand])
+    geoms = np.array([g for g, _ in lines])
     k = shapely.STRtree(geoms).nearest(mid)
     at = shapely.line_interpolate_point(geoms[k], shapely.line_locate_point(geoms[k], mid))
-    return shapely.get_coordinates(at), np.array([cand[q].get("kind") == "service" for q in k])
+    return shapely.get_coordinates(at), np.array([lines[q][1] for q in k])
 
 
 class _Asker:
@@ -263,6 +363,8 @@ def _read_block(corner: tuple[float, float], bits: Bits, street: np.ndarray, ser
     bbox = (e0, n0, e0 + side, n0 + side)
     on, known = np.ones(len(bits), dtype=bool), np.zeros(len(bits), dtype=bool)
     ink = ask(services.survey_outlines, bbox, SURVEY_PIXEL_M)
+    if ink is not None and not ink.any():  # no map here, or a county's server too busy to draw it: once more
+        ink = ask(services.survey_outlines, bbox, SURVEY_PIXEL_M)
     if ink is None:
         return on, known, on, None
     area, core = _areas(ink)
@@ -290,7 +392,7 @@ def _read_block(corner: tuple[float, float], bits: Bits, street: np.ndarray, ser
     return on, known, clear, "areas" if any(names.values()) else "outlines"
 
 
-def on_carriageway(lines: list[dict[str, Any]], bits: Bits, roads: list[dict[str, Any]], deadline: Deadline
+def on_carriageway(lines: list[dict[str, Any]], bits: Bits, roads: list[dict[str, Any]], look: Look, deadline: Deadline
                    ) -> tuple[np.ndarray, str | None]:
     """(good, how): for each bit, does the survey let it pass, and what it was judged by: the "areas" the base map
     names, its "outlines" alone where it names none, or None where it has nothing to say."""
@@ -308,8 +410,9 @@ def on_carriageway(lines: list[dict[str, Any]], bits: Bits, roads: list[dict[str
             has.add(how)
     row = regular(lines, bits)
     if "areas" not in has and "outlines" in has:
-        # a broken line may follow the outline of a paved bay, but nothing drawn on the map has its rhythm
-        return vote(bits, clear) | row, "outlines"
+        # an outline may be that of a paved bay with a broken line along it, whose rhythm nothing drawn has, or of
+        # the kerb an edge line runs beside
+        return vote(bits, clear | (look.even & like_the_paint(look, look.even & clear, LIKE_TINT))) | row, "outlines"
     if not known.any():
         return everything, None
     known &= on | ~row  # a regular row of dashes beside the survey's carriageway: the street is not as it was surveyed
@@ -328,32 +431,31 @@ def _read_tile(bits: Bits, corner: tuple[float, float], year: int, pixel: float)
     unseen = lane_trace.value_of(rgb)[1]
     unseen |= ndimage.binary_opening((rgb >= BLANK_V).all(axis=2), iterations=max(1, int(round(BLANK_M / pixel))))
     shown = np.array([unseen[_cells(b["pts"], bbox, unseen.shape)].mean() < HIDDEN_SHARE for b in bits])
-    return shown & on_even_ground(bits, rgb, bbox), shown
+    return shown & on_even_ground(bits, rgb, bbox).even, shown
 
 
-def in_other_years(bits: Bits, info: dict[str, Any], of: np.ndarray, deadline: Deadline
+def in_other_years(bits: Bits, info: dict[str, Any], need: np.ndarray, deadline: Deadline
                    ) -> tuple[np.ndarray, list[int]]:
-    """(good, years): for each bit, do the photos of the other years let it pass, and which years were read. Only the
-    bits `of` are asked about, and a year only about those that no newer one shows as paint."""
+    """(good, years): for each bit, do the photos of the other years let it pass, and which years were read. It has to
+    be paint in `need` of them, and a year is asked only about the bits that the newer ones left in need."""
     ask = _Asker(deadline)
     sheets = None
     if info.get("year"):
         sheets = ask(services.orthophoto_years, tuple(info["bbox"]), int(info["year"]), YEARS, YEARS_BACK, deadline)
     if not sheets or len(sheets) < YEARS_MIN:
         return np.ones(len(bits), dtype=bool), []
-    paint = ~of
-    shown = np.zeros(len(bits), dtype=int)
+    painted, shown = np.zeros((2, len(bits)), dtype=int)
     with ThreadPoolExecutor(YEAR_WORKERS) as pool:
         for sheet in sheets:
             jobs = {pool.submit(ask, _read_tile, [bits[k] for k in ks], corner, sheet["year"], sheet["pixel_m"]): ks
-                    for corner, ks in _squares(bits, ~paint, TILE_M).items()}
+                    for corner, ks in _squares(bits, painted < need, TILE_M).items()}
             for job, ks in jobs.items():
                 deadline.check()
                 answer = job.result()
                 if answer is not None:
-                    paint[ks] |= answer[0]
+                    painted[ks] += answer[0]
                     shown[ks] += answer[1]
-    return paint | (shown < YEARS_MIN), [s["year"] for s in sheets]
+    return (painted >= need) | (shown < YEARS_MIN), [s["year"] for s in sheets]
 
 
 # ------------------------------------------------------------------------------------------------ both
@@ -416,11 +518,16 @@ def check(path: Any, info: dict[str, Any], lines: list[dict[str, Any]], roads: l
     bits = bits_of(lines)
     if not bits:
         return {"lines": lines, "left_out": [], "survey": None, "years": None}
-    surveyed, how = on_carriageway(lines, bits, roads, deadline)
-    paint = regular(lines, bits) | on_even_ground(bits, Photo(path, info).rgb, tuple(info["bbox"]))
+    look = on_even_ground(bits, Photo(path, info).rgb, tuple(info["bbox"]))
+    surveyed, how = on_carriageway(lines, bits, roads, look, deadline)
+    row = regular(lines, bits)
+    sure = surveyed & (row | look.even)
+    over = across(lines, bits, sure, roads) & ~row
+    known = in_doubt(lines, bits, look, how is not None) & like_the_paint(look, sure, NEAR_TINT)
+    paint = row | ((look.even | known) & ~over)
     years: list[int] | None = None
     if (surveyed & ~paint).any():
-        elsewhen, years = in_other_years(bits, info, surveyed & ~paint, deadline)
+        elsewhen, years = in_other_years(bits, info, (surveyed & ~paint) * np.where(over, OVER_YEARS, 1), deadline)
         paint |= elsewhen
     paint = vote(bits, paint)
     why = ["survey" if not s else "edge" if not p else "" for s, p in zip(surveyed.tolist(), paint.tolist())]

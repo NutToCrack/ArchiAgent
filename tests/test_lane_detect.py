@@ -505,7 +505,9 @@ def test_fetch_leaves_out_what_the_check_rejects_and_says_so(tmp_path, monkeypat
     assert before["orthophoto"]["checked"] == {"left_out": [], "survey": None, "years": None}
     assert "lanes_check" not in sources and not any("could not be checked" in w for w in warnings)
     with monkeypatch.context() as m:  # were they edges by their looks, somebody should have been asked
-        m.setattr(lane_check, "on_even_ground", lambda bits, rgb, bbox: np.zeros(len(bits), dtype=bool))
+        m.setattr(lane_check, "on_even_ground", lambda bits, rgb, bbox: lane_check.Look(
+            even=np.zeros(len(bits), dtype=bool), apart=np.ones(len(bits)), above=np.zeros(len(bits)),
+            colour=np.zeros((len(bits), 3)), width=np.zeros(len(bits))))
         m.setattr(lane_check, "regular", lambda lines, bits: np.zeros(len(bits), dtype=bool))
         doubted, sources, warnings = fetch()
     assert doubted["orthophoto"]["checked"] == {"left_out": [], "survey": None, "years": []}

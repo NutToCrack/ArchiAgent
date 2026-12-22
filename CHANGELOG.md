@@ -192,14 +192,25 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   goes when at least two photos of other years show the place and none of them shows it as paint. A regular row
   of dashes stays, and a line is cut where its paint ends. What was left out is listed in `lanes.json` under
   `orthophoto.checked.left_out` with the reason (`survey` or `edge`), and the user is told how much it is. On
-  the three labelled sites the check takes out 641 of the 744 m that are no lane line and none of the 94 m
-  labelled real; of the 2,248 m it took out in eight towns it was never tuned on, judged by eye, about 180 m
-  were real, some of them where a street was rebuilt since the base map was drawn. About one kept stroke in ten
-  is still no lane line, for one in four before (19 of 182 drawn at random in 16 towns the tracer was not made
-  on): signal masts and branches over the road, car roofs, barriers, the shafts of arrows the arrow reader
-  missed, the borders of cycle paths. Of 40 towns looked at the base map names its surfaces in 22, is only drawn
-  in 14 (there a line along a drawn outline counts as a kerb) and is missing in 4 (Poznań, Białystok, Koszalin
-  and Nowy Sącz), where only the photos are left to judge by.
+  the three labelled sites the check takes out 430 of the 511 m that are no lane line and none of the 111 m
+  labelled real. Some 9 % of the kept strokes are still no paint, for about a quarter before: of 139 drawn at
+  random in 16 towns that neither the tracer nor the check was made on, 110 are lane lines, 17 other paint
+  (parking bays, zebra stripes, the stem of an arrow) and 12 none (edges of roofs, kerbs, branches and their
+  shadows, a car, a mast). Of 44 strokes it leaves out in eight of those towns, two are lane lines. Of 40 towns
+  looked at the base map names its surfaces in 22, is only drawn in 15 and is missing in 3 (Poznań, Białystok and
+  Koszalin), where only the photos are left to judge by; since a busy county server can send an empty drawing, an
+  empty one is asked for twice.
+- **The arm of a signal mast is no lane line.** It is as bright as paint, has the same asphalt on both sides and
+  lies on the carriageway of the base map, so the check let it pass. Now a stroke that runs steeply over another
+  line, while the paint around and the nearest street run the other line's way, must be paint in two other years
+  as well: a mast hangs above the road, so a photo taken from elsewhere shows its arm elsewhere. In 36 towns this
+  takes out 41 strokes, 267 m: 25 mast arms, the frames of solar roofs, two tram rails, a branch and three lines
+  of car parks, and no lane line.
+- **Paint on pale concrete and between worn tracks is no edge.** It is hardly brighter than its ground, or darker
+  ground lies on one side of it, and the border of a hatched area has paint on one side in every year; the check
+  took all of these for the edge of something. Now such a line stays when it has 6 m of paint or more and the
+  brightness, the colour and the width of the paint on the rest of the photo. In 36 towns that gives back 328 m:
+  253 m of lane lines and borders of hatched areas, 24 m of other paint, 21 m unclear and 30 m of no paint.
 - **Asphalt is known by the colour the road has in the photo, not by being grey.** A lane line has asphalt on
   both sides, and only colourless ground passed for asphalt; but many a photo has a cast, and over 20 towns the
   tracer knew 22 to 72 % of the carriageway for asphalt and dropped the lines on the rest. Now a pixel is held
@@ -210,6 +221,15 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   1,448), hardly at all in the cities the old rule was made on (Kraków 1,345 to 1,362, Warszawa 1,380 to 1,383).
   Of 88 added strokes drawn at random 61 are lane lines, 3 are borders of cycle paths, 22 are no line and 2 are
   unclear; some 40 m of real line went.
+- **An edge line beside a kerb stays where the base map is only drawn.** With nothing to say which side of an
+  outline is road, every line along one went as a kerb, and the painted edge lines and the short dashes beside
+  parked cars went with them: 77 m of 487 m left out, drawn at random in 16 towns and judged by eye, were real,
+  all of them in such towns. Now such a line stays when it looks like the paint of its own photo, and a kerb,
+  which is duller, broader or of another colour or has different ground on its two sides, still goes. Over the 20
+  towns it was made on that gives back 304 m, nearly all in three (Toruń 1,125 to 1,259, Rzeszów 1,616 to 1,706,
+  Gdańsk 1,984 to 2,055), and 29 of the 38 strokes that came back are real. It does less well elsewhere: 76 m in
+  five of 16 more towns, 15 of them real, 3 of a reserved bay, 24 of pale kerb and 34 that cannot be told from
+  above.
 - **The street reader takes 6 to 16 s a site, for 15 to 213 s before.** It placed every pixel of the box around
   a street along the street's line, and the box around a long street that runs aslant is mostly houses; now
   only the pixels of the strip it reads are placed. The numbers it gives are the same on 1,011 streets of 21

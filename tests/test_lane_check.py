@@ -21,6 +21,7 @@ ROAD = {"id": "osm-1", "level": "road", "kind": "secondary", "width_m": 10.0,
         "line": [[E0 - 50.0, N0], [E0 + 50.0, N0]]}
 KERB = 5.0  # the carriageway reaches this far to each side of ROAD, a pavement 3 m beyond it
 PAINT, ROOF, SEAM, SHADE, NOTHING = 235, 150, 78, 10, 255  # how bright things are on a photo; the road is about 70
+STONE, METAL = (205, 200, 190), (215, 235, 250)  # a kerb and worn paint are duller, a barrier as bright and bluer
 
 
 def _line(north, a=-30.0, b=30.0, dashes=None, **more):
@@ -30,6 +31,12 @@ def _line(north, a=-30.0, b=30.0, dashes=None, **more):
     return {"line": pts, "type": "continuous" if len(dashes) == 1 else "dashed", "length_m": b - a, "width_m": 0.12,
             "dashes": dashes, "strokes": len(dashes), "painted_m": sum(q - p for p, q in dashes),
             "gaps_m": [q[0] - p[1] for p, q in zip(dashes, dashes[1:])], "sign": "P-2a", "road": "osm-1", **more}
+
+
+def _over(east, south=-4.0, north=4.0, slant=0.0, **more):
+    """A traced line across the street, its northern end `slant` further east than its southern one."""
+    pts = [[E0 + east, N0 + south], [E0 + east + slant, N0 + north]]
+    return {**_line(0.0, 0.0, LineString(pts).length, **more), "line": pts}
 
 
 def _row(step=6.0, size=2.0, n=10):
@@ -56,13 +63,14 @@ class World:
     """Answers services._request: the base map with its outlines (`outlines`, polylines) and what it calls a point
     (`names`), and the photos of other years (`photos`, year -> the lines and boxes on it)."""
 
-    def __init__(self, folder=None, photos=None, outlines=None, names=None, survey_down=False):
+    def __init__(self, folder=None, photos=None, outlines=None, names=None, survey_down=False, blank_first=False):
         self.folder = folder
         self.photos = photos or {}
         self.outlines = outlines if outlines is not None else [
             [[E0 - 80, N0 + d], [E0 + 80, N0 + d]] for d in (-KERB - 3, -KERB, KERB, KERB + 3)]
         self.names = names or (lambda e, n: "OTKJ01" if abs(n - N0) < KERB else "OTKC01" if abs(n - N0) < KERB + 3 else "")
         self.survey_down = survey_down
+        self.blank_first = blank_first  # the first drawing of the base map comes back empty
         self.asked = []  # what the base map was asked, and the years photos were asked for
 
     def check(self, lines, shows=None, roads=(ROAD,), info=None, seconds=600):
@@ -111,7 +119,8 @@ class World:
                 continue
             g = LineString(x["line"])
             for a, b in x["dashes"]:
-                d.line([px(*g.interpolate(a).coords[0]), px(*g.interpolate(b).coords[0])], fill=(x.get("grey", PAINT),) * 3,
+                d.line([px(*g.interpolate(a).coords[0]), px(*g.interpolate(b).coords[0])],
+                       fill=x.get("colour", (x.get("grey", PAINT),) * 3),
                        width=max(1, round(x["width_m"] * w / (bbox[2] - bbox[0]))))
         return World._bytes(img, form)
 
@@ -124,6 +133,8 @@ class World:
             code = self.names((e0 + e1) / 2, (n0 + n1) / 2)
             return f"<r><Attribute name='KOD'>{code}</Attribute><Attribute name='x'>NOTKJ</Attribute></r>".encode()
         img = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+        if self.blank_first and self.asked.count("GetMap") == 1:
+            return self._bytes(img, "PNG")
         for pts in self.outlines:
             ImageDraw.Draw(img).line([((e - e0) / (e1 - e0) * w, (n1 - n) / (n1 - n0) * h) for e, n in pts],
                                      fill=(0, 0, 0, 255), width=max(1, round(0.1 * w / (e1 - e0))))
@@ -177,6 +188,13 @@ def test_a_county_without_the_map_rejects_nothing(world, county):
     assert "GetFeatureInfo" not in w.asked
 
 
+def test_an_empty_drawing_of_the_base_map_is_asked_for_again(world):
+    """The server of a county that is busy answers with an empty picture, as one without the map does."""
+    w = world(blank_first=True)
+    found = w.check([LANE, _line(KERB)])
+    assert found["survey"] == "areas" and _ids(found) == ["0"] and w.asked.count("GetMap") == 2
+
+
 def test_a_county_that_only_draws_its_map_rejects_what_runs_along_an_outline(world):
     """No question is answered: the kerb goes by its outline alone, a broken line along the edge of a paved bay stays
     for its rhythm, and what lies clear of every outline stays, on the pavement too. Outlines that cross a line and one
@@ -185,9 +203,29 @@ def test_a_county_that_only_draws_its_map_rejects_what_runs_along_an_outline(wor
     drain = [[E0 + 2.0, N0 + 2.0], [E0 + 6.0, N0 + 2.0]]
     across = [[[E0 + d, N0 - KERB], [E0 + d, N0 + KERB]] for d in range(-48, 49, 3)]
     w = world(names=lambda e, n: "", outlines=[*World().outlines, bay, drain, *across])
-    found = w.check([LANE, _line(KERB), _line(-3.1, dashes=_row()), _line(KERB + 1.5), _line(2.0)])
+    kerb, row, worn = _line(KERB, colour=STONE), _line(-3.1, dashes=_row(), colour=STONE), _line(2.0, colour=STONE)
+    found = w.check([LANE, kerb, row, _line(KERB + 1.5), worn])
     assert found["survey"] == "outlines" and "GetFeatureInfo" in w.asked
     assert _ids(found) == ["0", "2", "3", "4"] and [x["why"] for x in found["left_out"]] == ["survey"]
+
+
+def test_an_edge_line_beside_a_kerb_that_is_only_drawn_is_known_by_its_paint(world):
+    """It lies closer to the kerb than the map and the photo agree. It has the brightness and the colour of the lane
+    line, which the kerb and the barrier along the other outlines have not; a kerb of pale concrete has both and is
+    broader, and the bright rim of a pavement has not the same ground on its two sides."""
+    edge, kerb = _line(KERB - 0.1, -45.0, -5.0, width_m=0.24), _line(KERB - 0.1, 5.0, 45.0, colour=STONE)
+    pale, barrier = _line(-KERB, width_m=0.4), _line(-KERB - 3, colour=METAL)
+    rim, pavement = _edge(KERB + 3)
+    found = world(names=lambda e, n: "").check([LANE, edge, kerb, pale, barrier, rim],
+                                               [*pavement, LANE, edge, kerb, pale, barrier])
+    assert found["survey"] == "outlines" and _ids(found) == ["0", "1"]
+    assert [x["why"] for x in found["left_out"]] == ["survey"] * 4
+
+
+def test_a_photo_that_shows_no_paint_for_sure_knows_no_edge_line(world):
+    """Every line of it runs along an outline: there is nothing to tell the colour of its paint from."""
+    found = world(names=lambda e, n: "").check([_line(KERB), _line(-KERB)])
+    assert found["survey"] == "outlines" and not found["lines"]
 
 
 def test_a_surface_the_map_has_no_name_for_rejects_only_along_its_border(world):
@@ -287,6 +325,34 @@ def test_the_border_of_a_hatched_area_is_paint(world):
     assert _ids(found) == ["0"] and not found["left_out"]
 
 
+def test_a_line_with_a_broken_one_beside_it_is_paint(world):
+    """The solid half of a P-3 line: the dashes of the other, a third of a metre away, cover six tenths of one side."""
+    solid, dashes = _line(0.0), [_box(a, a + 0.9, 0.26, 0.5, PAINT) for a in np.arange(-30.0, 30.0, 1.5)]
+    found = world(photos={2023: [], 2021: []}).check([solid, _line(-3.0)], [*dashes, solid, _line(-3.0)])
+    assert _ids(found) == ["0", "1"] and not found["left_out"]
+
+
+@pytest.mark.parametrize("sides, line, surveyed, stays", [
+    ((208, 208), {}, True, True),  # paint on pale concrete, which it is hardly brighter than
+    ((208, 208), {}, False, True),  # and where the county has no base map
+    ((208, 208), {"colour": (242, 234, 229)}, True, False),  # as bright, but yellower than paint
+    ((187, 187), {"grey": 212}, True, False),  # as grey, but duller
+    ((208, 208), {"width_m": 0.4}, True, False),  # broader than a line
+    ((222, 222), {}, True, False),  # no brighter than its ground at all
+    ((208, 208), {"a": -3.0, "b": 2.0}, True, False),  # 5 m: the bar of a gate, or the ridge of a pale roof
+    ((130, 170), {}, True, True),  # between two lanes, one of them worn pale
+    ((130, 170), {}, False, False),  # what a kerb looks like, for all that is known there
+    ((90, 170), {}, True, False),  # asphalt and something else
+    ((185, 207), {}, True, False)])  # hardly brighter than one side, and not the same on the other
+def test_paint_on_ground_that_leaves_doubt_is_known_by_its_look(world, sides, line, surveyed, stays):
+    """No other year shows it. The lane line beside it lies on plain asphalt and tells what paint looks like here."""
+    x, lane = _line(0.0, **line), _line(-3.5)
+    ground = [_box(-50.0, 50.0, -1.5, 0.0, sides[0]), _box(-50.0, 50.0, 0.0, 1.5, sides[1])]
+    w = world(photos={2023: [], 2021: []}, **({} if surveyed else {"outlines": []}))
+    found = w.check([lane, x], [*ground, lane, x])
+    assert _ids(found) == (["0", "1"] if stays else ["0"])
+
+
 def test_an_edge_along_a_short_piece_does_not_cut_the_line(world):
     """A continuous line of 40 m with a car beside 4 m of it, on this photo and on the others: the paint around
     speaks."""
@@ -317,6 +383,73 @@ def test_a_regular_row_of_dashes_stays_whatever_is_beside_it(world):
     strips = [_box(-50, 50, 3.0, 4.0), _box(-50, 50, -4.0, -3.0)]
     found = world(photos={2023: [], 2021: []}).check([even, uneven], [*strips, even, uneven])
     assert _ids(found) == ["0"] and [x["id"] for x in found["left_out"]] == ["1"]
+
+
+LANES = [_line(d) for d in (-3.0, 0.0, 3.0)]
+
+
+def test_the_arm_of_a_signal_mast_is_left_out_and_the_lanes_below_it_stay(world):
+    """It looks like paint and hangs above the road: the photos of other years, taken from elsewhere, show it a metre
+    and a half away. The lanes were painted since, and nobody asks about them."""
+    arm, moved = _over(10.0), _over(11.5)
+    w = world(photos={2023: [moved], 2021: [_over(8.0)], 2019: [arm]})
+    found = w.check([LANES[0], arm, *LANES[1:]])
+    assert _ids(found) == ["0", "2", "3"] and [(x["id"], x["why"]) for x in found["left_out"]] == [("1", "edge")]
+    assert found["years"] == [2023, 2021, 2019] and w.tiles(2023) == w.tiles(2019) == 1
+
+
+@pytest.mark.parametrize("shown_in, stays, last", [
+    ((2023, 2021), True, 0), ((2023, 2019), True, 1), ((2023,), False, 1)])
+def test_a_line_over_others_stays_where_two_other_years_show_it(world, shown_in, stays, last):
+    """The line between two rows of bays in a car park runs over all the lines between the bays."""
+    middle, bays = _line(0.0, -24.0, 0.0), [_over(d) for d in (-21.0, -18.0, -15.0, -12.0, -9.0, -6.0, -3.0)]
+    w = world(photos={y: [middle] if y in shown_in else [] for y in (2023, 2021, 2019)})
+    assert _ids(w.check([middle, *bays])) == [str(k) for k in range(0 if stays else 1, 8)]
+    assert w.tiles(2019) == last  # not asked once two years have shown it
+
+
+@pytest.mark.parametrize("line", [
+    _over(-10.0, slant=20.0),  # a lane that crosses the others at a flat angle
+    _over(10.0, dashes=[[0.0, 1.5], [3.2, 4.8], [6.5, 8.0]]),  # the guide line of a turning lane: a dash on a lane line
+    _over(10.0, -2.7, 0.3, dashes=[[0.0, 3.0]]),  # one that ends on a lane line
+    _over(29.4),  # and one at the lane lines' ends
+    _over(10.0, -8.0, 8.0, dashes=[[0.0, 2.0], [3.5, 5.5], [7.0, 9.0], [10.5, 12.5], [14.0, 16.0]]),  # a regular row
+])
+def test_not_every_line_that_crosses_another_lies_across_the_lanes(world, line):
+    w = world(photos={2023: [], 2021: []})
+    assert _ids(w.check([*LANES, line])) == ["0", "1", "2", "3"] and not {2023, 2021} & set(w.asked)
+
+
+def test_the_lanes_are_told_by_the_paint_close_by(world):
+    """One line and another over it where no street is known: neither has a third beside it, and both stay. The lines
+    of a side street 20 m on do not make the first one the odd one out, nor do the edges of a roof beside the second."""
+    centre, arm, side = _line(0.0), _over(-10.0), [_over(d, 1.0, 4.5) for d in (10.0, 13.0, 16.0)]
+    w = world(photos={2023: [], 2021: []})
+    assert _ids(w.check([centre, arm, *side], roads=[])) == ["0", "1", "2", "3", "4"]
+    assert not {2023, 2021} & set(w.asked)
+    beside, edges = _line(3.0, -14.0, -6.0), [_over(d, 0.5, 4.5) for d in (-17.0, -14.0, -6.0)]
+    roofs = [_box(d, d + 1.0, 0.5, 4.5) for d in (-17.0, -14.0, -6.0)]
+    traced = [centre, arm, beside, *edges]
+    assert _ids(world(photos={2023: [], 2021: []}).check(traced, [*roofs, *traced], roads=[])) == ["0", "2"]
+
+
+@pytest.mark.parametrize("street, gone", [
+    (ROAD, "1"), ({**ROAD, "kind": "service"}, "0"), ({**ROAD, "line": [[E0 - 50, N0 + 12], [E0 + 50, N0 + 12]]}, "0")])
+def test_a_street_tells_a_lane_line_from_the_mast_over_it(world, street, gone):
+    """The only other paint close by is a line of the street that crosses: going by that alone, it is the lane line that
+    lies across. A service road does not speak for it, since car parks have lines both along those and across them, and
+    neither does a street 12 m away."""
+    lane, arm, side = _line(0.0, -10.0, 10.0), _over(0.0), _over(6.0, 1.0, 4.5)
+    found = world(photos={2023: [], 2021: []}).check([lane, arm, side], roads=[street])
+    assert [x["id"] for x in found["left_out"]] == [gone]
+
+
+def test_a_long_line_is_asked_about_near_what_it_runs_over(world):
+    """A continuous line of 90 m over the lines of three bays at its western end."""
+    x, bays = _line(0.0, -45.0, 45.0), [_over(d) for d in (-42.0, -39.0, -36.0)]
+    found = world(photos={2023: [], 2021: []}).check([x, *bays])
+    assert _ids(found) == ["0-1", "1", "2", "3"]
+    assert 15.0 <= sum(q["length_m"] for q in found["left_out"]) <= 25.0
 
 
 def test_a_line_is_cut_where_its_paint_ends(world):
