@@ -10,11 +10,13 @@ exactly, and the floor under paint sinks with the surface, so the dashes in a to
 half the brightness of the ones in the sun. The paint is thinned to one-pixel ridges, the ridges walked into strokes
 (a dash, a stretch of a continuous line), and the strokes chained end to end across the gaps of a broken
 line into one curve each: a lane line is a sequence of strokes that continue each other, within DASH gap
-and a small bend. The curve is the paint's own course, in EPSG:2180.
+and a small bend. The curve is a smooth one through the middles of the dashes (`smooth`), in EPSG:2180, and is
+then laid back on the paint: the painted runs and gaps under it say where the line is broken and where
+continuous (`stretches`), and it is cut where one turns into the other, as before most junctions.
 
 What is deliberately left out: anything thicker than a lane line (zebra stripes, stop lines, arrows, cars) is
-cut away before thinning, so the strokes are lines only. Each line's type and sign (`sign_of`, `doubles`) come
-from its own dashes and gaps, its width and what the direction field found beside it.
+cut away before thinning, so the strokes are lines only. Each line's sign (`sign_of`, `doubles`) comes from its
+own dashes and gaps, its width and what the direction field found beside it.
 """
 
 from __future__ import annotations
@@ -24,8 +26,10 @@ from typing import Any
 import numpy as np
 import shapely
 from scipy import ndimage
+from scipy.interpolate import make_smoothing_spline
 from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Polygon
+from shapely.ops import substring
 
 from . import lane_detect as LD
 from . import arrows, bars, flow, lane_class, markings, road_surface, symbols
@@ -76,11 +80,32 @@ BEND_DEG = 25.0  # the most the next stroke may turn from this one's end directi
 ACROSS_M = 0.25  # how far beside this stroke's course the next may start, plus ACROSS_PER_M for every metre of gap
 ACROSS_PER_M = 0.06  # (a curve: 0.06 m per metre is a 1 in 17 bend over the gap)
 LINE_MIN_M = 3.0  # a chain this long, or of two strokes, is a lane line; a lone short dash is not
-DASH_JOIN_M = 0.5  # strokes closer than this along a line are one dash split by a nick, not a dash and a gap
-GAP_CONT_M = 1.0  # a line whose gaps are all shorter than this is continuous (worn patches, a car's shadow)
-GAP_SHARE = 0.1  # or whose gaps are under this share of its length in all
-WIDE_RATIO = 1.3  # a line this much wider than the site's median line is a 0.24 m line (a 0.12 m line reads 0.2
-WIDE_MIN_M = 0.26  # to 0.25 m at 5 cm pixels, a 0.24 m one 0.3 to 0.35), and at least this wide
+DASH_JOIN_M = 0.5  # painted runs closer than this along a line are one dash split by a nick, not a dash and a gap
+SMOOTH = 0.5  # how stiff the curve through a line's dashes is (the smoothing spline's lam): stiffer cuts a bend's
+#               corner by more than the paint is wide, softer follows the ridge from pixel to pixel
+SMOOTH_STEP_M = 0.2  # the dashes are sampled this often, their ends left out by this much: the thinned ridge turns
+SMOOTH_TRIM_M = 0.3  # towards a corner of the paint there
+SMOOTH_OUT_M = 0.06  # a sample this far off the curve counts half in the next of SMOOTH_ROUNDS
+SMOOTH_ROUNDS = 4
+CURVE_STEP_M = 1.0  # the curve is written as points this far apart
+UNDER_STEP_M = 0.05  # the paint under a line is read this often along it
+RUN_MIN_M = 0.5  # a painted run shorter than this is a speck, not a dash
+RUN_END_M = 0.1  # a dash reads longer than it is painted by this at each end (the blur)
+DASH_LONG_M = 5.0  # the longest dash of the standard is 4 m: what a run has beyond this costs the reading as a
+LONG_COST = 2.0  # broken line this much per metre, in metres of bare continuous line
+GAP_REAL_M = 0.7  # the shortest gap of the standard is 1 m, less the blur: a shorter one, or one under GAP_REAL of the
+GAP_REAL = 0.25  # dashes beside it (a P-6 line's 2 m between 4 m, blurred), is a worn patch, no part of a pattern,
+WORN_COST_M = 1.0  # and costs that reading this much
+TURN_COST_M = 2.0  # what a change from broken to continuous or back costs, or an opening in a continuous line
+BEATS_M = (1.8, 1.9, 2.0, 2.1, 2.2)  # P-1d and P-1e have 1 m of paint and 1 m bare, often laid as 1.4 and 0.6: the
+#                      paint mask closes gaps that short, but the brightness along the line beats with this period,
+BEAT = 0.26  # by this share of the paint's contrast (0.3 to 0.55 on such lines, 0.12 at the most on continuous ones)
+BEAT_WINDOW_M = 6.0  # over this much of the line
+BEAT_COST = 2.0  # a gap in that rhythm counts this many times over against a continuous line
+BESIDE_M = (0.45, 0.55, 0.65)  # the asphalt beside a line is taken this far off it, on the darker side of the two
+WIDE_RATIO = 1.3  # a line this much wider than the site's 0.12 m lines (NARROW_SIGNS, known by their pattern), or else
+WIDE_MIN_M = 0.26  # than its median line and than this, is a 0.24 m line: a 0.12 m line reads 0.15 to 0.25 m at 5 cm
+NARROW_SIGNS = ("P-1a", "P-1b", "P-6")  # pixels, a 0.24 m one 0.3 to 0.35
 DOUBLE_M = (0.15, 0.5)  # two continuous lines this far apart are the halves of a P-4 double line
 DOUBLE_SHARE = 0.7  # along this share of the shorter one
 FOLLOW_STEP_M = 0.5  # the field's course is followed from a stroke's end in steps this long
@@ -92,6 +117,7 @@ OBLIQUE_COHERENCE = 0.8  # line's end (a hatching bar, a stop line's piece); a t
 ALONG_DEG = 30.0  # a stroke runs along its road when it is within this of the road's direction; a hatched area's
 ALONG_LONG_DEG = 60.0  # strokes and a stop line do not. A long stroke (ALONG_LONG_M) may lean further: a guide
 ALONG_LONG_M = 8.0  # line through a junction can be 40 degrees off the OpenStreetMap way it is nearest to
+BAR_CLEAR_M = 0.1  # the paint of a zebra or a stop line reaches this far beyond its rectangle
 ALONG_REACH_M = 12.0  # the roads a stroke may run along: every one within this of its middle, since in a junction
 #                       the nearest way is not the one a short dash follows
 SIMPLIFY_M = 0.06
@@ -769,15 +795,17 @@ def hatching(strokes: list[dict[str, Any]]) -> list[bool]:
 
 def trace(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[str, Any]],
           land: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Every lane line the paint shows: [{"line": [[e, n], ...], "width_m", "length_m", "painted_m", "strokes",
-    "gaps_m": [...]}], in EPSG:2180, in the paint's own course. `land` as for paint_mask."""
+    """Every lane line the paint shows, one entry for each continuous or broken stretch of it: [{"line": [[e, n],
+    ...], "type": "continuous" | "dashed", "width_m", "length_m", "painted_m", "strokes" (its painted runs), "gaps_m"
+    (the gaps between them), "dashes" (where along the line each run is)}], in EPSG:2180, in the paint's own course.
+    `land` as for paint_mask."""
     return read_paint(photo, roads, buildings, land)["lines"]
 
 
 def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[str, Any]],
                land: dict[str, Any] | None = None) -> dict[str, Any]:
     """Everything one reading of the paint gives: {"lines": the lane lines as trace gives them, each with "flow"
-    (what travels on its sides, flow.sides_of_line), its type and sign (sign_of); "arrows": arrows.find's;
+    (what travels on its sides, flow.sides_of_line), its type and its sign (sign_of); "arrows": arrows.find's;
     "field": the direction field (flow.Field) or None; "zebras" and "stop_lines": bars.find's; "classifier":
     what lane_class dropped before the chaining}."""
     paint, looked, ground, raw, unseen = paint_mask(photo, roads, buildings, land, with_raw=True)
@@ -801,10 +829,19 @@ def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
     read = lane_class.classify(strokes, hatched, field, chain(strokes, field),
                                lane_class.symbol_shapes(found_arrows, zebras))
     strokes = [s for s, keep in zip(strokes, read["keep"]) if keep]
-    lines = _lines_of(strokes, field)
-    wide_from = max(WIDE_MIN_M, WIDE_RATIO * float(np.median([x["width_m"] for x in lines]))) if lines else WIDE_MIN_M
+    # a lane line is not painted on a zebra or a stop line, whose own paint would read as a piece of it
+    bars_at = [shapely.MultiPoint(np.vstack(z["stripes"])).convex_hull.buffer(BAR_CLEAR_M) for z in zebras if z["stripes"]]
+    bars_at += [LineString(s["line"]).buffer(markings.STOP_LINE_M / 2 + BAR_CLEAR_M) for s in stops]
+    lines = _lines_of(strokes, field, raw, unseen, shapely.unary_union(bars_at) if bars_at else None, photo)
     for x in lines:
         x["flow"] = flow.sides_of_line(field, np.asarray(x["line"]))
+        x.update(sign_of(x))
+    narrow = [x["width_m"] for x in lines if x["sign"] in NARROW_SIGNS]
+    if narrow:
+        wide_from = WIDE_RATIO * float(np.median(narrow))
+    else:
+        wide_from = max(WIDE_MIN_M, WIDE_RATIO * float(np.median([x["width_m"] for x in lines]))) if lines else WIDE_MIN_M
+    for x in lines:
         x.update(sign_of(x, wide_from))
     doubles(lines)
     for a in found_arrows:  # the standard's drawing of each arrow, laid where the paint is
@@ -844,69 +881,200 @@ def _strokes_of(paint: np.ndarray, ground: np.ndarray, photo: LD.Photo, roads: l
     return kept
 
 
-def _lines_of(strokes: list[dict[str, Any]], field: Any = None) -> list[dict[str, Any]]:
-    """The strokes chained into lane lines, as trace gives them, each gap bridged along the field's course."""
+def smooth(line: np.ndarray, dashes: list[list[float]]) -> np.ndarray:
+    """The line as it is painted: one smooth curve through the middles of its dashes ([from, to] along `line`), in
+    place of the thinned paint's ridge, which steps from pixel to pixel and hooks at a dash's ends. A smoothing
+    spline over the length, fitted again with what lies off it counted less, and run straight on to the line's two
+    ends; a straight line through a dash or two too short for that."""
+    g = LineString(line)
+    at = []
+    for a, b in dashes:
+        t = min(SMOOTH_TRIM_M, (b - a) / 4)
+        at.append(np.arange(a + t, b - t + 1e-6, SMOOTH_STEP_M) if b - a - 2 * t > SMOOTH_STEP_M else [(a + b) / 2])
+    s = np.unique(np.round(np.concatenate(at), 3)) if at else np.zeros(0)
+    if len(s) < 2:
+        return np.asarray(line, dtype=np.float64)
+    p = shapely.get_coordinates(shapely.line_interpolate_point(g, s))
+    ends = np.asarray([line[0], line[-1]], dtype=np.float64)
+    if len(s) < 6:
+        c = p.mean(axis=0)
+        u = np.linalg.svd(p - c)[2][0]
+        return c + np.outer((ends - c) @ u, u)
+    u = np.concatenate([[0.0], np.cumsum(np.maximum(np.hypot(*np.diff(p, axis=0).T), 1e-3))])
+    w = np.ones(len(u))
+    for _ in range(SMOOTH_ROUNDS):
+        fe, fn = (make_smoothing_spline(u, p[:, k], w=w, lam=SMOOTH) for k in (0, 1))
+        w = 1 / (1 + (np.hypot(fe(u) - p[:, 0], fn(u) - p[:, 1]) / SMOOTH_OUT_M) ** 2)
+    q = np.linspace(0.0, u[-1], max(3, int(u[-1] / CURVE_STEP_M) + 1))
+    c = np.column_stack([fe(q), fn(q)])
+    for k, inner in ((0, 1), (-1, -2)):
+        d = c[k] - c[inner]
+        d /= max(float(np.hypot(*d)), 1e-9)
+        t = float((ends[k] - c[k]) @ d)
+        if t > 0:
+            c = np.vstack([c[k] + d * t, c]) if k == 0 else np.vstack([c, c[k] + d * t])
+    return c
+
+
+def beat(line: LineString, value: np.ndarray, photo: LD.Photo) -> tuple[np.ndarray, np.ndarray]:
+    """(in rhythm, bare): every UNDER_STEP_M along the line, does the brightness beat there with the period of a
+    broken line of 1 m dashes and 1 m gaps (BEATS_M), and is it on the dark half of the beat. The beat is a wave of that
+    period fitted over BEAT_WINDOW_M, its height taken against the paint's contrast with the asphalt beside it."""
+    s = np.arange(0.0, line.length, UNDER_STEP_M)
+    q = shapely.get_coordinates(shapely.line_interpolate_point(line, s))
+    t = shapely.get_coordinates(shapely.line_interpolate_point(line, np.minimum(s + 0.25, line.length))) \
+        - shapely.get_coordinates(shapely.line_interpolate_point(line, np.maximum(s - 0.25, 0.0)))
+    t /= np.maximum(np.hypot(*t.T), 1e-9)[:, None]
+
+    def at(off: float) -> np.ndarray:  # the brightness that far to the left of the line
+        e, n = q[:, 0] - off * t[:, 1], q[:, 1] + off * t[:, 0]
+        return ndimage.map_coordinates(value, [(photo.n1 - n) / photo.px_n - 0.5, (e - photo.e0) / photo.px_e - 0.5],
+                                       order=1, mode="nearest", output=np.float32)
+
+    k = max(3, int(round(BEAT_WINDOW_M / UNDER_STEP_M)))
+    beside = np.minimum(*(np.median([at(side * d) for d in BESIDE_M], axis=0) for side in (1, -1)))
+    c = np.max([at(d) for d in (-0.05, 0.0, 0.05)], axis=0) - ndimage.median_filter(beside, k // 3, mode="nearest")
+    top = np.maximum(ndimage.percentile_filter(c, 85, size=2 * k, mode="nearest"), 20.0)
+    c = np.clip(c, 0.0, top)
+    within = lambda v: ndimage.uniform_filter1d(v, k, mode="constant") / full  # its mean over what the window holds
+    full = ndimage.uniform_filter1d(np.ones(len(s)), k, mode="constant")
+    mean = within(c)
+    height = np.zeros(len(s))
+    for period in BEATS_M:
+        w = 2 * np.pi * s / period
+        height = np.maximum(height, 2 * np.hypot(within((c - mean) * np.cos(w)), within((c - mean) * np.sin(w))))
+    return (height >= BEAT * top) & (line.length >= BEAT_WINDOW_M), c < mean
+
+
+def _paint_under(line: LineString, raw: np.ndarray, unseen: np.ndarray, bars_at: Any, value: np.ndarray,
+                 photo: LD.Photo) -> tuple[list[list[float]], list[float], list[bool]]:
+    """The painted runs under the line, [from, to] in metres along it, nicks closed and specks left out; and for
+    each gap between two of them what it costs a continuous line (the metres the photo shows bare, BEAT_COST times
+    over in the rhythm of a broken line) and whether it can belong to a broken line's pattern. `raw`: the paint
+    anywhere on the photo, thick paint too, since a line at the edge of a hatched area or half of a double line
+    is thick there; but not the paint of the zebras and stop lines (`bars_at`) the line runs across."""
+    q = shapely.get_coordinates(shapely.line_interpolate_point(line, np.arange(0.0, line.length, UNDER_STEP_M)))
+    i = np.clip(((photo.n1 - q[:, 1]) / photo.px_n).astype(int), 1, photo.h - 2)
+    j = np.clip(((q[:, 0] - photo.e0) / photo.px_e).astype(int), 1, photo.w - 2)
+    on = raw[i, j] | raw[i - 1, j] | raw[i + 1, j] | raw[i, j - 1] | raw[i, j + 1]
+    if bars_at is not None:
+        on &= ~shapely.contains_xy(bars_at, q[:, 0], q[:, 1])
+    rhythm, bare = beat(line, value, photo)
+    on &= ~(rhythm & bare)
+    dark = unseen[i, j]
+    runs: list[list[float]] = []
+    for a, b in LD._runs(on):
+        if runs and (a - runs[-1][1]) * UNDER_STEP_M < DASH_JOIN_M and not rhythm[runs[-1][1]:a].any():
+            runs[-1][1] = b
+        else:
+            runs.append([a, b])
+    runs = [r for r in runs if (r[1] - r[0]) * UNDER_STEP_M >= RUN_MIN_M]
+    cost, real = [], []
+    for (p, a), (b, r) in zip(runs, runs[1:]):
+        gap, beats = float(b - a) * UNDER_STEP_M, bool(rhythm[a:b].mean() > 0.5)
+        hidden = float(dark[a:b].mean())
+        cost.append(gap * (1 - hidden) * (BEAT_COST if beats else 1.0))
+        real.append(beats or hidden > 0.5
+                    or gap >= max(GAP_REAL_M, GAP_REAL * float(min(a - p, r - b)) * UNDER_STEP_M))
+    return [[float(a) * UNDER_STEP_M, min(float(b) * UNDER_STEP_M, float(line.length))] for a, b in runs], cost, real
+
+
+def stretches(size: list[float], cost: list[float], real: list[bool]) -> list[tuple[int, int, bool]]:
+    """The painted runs along a line, `size` metres each, read as stretches of continuous and of broken line,
+    [(first run, last run, is it continuous)]: the cheapest reading, in metres that do not fit it. A continuous
+    stretch pays for its gaps (`cost`); a broken one LONG_COST for each metre its dashes have beyond DASH_LONG_M, and
+    WORN_COST_M for a gap that belongs to no pattern (`real`); and each change of reading costs TURN_COST_M, as does
+    ending a continuous stretch at a gap and starting another after it (at a zebra, a side street). The gap where
+    the reading changes belongs to the broken stretch."""
+    long = [LONG_COST * max(0.0, x - DASH_LONG_M) for x in size]
+    solid, broken = 0.0, long[0]
+    came = []  # per run after the first: was the cheapest way into (continuous, broken) there from broken?
+    for k in range(1, len(size)):
+        to_solid = (solid + min(cost[k - 1], TURN_COST_M), broken + TURN_COST_M)
+        to_broken = (solid + TURN_COST_M, broken + (0.0 if real[k - 1] else WORN_COST_M))
+        came.append((to_solid[1] < to_solid[0], to_broken[1] <= to_broken[0]))
+        solid, broken = min(to_solid), min(to_broken) + long[k]
+    state = broken < solid
+    states = [state]
+    for from_broken in reversed(came):
+        state = from_broken[int(state)]
+        states.append(state)
+    states.reverse()
+    out: list[tuple[int, int, bool]] = []
+    for k in range(len(size)):
+        if out and states[k] == states[k - 1] and (states[k] or cost[k - 1] <= TURN_COST_M):
+            out[-1] = (out[-1][0], k, out[-1][2])
+        else:
+            out.append((k, k, not states[k]))
+    return out
+
+
+def _lines_of(strokes: list[dict[str, Any]], field: Any, raw: np.ndarray, unseen: np.ndarray, bars_at: Any,
+              photo: LD.Photo) -> list[dict[str, Any]]:
+    """The strokes chained into lane lines, each gap bridged along the field's course, smoothed (`smooth`) and cut
+    into its continuous and broken `stretches`: one entry each, as trace gives them, with its "type"."""
     out = []
+    value = photo.rgb.max(axis=2)
     for members in chain(strokes, field):
         if not asphalt_beside(_sides_of_chain(strokes, [(k, rev) for k, rev, _ in members])):
             continue
-        pts_all = []
-        gaps = []
-        painted = 0.0
-        widths = []
-        for n, (k, rev, bridge) in enumerate(members):
-            pts = strokes[k]["pts"][::-1] if rev else strokes[k]["pts"]
-            if pts_all:
-                gaps.append(float(np.linalg.norm(pts[0] - pts_all[-1])))
-                if bridge is not None:
-                    pts_all.extend(bridge.tolist())
-            pts_all.extend(pts.tolist())
-            painted += strokes[k]["length_m"]
-            widths.append(strokes[k]["width_m"])
-        if len(members) < 2 and painted < LINE_MIN_M:
+        if len(members) < 2 and strokes[members[0][0]]["length_m"] < LINE_MIN_M:
             continue
-        line = LineString(pts_all).simplify(SIMPLIFY_M)
-        dashes = []  # each stroke's extent along the line, [from, to] in metres
-        for k, rev, _ in members:
+        pts_all: list[list[float]] = []
+        ends = []
+        for k, rev, bridge in members:
             pts = strokes[k]["pts"][::-1] if rev else strokes[k]["pts"]
-            a, b = line.project(shapely.Point(pts[0])), line.project(shapely.Point(pts[-1]))
-            if dashes and a - dashes[-1][1] < DASH_JOIN_M:  # a stroke split by a nick is one dash
-                dashes[-1][1] = max(dashes[-1][1], b)
-            else:
-                dashes.append([a, b])
-        out.append({"line": np.round(np.asarray(line.coords), 3).tolist(), "width_m": round(float(np.mean(widths)), 3),
-                    "length_m": round(float(line.length), 2), "painted_m": round(painted, 2),
-                    "strokes": len(members), "gaps_m": [round(g, 2) for g in gaps],
-                    "dashes": [[round(a, 2), round(b, 2)] for a, b in dashes]})
+            if pts_all and bridge is not None:
+                pts_all.extend(bridge.tolist())
+            pts_all.extend(pts.tolist())
+            ends.append((pts[0], pts[-1]))
+        ridge = LineString(pts_all).simplify(SIMPLIFY_M)
+        dashes = [sorted(ridge.project(shapely.Point(p)) for p in pair) for pair in ends]
+        line = LineString(smooth(np.asarray(ridge.coords), dashes))
+        runs, cost, real = _paint_under(line, raw, unseen, bars_at, value, photo)
+        if not runs:
+            continue
+        read = stretches([b - a for a, b in runs], cost, real)
+        runs = [[a + RUN_END_M, b - RUN_END_M] for a, b in runs]
+        width = round(float(np.mean([strokes[k]["width_m"] for k, _, _ in members])), 3)
+        for n, (first, last, solid) in enumerate(read):
+            # a broken stretch reaches the continuous one beside it: the gap between them is its own
+            a = runs[first][0] if solid or n == 0 else runs[read[n - 1][1]][1]
+            b = runs[last][1] if solid or n == len(read) - 1 else runs[read[n + 1][0]][0]
+            here = [[p - a, q - a] for p, q in runs[first:last + 1]]
+            piece = substring(line, a, b)
+            out.append({"line": np.round(np.asarray(piece.coords), 3).tolist(), "width_m": width,
+                        "type": "continuous" if solid else "dashed", "length_m": round(b - a, 2),
+                        "painted_m": round(sum(q - p for p, q in here), 2), "strokes": len(here),
+                        "gaps_m": [round(q[0] - p[1], 2) for p, q in zip(here, here[1:])],
+                        "dashes": [[round(p, 2), round(q, 2)] for p, q in here]})
     return out
 
 
 def sign_of(x: dict[str, Any], wide_from: float = WIDE_MIN_M) -> dict[str, Any]:
-    """The line's type and sign from its own paint: {"type": "continuous" | "dashed", "sign", "dash_m", "gap_m"}.
+    """The line's sign, from its type and its own paint: {"sign", "dash_m", "gap_m"} (None for a continuous line).
 
-    Continuous when the gaps between its strokes are nicks and worn patches (none longer than GAP_CONT_M, or under
-    GAP_SHARE of its length in all); else broken, with the dashes' and gaps' median lengths, and the sign whose
-    pattern (markings.SIGNS) lies nearest in proportion, among the signs of its width (wide from `wide_from`,
-    which read_paint sets from the site's own lines: WIDE_RATIO) and of its place (the edge signs P-7 where
-    the field found the pavement on one side, flow.role "edge"; P-4 where another continuous line runs
-    DOUBLE_M beside it, decided in `doubles`)."""
-    dashes = x.get("dashes") or []
-    gaps = [b[0] - a[1] for a, b in zip(dashes, dashes[1:])]
-    length = max(float(x.get("length_m") or 0.0), 1e-6)
+    A broken line has the sign whose pattern (markings.SIGNS) lies nearest its dashes' and gaps' median lengths in
+    proportion: the pattern reads more surely than the width, which only tells apart two signs of one pattern (P-1d
+    and P-1e), wide from `wide_from`, which read_paint sets from the site's own lines. The edge signs P-7 go where
+    the field found the pavement on one side (flow.role "edge"); P-4 where another continuous line runs DOUBLE_M
+    beside it, decided in `doubles`."""
     wide = float(x.get("width_m") or 0.0) >= wide_from
     edge = (x.get("flow") or {}).get("role") == "edge"
-    if not gaps or (max(gaps) < GAP_CONT_M or sum(gaps) / length < GAP_SHARE):
+    dashes = x.get("dashes") or []
+    gaps = [b[0] - a[1] for a, b in zip(dashes, dashes[1:])]
+    if x["type"] == "continuous":
         sign = ("P-7b" if wide else "P-7d") if edge else ("P-2b" if wide else "P-2a")
-        return {"type": "continuous", "sign": sign, "dash_m": None, "gap_m": None}
+        return {"sign": sign, "dash_m": None, "gap_m": None}
     dash = float(np.median([b - a for a, b in dashes]))
-    gap = float(np.median(gaps))
+    gap = float(np.median(gaps)) if gaps else max(float(x["length_m"]) - dash, 0.1)  # one dash and the gap beside it
     if edge:
         sign = "P-7a" if wide else "P-7c"
     else:
-        pool = {k: v for k, v in markings.SIGNS.items() if v[0] is not None and k not in markings.EDGE_SIGNS
-                and (v[2] >= 0.2) == wide}
-        sign = min(pool, key=lambda k: abs(np.log(dash / pool[k][0])) + abs(np.log(gap / pool[k][1])))
-    return {"type": "dashed", "sign": sign, "dash_m": round(dash, 2), "gap_m": round(gap, 2)}
+        pool = {k: v for k, v in markings.SIGNS.items() if v[0] is not None and k not in markings.EDGE_SIGNS}
+        sign = min(pool, key=lambda k: (abs(np.log(dash / pool[k][0])) + abs(np.log(gap / pool[k][1])),
+                                        (pool[k][2] >= 0.2) != wide))
+    return {"sign": sign, "dash_m": round(dash, 2), "gap_m": round(gap, 2)}
 
 
 def doubles(lines: list[dict[str, Any]]) -> None:

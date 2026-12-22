@@ -35,8 +35,7 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   the strokes chained across the gaps of a broken line into one curve each, in the paint's own course; on
   Wrocław that leaves 8 %. On a road the photo shows, the traced lines are the lines and the calculated ones
   are dropped; a road the photo cannot see keeps them. A traced line is not cut at a junction box, since the
-  big junctions have guide lines through them. For now every traced line is drawn as a continuous line: the
-  type (broken, continuous) is the next step, as are zebras and stop lines, which the road frame still reads.
+  big junctions have guide lines through them.
 - **The tracer looks at the whole carriageway, in sun and in shadow.** It read a strip as wide as OpenStreetMap
   said, so a lane the way's width missed and the box of a junction between the ways went unread; and in the
   shadow of a tower it took every pixel for unseen. Now the strip is a seed, grown cell by cell into the
@@ -101,17 +100,28 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   the box runs 25 to 30 degrees off the straight lanes' course), the chord decides as before. A stroke that
   runs more than 40 degrees across a course every source agrees on (a hatching bar, a stop line's piece)
   links to nothing.
-- **Every traced line gets its type and its sign from its own paint.** A line whose gaps are nicks and worn
-  patches is continuous; one with real gaps is broken, with the median length of its dashes and gaps, and the
-  sign whose pattern lies nearest among those of its width and its place: P-1a (4 m of paint, 8 m bare), P-1b
+- **A traced line is one smooth curve through its dashes.** It followed the thinned paint from pixel to pixel and
+  turned by over 15 degrees 25 to 34 times in 100 m; now a smoothing curve is laid through the middles of the
+  dashes, which leaves under one such corner in 100 m and lies within 14 cm of the thinned paint along 99 %
+  of its length.
+- **Every traced line gets its type and its sign from its own paint.** The paint under a line is read every 5 cm,
+  and the line is cut into the continuous and broken stretches that fit it best. In Warszawa and Kraków over half
+  the length lies in lines that turn continuous 15 to 35 m before a junction, and each had one type from end to
+  end, so most of the continuous paint was drawn broken. A worn patch, or what a car or a tree hides, is no
+  gap; no lane line is drawn on a zebra or a stop line; and the guide lines of 1 m dashes 1 m apart, whose gaps
+  close up in the photo, are known by their beat. On four test sites the continuous metres rose from 976 to
+  4,366, and at 39 random places checked by eye without knowing the answer the type was right at all 39,
+  against 26 before.
+  The sign is the one whose pattern lies nearest the median dash and gap: P-1a (4 m of paint, 8 m bare), P-1b
   (2 and 4), P-1c (2 and 2, 0.24 m wide), the guide lines P-1d and P-1e (1 and 1), the warning line P-6 (4 and
   2); P-2a and P-2b continuous; P-7a to P-7d where the direction field found the pavement on one side; P-4
   where two continuous lines run 0.15 to 0.5 m apart. The dimensions are those of Załącznik 2 to the regulation
   on the technical conditions for road signs and signals (Dz.U. 2019 poz. 2311), now in `markings.SIGNS`. Each
   traced line in `lanes.json` carries `type`, `sign`, `dash_m`, `gap_m` and `dashes`, the extent of every
   dash along the line, and the exported surfaces are cut at those dashes, so the model shows the dashes the
-  photo saw rather than a regular pattern; a calculated line is cut to its sign's pattern. A wide line is one
-  1.3 times wider than the site's median line, since a 0.12 m line reads 0.2 to 0.25 m at 5 cm pixels.
+  photo saw rather than a regular pattern; a calculated line is cut to its sign's pattern. The width only tells
+  apart signs that have one pattern or none: a wide line is one 1.3 times wider than the site's own 0.12 m lines,
+  which their pattern gives away, since a 0.12 m line reads 0.15 to 0.25 m at 5 cm pixels.
 - **Zebras and stop lines are read where they are painted** (`site/bars.py`). The thick paint on the
   carriageway (half-width over 0.19 m, which no lane line reaches) is cut into bars at its cores, so a lane line
   that crosses a stripe neither joins two stripes nor widens one, and a bar worn into pieces is put back

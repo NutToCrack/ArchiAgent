@@ -109,13 +109,21 @@ def _offsets(line):
     return np.mean([p[1] for p in line]) - N0
 
 
+def _either_side_of_the_zebra(pieces):
+    """A line painted along the whole road is drawn in two pieces, from end to end but for the zebra (+20 to +24),
+    where no lane line is painted: the stripe on its course is the zebra's."""
+    spans = sorted((min(p[0] for p in x["line"]) - E0, max(p[0] for p in x["line"]) - E0) for x in pieces)
+    assert len(spans) == 2, spans
+    (a0, a1), (b0, b1) = spans
+    return a0 < -58 and 19.0 < a1 < 20.1 and 23.9 < b0 < 25.0 and b1 > 58
+
+
 def test_painted_lines_are_traced_within_20_cm_in_the_paints_own_course(tmp_path):
     calc, lines, _, summary = _run(tmp_path, tree=False)
     seen = [x for x in lines if x["source"] == "orthophoto" and x.get("kind") != "stop_line"]
     painted = [-3.1, CENTRE_OFF, 3.1]
-    # the centre line is one traced line through the zebra (a 4 m gap chains); each broken line stops at the
-    # zebra, since the dashes were left out from +19.5 to +24.5 and that gap is longer than a broken line's
-    assert len(seen) == 5 and all(x["traced"] and x["guessed"] is False for x in seen)
+    # every line stops at the zebra and goes on after it
+    assert len(seen) == 6 and all(x["traced"] and x["guessed"] is False for x in seen)
     assert not [x for x in lines if x["source"] == "osm"]  # the photo shows the road: no calculated lines
     by = {}
     for x in seen:
@@ -133,10 +141,9 @@ def test_painted_lines_are_traced_within_20_cm_in_the_paints_own_course(tmp_path
                 left = min(start + a, start + b) if xs[-1] > xs[0] else min(start - a, start - b)
                 assert (left + 59.0) % 9.0 < 0.4 or (left + 59.0) % 9.0 > 8.6, (left, a, b)  # a drawn dash's start
         else:
-            assert min(xs) < -58 and max(xs) > 58
             assert x["type"] == "continuous" and x["sign"] == "P-2a" and len(x["dashes"]) >= 1
         by.setdefault(nearest, []).append(x)
-    assert sorted(by) == painted and len(by[CENTRE_OFF]) == 1
+    assert sorted(by) == painted and _either_side_of_the_zebra(by[CENTRE_OFF])
     assert summary["roads"]["osm-1"]["coverage"] > 0.9
 
 
@@ -146,9 +153,9 @@ def test_an_edge_line_beside_the_kerb_is_traced_and_the_kerb_is_not(tmp_path):
     offs = sorted(_offsets(x["line"]) for x in seen)
     # the edge line has pavement beyond its outer side, but asphalt right beside it and is far brighter than the
     # pavement; the kerb is bright too, but has the pavement right beside it. The other edge is grass
-    assert [o for o in offs if abs(o + 5.6) < 0.2], offs
+    assert _either_side_of_the_zebra([x for x in seen if abs(_offsets(x["line"]) + 5.6) < 0.2])
     assert not [o for o in offs if abs(o + 6.0) < 0.25], offs
-    assert len(seen) == 6, offs
+    assert len(seen) == 8, offs  # with the two broken lines and the centre line, each on both sides of the zebra
 
 
 def test_the_road_surface_is_the_carriageway_and_not_the_pavement(tmp_path):
@@ -185,7 +192,7 @@ def test_the_direction_field_gives_every_traced_line_what_travels_on_its_sides(t
     _, lines, _, summary = _run(tmp_path, tree=False, arrows=True)
     assert summary["flow"]["travel_known"] > 0.7 and summary["flow"]["coherent"] > 0.7
     seen = [x for x in lines if x["source"] == "orthophoto" and x.get("kind") != "stop_line"]
-    assert len(seen) == 5
+    assert len(seen) == 6
     for x in seen:
         off = _offsets(x["line"])
         east = x["line"][-1][0] > x["line"][0][0]  # the line's own course runs east
@@ -198,7 +205,8 @@ def test_the_direction_field_gives_every_traced_line_what_travels_on_its_sides(t
                                                                else ("against" if east else "with"))
     _, lines, _, _ = _run(tmp_path, tree=False, kerb=True)
     edge = [x for x in lines if x["source"] == "orthophoto" and abs(_offsets(x["line"]) + 5.6) < 0.2]
-    assert len(edge) == 1 and edge[0]["flow"]["role"] == "edge"  # the pavement on one side, eastbound on the other
+    assert len(edge) == 2 and {x["flow"]["role"] for x in edge} == {"edge"}  # the pavement on one side, eastbound on
+    # the other, before the zebra and after it
 
 
 ARC_R, ARC_X = 40.0, 30.0  # a bend of radius 40 m, centred 40 m south of N0, spanning 30 m either side of E0
@@ -289,10 +297,9 @@ def test_a_tree_over_the_lines_does_not_break_them(tmp_path):
     calc, lines, _, summary = _run(tmp_path, tree=True)
     assert summary["roads"]["osm-1"]["photo"] is True
     centre = [x for x in lines if abs(_offsets(x["line"]) - CENTRE_OFF) < 0.1 and x["road"] == "osm-1"]
-    assert len(centre) == 1 and centre[0]["traced"]
-    # the strokes either side of the crown are chained across it (a 10 m gap), so the line runs under the tree
-    xs = [p[0] - E0 for p in centre[0]["line"]]
-    assert min(xs) < TREE[0] - E0 - 6 and max(xs) > TREE[0] - E0 + 6
+    # the strokes either side of the crown are chained across it (a 10 m gap), and what the crown hides is no gap in
+    # a continuous line, so it runs under the tree
+    assert all(x["traced"] and x["type"] == "continuous" for x in centre) and _either_side_of_the_zebra(centre)
     assert not [x for x in lines if x["source"] == "osm"]
 
 
@@ -345,9 +352,8 @@ def test_a_zebra_across_the_split_between_two_ways_is_still_one_zebra(tmp_path):
     assert len(found) == 1 and found[0][1]["kind"] == "zebra" and len(found[0][1]["stripes"]) == 12
     _, crossings, _ = lane_detect.combine(report, [west, east], [], [])
     assert len(crossings) == 1 and crossings[0]["centre"][0] == pytest.approx(E0 + 22.0, abs=0.6)
-    # the continuous centre line is traced once, across the split, in the paint's own course
-    centre = [x for x in report["traced"] if abs(_offsets(x["line"]) - CENTRE_OFF) < 0.1]
-    assert len(centre) == 1 and min(p[0] for p in centre[0]["line"]) < E0 - 55 < E0 + 55 < max(p[0] for p in centre[0]["line"])
+    # the continuous centre line is traced once, up to the zebra and on from it, in the paint's own course
+    assert _either_side_of_the_zebra([x for x in report["traced"] if abs(_offsets(x["line"]) - CENTRE_OFF) < 0.1])
 
 
 def test_streets_are_not_chained_through_a_junction_or_round_a_corner():
