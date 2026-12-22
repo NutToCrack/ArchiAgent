@@ -92,8 +92,64 @@ def test_vector_tile_roads_and_areas_in_2180():
     line = got.roads[0]["line"]
     # 600 tile units at zoom 14 near Warsaw is about 220 m; the line passes through the point
     assert np.hypot(*(line[-1] - line[0])) == pytest.approx(600 / 4096 * 1494, rel=0.02)
-    assert abs(line[:, 1].mean() - N0) < 1.0 and abs(line[:, 0].mean() - E0) < 1.0
+    from shapely.geometry import LineString, Point
+
+    assert LineString(line).distance(Point(E0, N0)) < 1.0
     assert len(got.areas) == 1 and len(got.areas[0]["rings"]) == 2  # outer ring and its hole
+
+
+def test_a_street_near_a_tile_edge_is_taken_from_one_tile_only():
+    """Tiles repeat what lies near their edges. Taken from both, a street is engraved twice and every marking
+    on it is built twice, a little apart."""
+    lat, lon = from_2180(E0, N0)
+    fx, fy = osm.tile_of(float(lat), float(lon))
+    tx, ty = int(fx), int(fy)
+    px, py = int((fx - tx) * 4096), int((fy - ty) * 4096)
+    # a street just inside this tile's eastern edge, which the tile to the east repeats in its own buffer
+    here = [(4000, py), (4090, py)]
+    from_east = [(4000 - 4096, py), (4090 - 4096, py)]
+    props = {"class": "secondary"}
+    mine = _tile({"transportation": [(2, props, _cmds([here], False))]})
+    neighbour = _tile({"transportation": [(2, props, _cmds([from_east], False))]})
+    box = (E0 - 4000, N0 - 4000, E0 + 4000, N0 + 4000)
+    both = osm.read_tiles([(tx, ty, mine), (tx + 1, ty, neighbour)], box)
+    alone = osm.read_tiles([(tx, ty, mine)], box)
+    assert len(alone.roads) == 1
+    assert len(both.roads) == 1  # one street, not one copy from each tile
+    assert np.allclose(both.roads[0]["line"], alone.roads[0]["line"], atol=0.5)
+
+
+def test_a_street_across_a_tile_edge_comes_as_pieces_that_meet():
+    """Not as two copies that overlap: each tile answers for its own square, and junctions() already treats
+    one way continuing as the next as no junction at all."""
+    lat, lon = from_2180(E0, N0)
+    fx, fy = osm.tile_of(float(lat), float(lon))
+    tx, ty = int(fx), int(fy)
+    py = int((fy - ty) * 4096)
+    across = [(3900, py), (4300, py)]  # 200 units each side of the edge
+    props = {"class": "secondary"}
+    mine = _tile({"transportation": [(2, props, _cmds([across], False))]})
+    neighbour = _tile({"transportation": [(2, props, _cmds([[(a - 4096, b) for a, b in across]], False))]})
+    box = (E0 - 4000, N0 - 4000, E0 + 4000, N0 + 4000)
+    got = osm.read_tiles([(tx, ty, mine), (tx + 1, ty, neighbour)], box).roads
+    assert len(got) == 2
+    ends = sorted(sorted([r["line"][0][0], r["line"][-1][0]]) for r in got)
+    assert ends[0][1] == pytest.approx(ends[1][0], abs=0.5)  # they meet, and do not overlap
+    total = sum(abs(r["line"][-1][0] - r["line"][0][0]) for r in got)
+    assert total == pytest.approx(400 / 4096 * 1494, rel=0.03)  # the street's own length, counted once
+
+
+def test_what_lies_beyond_every_tile_fetched_is_still_read():
+    """The square each tile answers for must not swallow the margin around the area: a road just outside the
+    tiles that were fetched reaches the site and has to come from one of their edge buffers."""
+    lat, lon = from_2180(E0, N0)
+    fx, fy = osm.tile_of(float(lat), float(lon))
+    tx, ty = int(fx), int(fy)
+    py = int((fy - ty) * 4096)
+    beyond = [(4100, py), (4300, py)]  # east of this tile's own square, in its buffer
+    data = _tile({"transportation": [(2, {"class": "minor"}, _cmds([beyond], False))]})
+    got = osm.read_tiles([(tx, ty, data)], (E0 - 2000, N0 - 2000, E0 + 2000, N0 + 2000))
+    assert len(got.roads) == 1 and len(got.roads[0]["line"]) >= 2
 
 
 # ----------------------------------------------------------------------------- parcels

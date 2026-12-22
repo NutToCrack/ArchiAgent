@@ -27,7 +27,8 @@ from trimesh.visual.material import PBRMaterial
 # +Z up (survey) -> +Y up (glTF)
 Z_UP_TO_Y_UP = trimesh.transformations.rotation_matrix(-np.pi / 2, [1.0, 0.0, 0.0])
 
-ROUGHNESS = {"water": 0.15, "roads": 0.75, "lane_lines": 0.4, "crossings": 0.4}
+ROUGHNESS = {"water": 0.15, "roads": 0.75, "marking_continuous": 0.4, "marking_dashed": 0.4,
+             "marking_stop_line": 0.4, "marking_crossing": 0.4, "marking_symbol": 0.4}
 DEFAULT_ROUGHNESS = 0.9
 
 
@@ -126,8 +127,8 @@ def write(geo: Any, path: Path, label: str, colours: dict[str, str], tree_mesh: 
     add("trees", [tree_mesh(t) for t in geo.trees])
     add_lines("plot", geo.parcel_lines)
     add_lines("parcels", geo.land_lines)
-    add_lines("lane_lines", geo.lane_lines)
-    add_lines("crossings", geo.crossing_rings)
+    for kind, items in geo.markings.items():  # paint as surfaces, a layer each
+        add(kind, [(m["vertices"], m["faces"]) for m in items])
     add_lines("study_area", [geo.study_area])
 
     path.write_bytes(export_glb(scene, include_normals=True))

@@ -260,29 +260,87 @@ def _near(pts: np.ndarray, box: tuple[float, float, float, float]) -> bool:
     return not (pts[:, 0].max() < e0 or pts[:, 0].min() > e1 or pts[:, 1].max() < n0 or pts[:, 1].min() > n1)
 
 
+def _own(x: int, y: int, extent: int = 4096) -> Any:
+    """The tile's own square in EPSG:2180 (the corners do not depend on the extent)."""
+    from shapely.geometry import Polygon
+
+    return Polygon(_to_2180(x, y, [(0, 0), (extent, 0), (extent, extent), (0, extent)], extent))
+
+
+def _cut(line: np.ndarray, own: Any, covered: Any) -> list[np.ndarray]:
+    """A line cut to the part of the plane this tile answers for: its own square, plus whatever lies beyond
+    every tile that was fetched, which only the tiles' edge buffers reach.
+
+    Tiles repeat what lies near their edges, so without this a street along a tile boundary arrives from both
+    tiles and everything drawn on it - every lane line, every crossing - is built twice, a little apart."""
+    from shapely.geometry import LineString
+
+    if len(line) < 2:
+        return []
+    import shapely
+
+    g = LineString(line)
+    if own.covers(g):
+        return [np.asarray(line, dtype=np.float64)]  # wholly this tile's: left exactly as it came
+    # line_merge puts back together what the two clips cut apart, so a way that lies in this tile's square and
+    # runs on past the tiles that were fetched stays one way
+    kept = shapely.line_merge(g.intersection(own).union(g.difference(covered)))
+    out = []
+    for part in getattr(kept, "geoms", [kept]):
+        if part.geom_type == "LineString" and len(part.coords) >= 2 and part.length > 0:
+            out.append(np.asarray(part.coords))
+    return out
+
+
+def _repeat(seen: dict[Any, list[np.ndarray]], key: Any, line: np.ndarray) -> bool:
+    """True when this line is one already taken from another tile: a way that runs along a tile boundary is cut
+    to the same piece by both of them.
+
+    Keyed by the properties and the number of points, then by where the line starts, so a city's worth of ways
+    with the same tags is not compared one against another.
+    """
+    bucket = (key, len(line))
+    for other in seen.setdefault(bucket, []):
+        if np.abs(other[0] - line[0]).max() > 0.5 and np.abs(other[-1] - line[0]).max() > 0.5:
+            continue  # cheap: a repeat starts where this one starts, at one end or the other
+        # rtol=0: the default relative tolerance on EPSG:2180 coordinates (~600 000) would be 6 m
+        if np.allclose(other, line, rtol=0, atol=0.5) or np.allclose(other[::-1], line, rtol=0, atol=0.5):
+            return True
+    seen[bucket].append(line)
+    return False
+
+
 def read_tiles(tiles: list[tuple[int, int, bytes]], bbox: tuple[float, float, float, float], margin: float = 30.0
                ) -> OsmData:
     """Roads, land cover and water from decoded tiles, in EPSG:2180, kept where they reach the area."""
     e0, n0, e1, n1 = bbox
     box = (e0 - margin, n0 - margin, e1 + margin, n1 + margin)
+    import shapely
+
     out = OsmData(tiles=len(tiles))
+    seen_roads: dict[Any, list[np.ndarray]] = {}
+    seen_water: dict[Any, list[np.ndarray]] = {}
+    squares = {(x, y): _own(x, y) for x, y, data in tiles if data}
+    covered = shapely.union_all(list(squares.values())) if squares else None
     for x, y, data in tiles:
         if not data:
             continue
         layers = decode_tile(data)
+        own = squares[(x, y)]
         extent, feats = layers.get("transportation", (4096, []))
         for gtype, props, parts in feats:
             if gtype != 2:
                 continue
+            keep = {k: props[k] for k in ("class", "subclass", "service", "brunnel", "oneway", "ramp",
+                                          "expressway", "layer", "surface", "level", "indoor")
+                    if k in props}
+            key = tuple(sorted((k, str(v)) for k, v in keep.items()))
             for part in parts:
                 if len(part) < 2:
                     continue
-                line = _to_2180(x, y, part, extent)
-                if _near(line, box):
-                    keep = {k: props[k] for k in ("class", "subclass", "service", "brunnel", "oneway", "ramp",
-                                                  "expressway", "layer", "surface", "level", "indoor")
-                            if k in props}
-                    out.roads.append({**keep, "line": line})
+                for line in _cut(_to_2180(x, y, part, extent), own, covered):
+                    if _near(line, box) and not _repeat(seen_roads, key, line):
+                        out.roads.append({**keep, "line": line})
         for lname in AREA_LAYERS:
             extent, feats = layers.get(lname, (4096, []))
             for gtype, props, parts in feats:
@@ -298,11 +356,14 @@ def read_tiles(tiles: list[tuple[int, int, bytes]], bbox: tuple[float, float, fl
         for gtype, props, parts in feats:
             if gtype != 2:
                 continue
+            key = (props.get("class", ""), props.get("brunnel", ""))
             for part in parts:
-                line = _to_2180(x, y, part, extent)
-                if len(part) >= 2 and _near(line, box):
-                    out.waterways.append({"class": props.get("class", ""), "brunnel": props.get("brunnel", ""),
-                                          "line": line})
+                if len(part) < 2:
+                    continue
+                for line in _cut(_to_2180(x, y, part, extent), own, covered):
+                    if _near(line, box) and not _repeat(seen_water, key, line):
+                        out.waterways.append({"class": props.get("class", ""), "brunnel": props.get("brunnel", ""),
+                                              "line": line})
         out.buildings += _buildings(x, y, layers.get("building", (4096, [])), box)
     return out
 

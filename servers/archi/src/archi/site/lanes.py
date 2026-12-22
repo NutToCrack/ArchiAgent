@@ -7,8 +7,8 @@ the final lines.
   two directions of a road without a central reservation it is continuous. Where a turn lane runs only
   TURN_RUN_M before the junction, the line beside it is drawn only that far. Edge lines are not drawn: whether a
   road has kerbs is not in the data. Every line made this way is marked source "osm", guessed true.
-- Zebra crossings (highway=crossing with crossing=zebra or marked, or a footway=crossing way) become stripes across
-  the carriageway.
+- Zebra crossings (highway=crossing with crossing=zebra or marked, or a footway=crossing way) become a band of
+  stripes from kerb to kerb: each stripe runs along the road, STRIPE_M wide, GAP_M from the next (sign P-10).
 - lanes.json holds the result. A person (or Claude, after looking at the orthophoto) may edit it; entries marked
   "edited": true survive a new fetch.
 """
@@ -21,6 +21,7 @@ import urllib.parse
 from typing import Any
 
 import numpy as np
+import shapely
 from shapely.geometry import LineString, Point
 
 from ..config import ArchiError, Deadline
@@ -40,6 +41,17 @@ LANE_KINDS = ("road",)
 MIN_LANE_M = 2.4  # lines are not drawn for lanes narrower than this (the tags and the width disagree)
 LANE_LIMIT = 8
 ZEBRA = ("zebra", "marked", "yes")
+
+# Where lane lines stop. A way ends at the junction's centre node, so a line drawn along the whole way runs
+# through the junction box; on the road the lines stop at the stop line, before the crossing carriageway.
+RANK = {"motorway": 6, "trunk": 5, "primary": 4, "secondary": 3, "tertiary": 2, "busway": 2, "minor": 1}
+JUNCTION_M = 1.0  # ways whose ends lie this close meet (the tiles keep positions to about 0.4 m)
+CONTINUES_COS = 0.866  # an arm within 30 degrees of straight on is the same road going on, not a crossing one
+BOX_M = 0.5  # lane lines stop this far before the edge of the crossing carriageway
+CROSSING_GAP_M = 0.5  # and this far either side of a zebra
+NEAR_JUNCTION_M = 12.0  # a zebra or a stop line this close to a junction belongs to it: no lines in between
+MIN_PIECE_M = 2.0  # what is left of a line after trimming must be at least this long to be drawn (one dash)
+PRIVATE_SERVICE = ("driveway", "parking_aisle", "drive-through")  # as roads.PRIVATE_SERVICE: no junction
 
 
 def _tags(raw: dict[str, str]) -> dict[str, str]:
@@ -222,7 +234,9 @@ def lane_lines(road: dict[str, Any], tags: dict[str, str]) -> list[dict[str, Any
 
 
 def zebra(road: dict[str, Any], e: float, n: float, cid: str, kind: str) -> dict[str, Any]:
-    """A zebra crossing across a carriageway: striped bars along the road, as closed rings, 4 m long."""
+    """A zebra crossing across a carriageway: stripes along the road, STRIPE_M wide and GAP_M apart, side by side
+    from kerb to kerb, each CROSSING_LENGTH_M long (the standard's least; the photo, where it shows the crossing,
+    gives the real length). Each stripe is a closed ring."""
     line = LineString(road["line"])
     at = line.project(Point(e, n))
     p = np.array(line.interpolate(at).coords[0])
@@ -231,13 +245,14 @@ def zebra(road: dict[str, Any], e: float, n: float, cid: str, kind: str) -> dict
     d = (b - a) / max(np.linalg.norm(b - a), 1e-9)  # along the road
     across = np.array([-d[1], d[0]])
     half = float(road["width_m"]) / 2
-    stripes, x = [], -CROSSING_LENGTH_M / 2
-    while x + STRIPE_M <= CROSSING_LENGTH_M / 2 + 1e-9:  # bars run across the road, one after another along it
-        c = p + d * x
-        ring = [c - across * half, c + across * half, c + across * half + d * STRIPE_M,
-                c - across * half + d * STRIPE_M]
+    count = max(1, int((2 * half + GAP_M + 1e-9) // (STRIPE_M + GAP_M)))
+    y = -(count * STRIPE_M + (count - 1) * GAP_M) / 2  # the band of stripes centred on the carriageway
+    p0, p1 = p - d * CROSSING_LENGTH_M / 2, p + d * CROSSING_LENGTH_M / 2
+    stripes = []
+    for _ in range(count):
+        ring = [p0 + across * y, p1 + across * y, p1 + across * (y + STRIPE_M), p0 + across * (y + STRIPE_M)]
         stripes.append(np.round(np.array(ring + [ring[0]]), 3).tolist())
-        x += STRIPE_M + GAP_M
+        y += STRIPE_M + GAP_M
     return {"id": f"crossing-{cid}", "road": road["id"], "centre": [round(float(p[0]), 3), round(float(p[1]), 3)],
             "length_m": CROSSING_LENGTH_M, "width_m": round(2 * half, 2), "kind": kind, "stripes": stripes,
             "source": "osm", "guessed": True}
@@ -263,6 +278,160 @@ def build(roads: list[dict[str, Any]], ways: dict[str, dict[str, Any]], crossing
         if best is not None:
             stripes.append(zebra(best, c["e"], c["n"], c["id"], c["crossing"]))
     return lines, stripes
+
+
+def _rank(road: dict[str, Any]) -> int:
+    return RANK.get(str(road.get("kind", "")), 0)
+
+
+def _same_level(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """On the ground together, or on the same bridge: a road passing over another does not meet it."""
+    return a.get("brunnel", "") == b.get("brunnel", "") and a.get("layer") == b.get("layer")
+
+
+def _junctions(roads: list[dict[str, Any]]) -> list[tuple[np.ndarray, list[tuple[str, np.ndarray, float]]]]:
+    """Where carriageways meet: [(point, arms)], an arm being (road id, unit direction leaving the point,
+    distance along the road at the point). A road that passes through the point rather than ending there
+    gives two arms, one each way."""
+    cars = {r["id"]: (r, LineString(r["line"])) for r in roads
+            if r.get("level", "road") == "road" and len(r.get("line", [])) >= 2
+            and r.get("brunnel", "") != "tunnel" and r.get("service", "") not in PRIVATE_SERVICE}
+    nodes: list[tuple[np.ndarray, dict[str, Any]]] = []  # (point, the road whose end it is)
+    for r, g in cars.values():
+        for end in (np.asarray(g.coords[0]), np.asarray(g.coords[-1])):
+            if not any(np.hypot(*(end - p)) <= JUNCTION_M for p, _ in nodes):
+                nodes.append((end, r))
+    out = []
+    for p, owner in nodes:
+        arms: list[tuple[str, np.ndarray, float]] = []
+        for rid, (r, g) in cars.items():
+            if g.distance(Point(p)) > JUNCTION_M or not _same_level(r, owner):
+                continue
+            pts = np.asarray(g.coords)
+            at_start, at_end = np.hypot(*(pts[0] - p)) <= JUNCTION_M, np.hypot(*(pts[-1] - p)) <= JUNCTION_M
+            if at_start:
+                arms.append((rid, _unit(pts[1] - pts[0]), 0.0))
+            if at_end:
+                arms.append((rid, _unit(pts[-2] - pts[-1]), g.length))
+            if not at_start and not at_end:  # passes through: the point lies on the way
+                s = g.project(Point(p))
+                a = np.asarray(g.interpolate(max(0.0, s - 1.0)).coords[0])
+                b = np.asarray(g.interpolate(min(g.length, s + 1.0)).coords[0])
+                arms += [(rid, _unit(b - a), s), (rid, _unit(a - b), s)]
+        if len({rid for rid, _, _ in arms}) >= 2:
+            out.append((p, arms))
+    return out
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    return v / max(float(np.hypot(*v)), 1e-9)
+
+
+def _stretch(g: LineString, s0: float, s1: float, width: float) -> Any:
+    """The carriageway between two distances along its centre line, as a polygon with square ends."""
+    from shapely.ops import substring
+
+    s0, s1 = max(0.0, min(s0, s1)), min(g.length, max(s0, s1))
+    if s1 - s0 < 0.05:
+        return None
+    return substring(g, s0, s1).buffer(width / 2 + 1.0, cap_style="flat", join_style="round")
+
+
+def trim(lines: list[dict[str, Any]], crossings: list[dict[str, Any]], roads: list[dict[str, Any]]
+         ) -> list[dict[str, Any]]:
+    """Lane lines cut where paint is not: inside a junction box, across a zebra crossing, and between a stop line
+    and the junction it guards.
+
+    - At a junction, an arm's lines stop BOX_M before the edge of the widest crossing carriageway of its own
+      rank or higher. A main road keeps its lines past a side street; the side street's lines stop at the
+      main road's edge. An arm that only continues the road (within 30 degrees of straight on) is not a
+      crossing carriageway.
+    - A zebra cuts the lines of its road for its length plus CROSSING_GAP_M either side, and, when it lies within
+      NEAR_JUNCTION_M of a junction, all the way to that junction's box.
+    - A stop line cuts the lines it spans (span_m, measured on the photo; else the approach side, which in
+      right-hand traffic is the right half looking towards the junction) from itself to the junction.
+    A line cut into pieces keeps its origin (part_of, from_m), so its dashes keep their rhythm."""
+    by_id = {r["id"]: r for r in roads if len(r.get("line", [])) >= 2}
+    geoms = {rid: LineString(r["line"]) for rid, r in by_id.items()}
+    widths = {rid: float(r["width_m"]) for rid, r in by_id.items()}
+    # cuts: road id -> [(polygon, lines it applies to: None for all, else a test on the entry)]
+    cuts: dict[str, list[tuple[Any, Any]]] = {}
+    nodes_on: dict[str, list[float]] = {}  # road id -> distances along it of its junctions
+
+    for p, arms in _junctions(roads):
+        for rid, direction, s in arms:
+            nodes_on.setdefault(rid, []).append(s)
+            others = [(oid, odir) for oid, odir, _ in arms
+                      if oid != rid and float(direction @ odir) > -CONTINUES_COS]
+            reach = max((widths[oid] / 2 for oid, _ in others if _rank(by_id[oid]) >= _rank(by_id[rid])),
+                        default=0.0)
+            if reach > 0:
+                poly = _stretch(geoms[rid], s - reach - BOX_M, s + reach + BOX_M, widths[rid])
+                if poly is not None:
+                    cuts.setdefault(rid, []).append((poly, None))
+
+    def to_junction(rid: str, s: float, reach: float) -> float | None:
+        near = [n for n in nodes_on.get(rid, []) if abs(n - s) <= reach]
+        return min(near, key=lambda n: abs(n - s)) if near else None
+
+    for c in crossings:
+        rid = c.get("road")
+        if rid not in geoms or not c.get("centre"):
+            continue
+        g = geoms[rid]
+        s = g.project(Point(c["centre"][0], c["centre"][1]))
+        half = float(c.get("length_m", CROSSING_LENGTH_M)) / 2 + CROSSING_GAP_M
+        s0, s1 = s - half, s + half
+        n = to_junction(rid, s, half + NEAR_JUNCTION_M)
+        if n is not None:
+            s0, s1 = min(s0, n), max(s1, n)
+        poly = _stretch(g, s0, s1, widths[rid])
+        if poly is not None:
+            cuts.setdefault(rid, []).append((poly, None))
+
+    for x in lines:
+        rid = x.get("road")
+        if x.get("kind") != "stop_line" or rid not in geoms or len(x.get("line", [])) < 2:
+            continue
+        g = geoms[rid]
+        mid = np.mean(np.asarray(x["line"], dtype=np.float64)[:, :2], axis=0)
+        s = g.project(Point(mid))
+        n = to_junction(rid, s, NEAR_JUNCTION_M + 4.0)
+        if n is None:
+            continue
+        span = x.get("span_m")
+        if span:
+            d0, d1 = float(span[0]) - 0.3, float(span[1]) + 0.3
+        else:  # right-hand traffic: the approach is the right half looking towards the junction
+            d0, d1 = (-widths[rid], 0.3) if n > s else (-0.3, widths[rid])
+        poly = _stretch(g, s, n, widths[rid])
+        if poly is not None:
+            cuts.setdefault(rid, []).append((poly, lambda e, d0=d0, d1=d1: "offset_m" not in e
+                                             or d0 <= float(e["offset_m"]) <= d1))
+
+    out = []
+    for x in lines:
+        rid = x.get("road")
+        if x.get("kind") == "stop_line" or x.get("traced") or rid not in cuts or len(x.get("line", [])) < 2:
+            out.append(x)  # a traced line is paint where it is, through the box or not
+            continue
+        polys = [poly for poly, test in cuts[rid] if test is None or test(x)]
+        if not polys:
+            out.append(x)
+            continue
+        g = LineString(np.asarray(x["line"], dtype=np.float64)[:, :2])
+        left = g.difference(shapely.union_all(polys))
+        pieces = [q for q in getattr(left, "geoms", [left]) if q.geom_type == "LineString" and q.length >= MIN_PIECE_M]
+        if len(pieces) == 1 and abs(pieces[0].length - g.length) < 1e-6:
+            out.append(x)
+            continue
+        origin = x.get("part_of", x["id"])
+        base = float(x.get("from_m") or 0.0)
+        for k, q in enumerate(pieces):
+            start = g.project(Point(q.coords[0]))
+            out.append({**x, "id": f"{x['id']}-t{k}", "line": np.round(np.asarray(q.coords), 3).tolist(),
+                        "part_of": origin, "from_m": round(base + start, 2)})
+    return out
 
 
 def merge(old: dict[str, Any] | None, lines: list[dict[str, Any]], crossings: list[dict[str, Any]]

@@ -46,15 +46,85 @@ def test_turn_lane_line_runs_only_before_the_junction():
     assert turn["line"][-1][0] == pytest.approx(E0 + 60)
 
 
-def test_zebra_crossing_is_stripes_across_the_carriageway():
+def test_zebra_crossing_is_a_band_of_stripes_along_the_road_from_kerb_to_kerb():
     road = _road()
     c = lanes.zebra(road, E0, N0 + 1.0, "node-1", "zebra")
     assert c["source"] == "osm" and c["guessed"] is True and c["length_m"] == 4.0
-    assert len(c["stripes"]) == 4  # 0.5 m bars and 0.5 m gaps over 4 m
+    assert len(c["stripes"]) == 14  # 0.5 m stripes and 0.5 m gaps across the 14 m carriageway
     for ring in c["stripes"]:
         poly = Polygon(ring)
-        assert poly.is_valid and poly.area == pytest.approx(14.0 * 0.5, rel=1e-6)  # across the full width
-        assert abs(poly.bounds[3] - poly.bounds[1] - 14.0) < 1e-6  # bar runs across the road (north-south)
+        assert poly.is_valid and poly.area == pytest.approx(4.0 * 0.5, rel=1e-6)
+        assert abs(poly.bounds[2] - poly.bounds[0] - 4.0) < 1e-6  # the stripe runs along the road (east-west)
+        assert abs(poly.bounds[3] - poly.bounds[1] - 0.5) < 1e-6
+    ys = sorted(Polygon(ring).bounds[1] for ring in c["stripes"])
+    assert ys[0] == pytest.approx(N0 - 6.75) and ys[-1] == pytest.approx(N0 + 6.25)  # centred on the carriageway
+    assert all(b - a == pytest.approx(1.0) for a, b in zip(ys, ys[1:]))
+
+
+def _way(rid, a, b, kind="secondary", width=14.0):
+    return {"id": rid, "level": "road", "kind": kind, "width_m": width, "oneway": False,
+            "line": [[E0 + a[0], N0 + a[1]], [E0 + b[0], N0 + b[1]]]}
+
+
+FOUR = {"lanes": "4", "lanes:forward": "2", "lanes:backward": "2"}
+
+
+def _xs(line):
+    return sorted(p[0] - E0 for p in line)
+
+
+def test_lane_lines_stop_before_the_crossing_carriageway_at_a_crossroads():
+    """OSM ways end at the junction's centre node, so untrimmed lines cross the whole box."""
+    roads = [_way("a1", (-60, 0), (0, 0)), _way("a2", (0, 0), (60, 0)),
+             _way("b1", (0, -60), (0, 0), width=10.0), _way("b2", (0, 0), (0, 60), width=10.0)]
+    lines = [x for r in roads for x in lanes.lane_lines(r, FOUR)]
+    assert all(_xs(x["line"])[-1] == pytest.approx(0.0) for x in lines if x["road"] == "a1")  # to the node
+    out = lanes.trim(lines, [], roads)
+    a1 = [x for x in out if x["road"] == "a1"]
+    assert len(a1) == 3 and all(_xs(x["line"])[-1] == pytest.approx(-(10 / 2 + lanes.BOX_M)) for x in a1)
+    b1 = [x for x in out if x["road"] == "b1"]
+    assert all(max(p[1] - N0 for p in x["line"]) == pytest.approx(-(14 / 2 + lanes.BOX_M)) for x in b1)
+    assert all(x["part_of"] == x["id"].rsplit("-t", 1)[0] and x["from_m"] == 0.0 for x in a1)
+
+
+def test_a_main_road_keeps_its_lines_past_a_side_street_which_stops_at_its_edge():
+    main = _way("a", (-60, 0), (60, 0))
+    side = _way("b", (0, -60), (0, 0), kind="minor", width=6.0)
+    lines = lanes.lane_lines(main, FOUR) + lanes.lane_lines(side, {"lanes": "2"})
+    out = lanes.trim(lines, [], [main, side])
+    assert [x["line"] for x in out if x["road"] == "a"] == [x["line"] for x in lines if x["road"] == "a"]
+    b = [x for x in out if x["road"] == "b"]
+    assert len(b) == 1 and max(p[1] - N0 for p in b[0]["line"]) == pytest.approx(-(14 / 2 + lanes.BOX_M))
+
+
+def test_lines_break_for_a_zebra_and_run_to_the_junction_only_beyond_it():
+    main = _way("a", (-60, 0), (60, 0))
+    lines = lanes.lane_lines(main, FOUR)
+    mid = lanes.zebra(main, E0 + 20, N0, "n1", "zebra")  # mid-block: a gap, nothing more
+    out = lanes.trim(lines, [mid], [main])
+    centre = sorted((x for x in out if x["offset_m"] == 0.0), key=lambda x: _xs(x["line"])[0])
+    assert len(centre) == 2
+    assert _xs(centre[0]["line"])[-1] == pytest.approx(20 - 2 - lanes.CROSSING_GAP_M)
+    assert _xs(centre[1]["line"])[0] == pytest.approx(20 + 2 + lanes.CROSSING_GAP_M)
+    assert centre[1]["from_m"] == pytest.approx(60 + 22.5)  # so its dashes keep the line's rhythm
+    # before a junction: the lines stop at the zebra and nothing is drawn between it and the box
+    roads = [_way("a1", (-60, 0), (0, 0)), _way("b1", (0, -60), (0, 0)), _way("b2", (0, 0), (0, 60))]
+    lines = lanes.lane_lines(roads[0], FOUR)
+    near = lanes.zebra(roads[0], E0 - 10, N0, "n2", "zebra")
+    out = lanes.trim(lines, [near], roads)
+    assert all(_xs(x["line"])[-1] == pytest.approx(-10 - 2 - lanes.CROSSING_GAP_M) for x in out)
+
+
+def test_a_stop_line_cuts_the_lanes_it_spans_up_to_the_junction():
+    roads = [_way("a1", (-60, 0), (0, 0)), _way("b1", (0, -60), (0, 0)), _way("b2", (0, 0), (0, 60))]
+    lines = lanes.lane_lines(roads[0], FOUR)  # offsets -3.5, 0, 3.5; the approach is the right half, y < 0
+    stop = {"id": "stop-a1", "road": "a1", "kind": "stop_line", "type": "continuous", "span_m": [-7.0, 0.0],
+            "line": [[E0 - 14, N0 - 7], [E0 - 14, N0]], "source": "orthophoto", "guessed": False}
+    out = lanes.trim(lines + [stop], [], roads)
+    assert any(x.get("kind") == "stop_line" for x in out)  # the stop line itself is never cut
+    ends = {x["offset_m"]: _xs(x["line"])[-1] for x in out if x.get("kind") != "stop_line"}
+    assert ends[-3.5] == pytest.approx(-14) and ends[0.0] == pytest.approx(-14)
+    assert ends[3.5] == pytest.approx(-(14 / 2 + lanes.BOX_M))  # the other direction runs on to the box
 
 
 def _element_way(way_id, line_2180, tags):
@@ -126,28 +196,81 @@ def _lanes_job(jobs, name):
     return name, gis
 
 
-def test_lane_lines_in_the_cad_files(jobs):
+def test_markings_are_surfaces_on_a_layer_of_their_own_in_the_cad_files(jobs):
     from archi.site.tools import export_site_model
 
     name, _ = _lanes_job(jobs, "site-synthetic-lanes-0000")
     data = export_site_model(name, formats=["dxf", "obj", "ifc"]).data
     folder = jobs / name / "cad"
-    assert "LANE_LINES" in data["layers"]["model"] and "CROSSINGS" in data["layers"]["model"]
-    assert data["layers"]["plan"]["LANE_LINES"] == 0.13 and data["layers"]["plan"]["CROSSINGS"] == 0.13
-    for f in ("site-plan.dxf", "site.dxf"):
-        lines = (folder / f).read_text(encoding="ascii").splitlines()
-        pairs = list(zip(lines[0::2], lines[1::2]))
-        assert ("6", "ARCHI_LANE") in pairs and ("6", "Continuous") in pairs  # dashed and continuous lines
-        assert ("2", "ARCHI_LANE") in pairs  # the linetype is declared
+    # each kind of marking on its own layer, not one bucket
+    assert {"MARKING_LINE_BROKEN", "MARKING_LINE_CONTINUOUS", "MARKING_CROSSING"} <= set(data["layers"]["model"])
+    assert data["layers"]["plan"]["MARKING_LINE_BROKEN"] == 0.13
     obj = (folder / "site.obj").read_text(encoding="ascii")
-    assert obj.count("g lane_line_") == 2 and obj.count("g crossing_stripe_") == 4
+    assert obj.count("g marking_continuous") == 1 and obj.count("g marking_crossing") == 1
+    assert "g marking_dashed" in obj
+    # paint is a surface now: the markings carry faces, not just vertices
+    groups = obj.split("\ng ")
+    painted = [g for g in groups if g.startswith("marking_")]
+    assert painted and all(any(ln.startswith("f ") for ln in g.splitlines()) for g in painted)
     # 2 cm above the road, which here is the ground
     zs = [float(x.split()[3]) for x in obj.splitlines() if x.startswith("v ")]
     assert min(zs) > 0.0
     import ifcopenshell
 
     ifc = ifcopenshell.open(str(folder / "site.ifc"))
-    assert {a.Name for a in ifc.by_type("IfcAnnotation")} >= {"Lane lines", "Zebra crossings"}
+    assert {e.Name for e in ifc.by_type("IfcCivilElement")} >= {"Continuous lane lines", "Zebra crossings"}
+    assert {e.ObjectType for e in ifc.by_type("IfcCivilElement")} >= {"RoadMarking"}
+
+
+def test_a_broken_line_is_cut_into_dashes_each_the_width_of_real_paint(jobs):
+    import numpy as np
+
+    from archi.site import markings
+
+    # a straight 60 m line, as _lanes_job draws it
+    centre = np.column_stack([np.linspace(0.0, 60.0, 61), np.zeros(61), np.zeros(61)])
+    runs = markings.dash_runs(centre)
+    assert len(runs) > 1
+    lengths = [float(np.hypot(*(r[-1, :2] - r[0, :2]))) for r in runs]
+    assert all(abs(x - markings.DASH_M) < 1e-6 for x in lengths[:-1])  # the last one is cut by the end
+    gaps = [float(runs[i + 1][0, 0] - runs[i][-1, 0]) for i in range(len(runs) - 1)]
+    assert all(abs(g - markings.GAP_M) < 1e-6 for g in gaps)
+    verts, faces = markings.ribbon(runs[0], markings.LINE_M)
+    assert len(faces) == 2 * (len(runs[0]) - 1)
+    assert abs(float(verts[:, 1].max() - verts[:, 1].min()) - markings.LINE_M) < 1e-9
+
+
+def test_the_dashes_of_one_line_keep_their_rhythm_across_the_pieces_it_was_cut_into():
+    """lane_detect cuts a line where the photo stopped showing it. Without a phase every piece starts its
+    dashes afresh, so the pattern breaks at each join and the paint reads as scattered."""
+    import numpy as np
+
+    from archi.site import markings
+
+    whole = np.column_stack([np.linspace(0.0, 60.0, 61), np.zeros(61), np.zeros(61)])
+    full = [float(r[0, 0]) for r in markings.dash_runs(whole)]
+    cut_at = 23.0
+    first = whole[whole[:, 0] <= cut_at]
+    second = whole[whole[:, 0] >= cut_at] - np.array([cut_at, 0.0, 0.0])
+    pieced = ([float(r[0, 0]) for r in markings.dash_runs(first, phase=0.0)]
+              + [float(r[0, 0]) + cut_at for r in markings.dash_runs(second, phase=cut_at)])
+    period = markings.DASH_M + markings.GAP_M
+    assert all(any(abs(a - b) < 1e-6 for b in full) for a in pieced)  # every dash falls where it would have
+    assert all(abs((a - full[0]) % period) < 1e-6 for a in pieced)    # one rhythm, not two
+    # and without the phase the second piece would start its own pattern
+    naive = [float(r[0, 0]) + cut_at for r in markings.dash_runs(second)]
+    assert not all(any(abs(a - b) < 1e-6 for b in full) for a in naive)
+
+
+def test_a_zebra_stripe_ring_becomes_its_axis_and_its_width():
+    import numpy as np
+
+    from archi.site import markings
+
+    stripe = lanes.zebra(_road(width=8.0), E0 + 10, N0, "node-9", "zebra")["stripes"][0]
+    axis, width = markings.ring_axis(np.asarray(stripe))
+    assert abs(width - lanes.STRIPE_M) < 1e-6  # the stripe is as wide as it was drawn
+    assert abs(float(np.hypot(*(axis[1] - axis[0]))) - lanes.CROSSING_LENGTH_M) < 1e-6  # and as long as the crossing
 
 
 def test_lane_lines_show_on_the_map_at_1_to_500_and_not_at_1_to_2000(jobs):

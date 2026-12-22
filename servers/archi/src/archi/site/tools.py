@@ -496,8 +496,12 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
         from . import lane_detect
 
         info = json.loads((gis / ORTHOPHOTO_INFO).read_text(encoding="utf-8"))
+        land: dict[str, Any] = {}
+        for name in ("street_land.json", "greenery.json"):
+            if (gis / name).is_file():
+                land.update(json.loads((gis / name).read_text(encoding="utf-8")))
         try:
-            report = lane_detect.detect(gis / ORTHOPHOTO_FILE, info, roads, buildings)
+            report = lane_detect.detect(gis / ORTHOPHOTO_FILE, info, roads, buildings, land)
             lines, crossings, seen = lane_detect.combine(report, roads, lines, crossings)
         except (OSError, ValueError) as exc:  # a photo that cannot be read leaves the calculated lines
             warnings.append(tr("site.lane_detect_failed", error=str(exc)))
@@ -511,6 +515,7 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
                 if few:
                     warnings.append(tr("site.lane_photo_hidden", n=few))
                 warnings.append(tr("site.lane_photo_year", year=seen["year"] or "?"))
+    lines = lanes.trim(lines, crossings, roads)  # no paint in the junction box, across a zebra, past a stop line
     path = gis / LANES_FILE
     old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     lines, crossings = lanes.merge(old, lines, crossings)

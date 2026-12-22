@@ -24,23 +24,70 @@ def _px(e, n):
     return ((e - BBOX[0]) / PIXEL, (BBOX[3] - n) / PIXEL)
 
 
-def _photo(path, tree=True):
+PATH = {"id": "osm-2", "level": "path", "kind": "path", "subclass": "footway", "width_m": 2.0, "oneway": False,
+        "line": [[E0 - 60, N0 - 9.0], [E0 + 60, N0 - 9.0]]}  # the footway on the pavement
+
+
+ARROWS = {  # painted arrows: a straight one in the eastbound lane, a left-turn one in the westbound lane
+    "straight": ((E0 - 45.0, N0 - 1.6), (1.0, 0.0), None),  # (tail, direction of travel, bend of the head)
+    "left": ((E0 + 45.0, N0 + 4.9), (-1.0, 0.0), "left")}
+ARROW_SHAFT_M, ARROW_SHAFT_W_M, ARROW_HEAD_M, ARROW_HEAD_W_M = 3.0, 0.18, 1.2, 0.9
+
+
+def _arrow(d, tail, direction, bend):
+    """A P-8 arrow: a shaft and a triangular head; a bent head points 45 degrees to the left of travel."""
+    paint = (236, 236, 232)
+    t, u = np.asarray(tail, dtype=float), np.asarray(direction, dtype=float)
+    left = np.array([-u[1], u[0]])
+    base = t + u * ARROW_SHAFT_M
+    d.polygon([_px(*p) for p in (t + left * ARROW_SHAFT_W_M / 2, base + left * ARROW_SHAFT_W_M / 2,
+                                  base - left * ARROW_SHAFT_W_M / 2, t - left * ARROW_SHAFT_W_M / 2)], fill=paint)
+    hd = (u + left) / np.sqrt(2.0) if bend == "left" else u  # a bent head sits off the shaft's axis, to its side
+    base = base + left * ARROW_HEAD_W_M / 3 if bend == "left" else base
+    hl = np.array([-hd[1], hd[0]])
+    d.polygon([_px(*p) for p in (base + hl * ARROW_HEAD_W_M / 2, base + hd * ARROW_HEAD_M,
+                                  base - hl * ARROW_HEAD_W_M / 2)], fill=paint)
+
+
+def _photo(path, tree=True, kerb=False, arrows=False, skew=0.0, stop=False):
     img = Image.new("RGB", (W, H), (112, 145, 92))  # grass
     d = ImageDraw.Draw(img)
     d.rectangle([*_px(E0 - 60, N0 + 6.0), *_px(E0 + 60, N0 - 6.0)], fill=(104, 104, 110))  # the carriageway
     paint = (236, 236, 232)
+    if kerb:  # a paved pavement south of the road, a pale concrete kerb at its edge, and an edge line beside it
+        d.rectangle([*_px(E0 - 60, N0 - 6.0), *_px(E0 + 60, N0 - 12.0)], fill=(150, 146, 140))
+        for k in range(0, 400):  # paving slabs 0.3 m square, every other one a shade paler
+            for m in range(20):
+                if (k + m) % 2:
+                    x, y = E0 - 60 + k * 0.3, N0 - 6.0 - m * 0.3
+                    d.rectangle([*_px(x, y), *_px(x + 0.3, y - 0.3)], fill=(160, 156, 150))
+        d.rectangle([*_px(E0 - 60, N0 - 6.0), *_px(E0 + 60, N0 - 6.15)], fill=(214, 212, 206))
+        d.rectangle([*_px(E0 - 60, N0 - 5.6 + 0.06), *_px(E0 + 60, N0 - 5.6 - 0.06)], fill=paint)
 
     def bar(x0, x1, y0, y1):
         d.rectangle([*_px(x0, y1), *_px(x1, y0)], fill=paint)
 
     bar(E0 - 60, E0 + 60, N0 + CENTRE_OFF - 0.075, N0 + CENTRE_OFF + 0.075)  # the continuous centre line
-    for y in (-3.1, 3.1):  # dashes 3 m long every 9 m
+    for y in (-3.1, 3.1):  # dashes 3 m long every 9 m, none through the zebra
         x = E0 - 59.0
         while x < E0 + 58:
-            bar(x, x + 3.0, N0 + y - 0.075, N0 + y + 0.075)
+            if x + 3.0 < E0 + 19.5 or x > E0 + 24.5:
+                bar(x, x + 3.0, N0 + y - 0.075, N0 + y + 0.075)
             x += 9.0
-    for k in range(4):  # a zebra across the whole road: bars 0.5 m wide every 1 m
-        bar(E0 + 20 + k, E0 + 20.5 + k, N0 - 6.0, N0 + 6.0)
+    for k in range(12):  # a zebra from kerb to kerb: stripes 0.5 m wide along the road, every 1 m, 4 m long
+        if not skew:
+            bar(E0 + 20, E0 + 24, N0 - 6.0 + k, N0 - 5.5 + k)
+        else:  # the stripes turned by `skew` degrees about the zebra's centre, as at a slanting junction arm
+            c = np.array([E0 + 22.0, N0])
+            rot = np.array([[np.cos(np.radians(skew)), -np.sin(np.radians(skew))],
+                            [np.sin(np.radians(skew)), np.cos(np.radians(skew))]])
+            corners = np.array([[20.0, -6.0 + k], [24.0, -6.0 + k], [24.0, -5.5 + k], [20.0, -5.5 + k]])
+            d.polygon([_px(*(c + (q - [22.0, 0.0]) @ rot.T)) for q in corners], fill=paint)
+    if stop:  # a stop line across the eastbound half, 0.5 m wide, 8 m before the zebra
+        bar(E0 + 11.5, E0 + 12.0, N0 - 6.0, N0 + CENTRE_OFF)
+    if arrows:
+        for tail, direction, bend in ARROWS.values():
+            _arrow(d, tail, direction, bend)
     if tree:
         te, tn, r = TREE
         d.ellipse([*_px(te - r, tn + r), *_px(te + r, tn - r)], fill=(54, 104, 48))
@@ -48,9 +95,9 @@ def _photo(path, tree=True):
     return {"bbox": BBOX, "pixel_m": PIXEL, "year": 2025}
 
 
-def _run(tmp_path, tree=True, pixel_info=None):
+def _run(tmp_path, tree=True, pixel_info=None, kerb=False, arrows=False, skew=0.0, stop=False):
     path = tmp_path / "o.jpg"
-    info = _photo(path, tree)
+    info = _photo(path, tree, kerb, arrows, skew, stop)
     info.update(pixel_info or {})
     calc, _ = lanes.build([ROAD], {"osm-1": {"osm_way": 1, "tags": TAGS}}, [])
     report = lane_detect.detect(path, info, [ROAD], [])
@@ -62,41 +109,191 @@ def _offsets(line):
     return np.mean([p[1] for p in line]) - N0
 
 
-def test_painted_lines_are_found_within_20_cm_with_the_right_types(tmp_path):
+def test_painted_lines_are_traced_within_20_cm_in_the_paints_own_course(tmp_path):
     calc, lines, _, summary = _run(tmp_path, tree=False)
     seen = [x for x in lines if x["source"] == "orthophoto" and x.get("kind") != "stop_line"]
     painted = [-3.1, CENTRE_OFF, 3.1]
-    assert len(seen) == 3
+    # the centre line is one traced line through the zebra (a 4 m gap chains); each broken line stops at the
+    # zebra, since the dashes were left out from +19.5 to +24.5 and that gap is longer than a broken line's
+    assert len(seen) == 5 and all(x["traced"] and x["guessed"] is False for x in seen)
+    assert not [x for x in lines if x["source"] == "osm"]  # the photo shows the road: no calculated lines
     by = {}
     for x in seen:
         nearest = min(painted, key=lambda v: abs(v - _offsets(x["line"])))
         assert abs(nearest - _offsets(x["line"])) < 0.2  # within 20 cm of the painted line
-        assert x["guessed"] is False
-        by[nearest] = x
-    assert sorted(by) == painted
-    assert by[CENTRE_OFF]["type"] == "continuous" and by[-3.1]["type"] == "dashed" and by[3.1]["type"] == "dashed"
+        xs = [p[0] - E0 for p in x["line"]]
+        if nearest != CENTRE_OFF:
+            assert max(xs) <= 20.0 + 0.3 or min(xs) >= 24.0 - 0.3  # not across the zebra
+            # a broken line: its type from its own dashes (3 m every 9 m, nearest the P-1a pattern of 4 and 8),
+            # each dash where the paint is
+            assert x["type"] == "dashed" and x["sign"] == "P-1a", (x["sign"], x["dash_m"], x["gap_m"])
+            assert x["dash_m"] == pytest.approx(3.0, abs=0.3) and x["gap_m"] == pytest.approx(6.0, abs=0.3)
+            start = x["line"][0][0] - E0
+            for a, b in x["dashes"]:
+                left = min(start + a, start + b) if xs[-1] > xs[0] else min(start - a, start - b)
+                assert (left + 59.0) % 9.0 < 0.4 or (left + 59.0) % 9.0 > 8.6, (left, a, b)  # a drawn dash's start
+        else:
+            assert min(xs) < -58 and max(xs) > 58
+            assert x["type"] == "continuous" and x["sign"] == "P-2a" and len(x["dashes"]) >= 1
+        by.setdefault(nearest, []).append(x)
+    assert sorted(by) == painted and len(by[CENTRE_OFF]) == 1
     assert summary["roads"]["osm-1"]["coverage"] > 0.9
+
+
+def test_an_edge_line_beside_the_kerb_is_traced_and_the_kerb_is_not(tmp_path):
+    _, lines, _, _ = _run(tmp_path, tree=False, kerb=True)
+    seen = [x for x in lines if x["source"] == "orthophoto" and x.get("kind") != "stop_line"]
+    offs = sorted(_offsets(x["line"]) for x in seen)
+    # the edge line has pavement beyond its outer side, but asphalt right beside it and is far brighter than the
+    # pavement; the kerb is bright too, but has the pavement right beside it. The other edge is grass
+    assert [o for o in offs if abs(o + 5.6) < 0.2], offs
+    assert not [o for o in offs if abs(o + 6.0) < 0.25], offs
+    assert len(seen) == 6, offs
+
+
+def test_the_road_surface_is_the_carriageway_and_not_the_pavement(tmp_path):
+    from archi.site import road_surface
+
+    path = tmp_path / "o.jpg"
+    info = _photo(path, tree=False, kerb=True)
+    photo = lane_detect.Photo(path, info)
+    found = road_surface.surface(photo, [ROAD, PATH], [], {})
+    assert found["voted"]
+    road = found["road"]
+    rows = lambda a, b: slice(int((BBOX[3] - (N0 + a)) / PIXEL), int((BBOX[3] - (N0 + b)) / PIXEL))
+    assert road[rows(5.5, -5.5)].mean() > 0.97  # the carriageway, paint and all
+    assert road[rows(-6.5, -11.5)].mean() < 0.03  # the pavement: paving slabs, with the footway on it
+    assert road[rows(13.0, 7.0)].mean() < 0.01  # the grass
+
+
+def test_painted_arrows_are_read_with_their_type_and_direction_of_travel(tmp_path):
+    _, _, _, summary = _run(tmp_path, tree=False, arrows=True)
+    found = sorted(summary["symbols"], key=lambda a: a["centre"][0])
+    assert [a["type"] for a in found] == ["straight", "left"]
+    straight, left = found
+    assert straight["bearing_deg"] == pytest.approx(90.0, abs=3.0) and straight["forward"] is True
+    assert left["bearing_deg"] == pytest.approx(270.0, abs=3.0) and left["forward"] is False
+    assert straight["road"] == "osm-1" and left["road"] == "osm-1"
+    for a, (tail, _, _) in zip(found, ARROWS.values()):  # the centre reported is on the shaft's tail half
+        assert abs(a["centre"][1] - tail[1]) < 0.2 and abs(a["centre"][0] - tail[0]) < ARROW_SHAFT_M
+        assert 1.0 < a["area_m2"] < 1.6 and 3.9 < a["length_m"] < 4.8
+        ring = np.asarray(a["outline"])
+        assert ring.shape[0] >= 5 and np.abs(ring[:, 1] - tail[1]).max() < 1.6
+
+
+def test_the_direction_field_gives_every_traced_line_what_travels_on_its_sides(tmp_path):
+    _, lines, _, summary = _run(tmp_path, tree=False, arrows=True)
+    assert summary["flow"]["travel_known"] > 0.7 and summary["flow"]["coherent"] > 0.7
+    seen = [x for x in lines if x["source"] == "orthophoto" and x.get("kind") != "stop_line"]
+    assert len(seen) == 5
+    for x in seen:
+        off = _offsets(x["line"])
+        east = x["line"][-1][0] > x["line"][0][0]  # the line's own course runs east
+        if abs(off - CENTRE_OFF) < 0.2:  # eastbound traffic south of the centre line, westbound north of it:
+            assert x["flow"]["role"] == "centre"  # the lane on the line's right runs with it, whichever way it is drawn
+            assert x["flow"]["right"] == "with" and x["flow"]["left"] == "against"
+        else:  # a line between two lanes going the same way, as the right-hand rule and the arrows say
+            assert x["flow"]["role"] == "lane", (off, x["flow"])
+            assert x["flow"]["left"] == x["flow"]["right"] == (("with" if east else "against") if off < 0
+                                                               else ("against" if east else "with"))
+    _, lines, _, _ = _run(tmp_path, tree=False, kerb=True)
+    edge = [x for x in lines if x["source"] == "orthophoto" and abs(_offsets(x["line"]) + 5.6) < 0.2]
+    assert len(edge) == 1 and edge[0]["flow"]["role"] == "edge"  # the pavement on one side, eastbound on the other
+
+
+ARC_R, ARC_X = 40.0, 30.0  # a bend of radius 40 m, centred 40 m south of N0, spanning 30 m either side of E0
+
+
+def _arc(offset, x0=-ARC_X, x1=ARC_X, n=80):
+    """Points along the bend at this offset from its centre line (positive outwards, north)."""
+    a0, a1 = np.arcsin(x0 / ARC_R), np.arcsin(x1 / ARC_R)
+    a = np.linspace(a0, a1, n)
+    r = ARC_R + offset
+    return np.column_stack([E0 + r * np.sin(a), N0 - ARC_R + r * np.cos(a)])
+
+
+def _bend_photo(path):
+    """A road on a bend: continuous edge lines, and a broken centre line of 3 m dashes 12 m apart along it, so
+    that a chord across a gap misses the bend by 0.45 m."""
+    img = Image.new("RGB", (W, H), (112, 145, 92))
+    d = ImageDraw.Draw(img)
+    paint = (236, 236, 232)
+    ring = np.vstack([_arc(3.5), _arc(-3.5)[::-1]])
+    d.polygon([_px(*p) for p in ring], fill=(104, 104, 110))
+    for off in (3.0, -3.0):
+        d.polygon([_px(*p) for p in np.vstack([_arc(off + 0.075), _arc(off - 0.075)[::-1]])], fill=paint)
+    s = 0.0
+    while s + 3.0 < 2 * ARC_X - 2:  # dashes by their chord positions along x, near enough on this radius
+        x0 = -ARC_X + 1.0 + s
+        d.polygon([_px(*p) for p in np.vstack([_arc(0.075, x0, x0 + 3.0, 12), _arc(-0.075, x0, x0 + 3.0, 12)[::-1]])],
+                  fill=paint)
+        s += 15.0
+    img.save(path, quality=95)
+    return {"bbox": BBOX, "pixel_m": PIXEL, "year": 2025}
+
+
+def test_a_broken_line_on_a_bend_is_bridged_along_the_bend_not_the_chord(tmp_path):
+    path = tmp_path / "o.jpg"
+    info = _bend_photo(path)
+    road = {"id": "osm-1", "level": "road", "kind": "secondary", "width_m": 7.0, "oneway": False,
+            "line": np.round(_arc(0.0, n=20), 3).tolist()}
+    report = lane_detect.detect(path, info, [road], [])
+    lines, _, _ = lane_detect.combine(report, [road], [], [])
+    centre = [x for x in lines if x.get("traced") and any(g > 10.0 for g in x["gaps_m"])]
+    assert len(centre) == 1, [(x["strokes"], x["gaps_m"]) for x in lines]
+    assert centre[0]["strokes"] >= 3 and centre[0]["flow"]["role"] == "centre"
+    pts = np.asarray(centre[0]["line"])
+    r = np.hypot(pts[:, 0] - E0, pts[:, 1] - (N0 - ARC_R))
+    assert np.abs(r - ARC_R).max() < 0.15, np.abs(r - ARC_R).max()  # a chord would stray 0.45 m inside the bend
+    for off in (3.0, -3.0):  # the edge lines are read too, each on the bend
+        edge = [x for x in lines if x.get("traced") and x["painted_m"] > 50
+                and abs(np.hypot(x["line"][0][0] - E0, x["line"][0][1] - (N0 - ARC_R)) - (ARC_R + off)) < 0.3]
+        assert len(edge) == 1 and edge[0]["flow"]["role"] == "edge"
 
 
 def test_zebra_crossing_is_found(tmp_path):
     _, _, crossings, _ = _run(tmp_path, tree=False)
     seen = [c for c in crossings if c["source"] == "orthophoto"]
-    assert len(seen) == 1 and seen[0]["kind"] == "zebra" and len(seen[0]["stripes"]) == 4
+    assert len(seen) == 1 and seen[0]["kind"] == "zebra" and len(seen[0]["stripes"]) == 12
     assert seen[0]["centre"][0] == pytest.approx(E0 + 22.0, abs=0.6)
+    assert seen[0]["length_m"] == pytest.approx(4.0, abs=0.3)
+    for ring in seen[0]["stripes"]:  # each stripe runs along the road, 0.5 m wide, from +20 to +24
+        xs, ys = [p[0] - E0 for p in ring], [p[1] - N0 for p in ring]
+        assert min(xs) == pytest.approx(20.0, abs=0.3) and max(xs) == pytest.approx(24.0, abs=0.3)
+        assert max(ys) - min(ys) == pytest.approx(0.5, abs=0.15)
 
 
-def test_the_hidden_stretch_is_filled_from_the_calculated_lines_and_marked_guessed(tmp_path):
+def test_a_slanting_zebra_and_a_stop_line_are_read_where_they_are_painted(tmp_path):
+    _, lines, crossings, _ = _run(tmp_path, tree=False, skew=25.0, stop=True)
+    seen = [c for c in crossings if c["source"] == "orthophoto"]
+    assert len(seen) == 1 and seen[0]["traced"] and len(seen[0]["stripes"]) == 12
+    z = seen[0]
+    assert z["centre"][0] == pytest.approx(E0 + 22.0, abs=0.5) and z["centre"][1] == pytest.approx(N0, abs=0.5)
+    assert z["length_m"] == pytest.approx(4.0, abs=0.3) and z["width_m"] == pytest.approx(11.5, abs=0.5)
+    bearing = np.degrees(np.arctan2(z["axis"][0], z["axis"][1])) % 180.0  # the stripes' own course
+    assert bearing == pytest.approx(90.0 - 25.0, abs=3.0)
+    for ring in z["stripes"]:  # each stripe its own slanting rectangle, 0.5 m wide and 4 m long
+        r = np.asarray(ring[:4])
+        sides = np.linalg.norm(np.diff(np.vstack([r, r[:1]]), axis=0), axis=1)
+        assert sorted(sides)[0] == pytest.approx(0.5, abs=0.15) and sorted(sides)[-1] == pytest.approx(4.0, abs=0.3)
+    stops = [x for x in lines if x.get("kind") == "stop_line"]
+    assert len(stops) == 1 and stops[0]["traced"] and stops[0]["road"] == "osm-1"
+    (ax, ay), (bx, by) = stops[0]["line"]
+    assert abs(ax - bx) < 0.3 and ax == pytest.approx(E0 + 11.75, abs=0.3)  # across the road, where it is painted
+    assert min(ay, by) == pytest.approx(N0 - 6.0, abs=0.4) and max(ay, by) == pytest.approx(N0 + CENTRE_OFF, abs=0.4)
+    d0, d1 = stops[0]["span_m"]  # offsets from the road's line, left positive: the whole southern half
+    assert d0 == pytest.approx(-6.0, abs=0.4) and d1 == pytest.approx(CENTRE_OFF, abs=0.4)
+
+
+def test_a_tree_over_the_lines_does_not_break_them(tmp_path):
     calc, lines, _, summary = _run(tmp_path, tree=True)
     assert summary["roads"]["osm-1"]["photo"] is True
-    centre = [x for x in lines if abs(_offsets(x["line"]) - 0.0) < 0.3 and x["road"] == "osm-1"]
-    guessed = [x for x in centre if x["guessed"]]
-    seen = [x for x in centre if not x["guessed"]]
-    assert seen and guessed
-    hidden = [(min(p[0] for p in x["line"]) - E0, max(p[0] for p in x["line"]) - E0) for x in guessed]
-    assert any(a <= TREE[0] - E0 + 1 and b >= TREE[0] - E0 - 1 for a, b in hidden)  # under the tree
-    assert all(x["source"] == "osm" for x in guessed) and all(x["source"] == "orthophoto" for x in seen)
-    # the guessed part is the calculated line: offset 0, not the painted 0.2
-    assert all(abs(_offsets(x["line"])) < 0.05 for x in guessed)
+    centre = [x for x in lines if abs(_offsets(x["line"]) - CENTRE_OFF) < 0.1 and x["road"] == "osm-1"]
+    assert len(centre) == 1 and centre[0]["traced"]
+    # the strokes either side of the crown are chained across it (a 10 m gap), so the line runs under the tree
+    xs = [p[0] - E0 for p in centre[0]["line"]]
+    assert min(xs) < TREE[0] - E0 - 6 and max(xs) > TREE[0] - E0 + 6
+    assert not [x for x in lines if x["source"] == "osm"]
 
 
 def test_a_road_the_photo_barely_shows_keeps_the_calculated_lines(tmp_path):
@@ -109,7 +306,8 @@ def test_a_road_the_photo_barely_shows_keeps_the_calculated_lines(tmp_path):
     report = lane_detect.detect(path, info, [ROAD], [])
     lines, _, summary = lane_detect.combine(report, [ROAD], calc, [])
     assert summary["roads"]["osm-1"]["photo"] is False
-    assert lines == calc
+    assert all(c in lines for c in calc)  # and what the photo still shows is traced beside them
+    assert [x for x in lines if x.get("traced")]
 
 
 def test_coarse_photos_find_no_lane_lines_and_very_coarse_ones_nothing(tmp_path):
@@ -118,6 +316,83 @@ def test_coarse_photos_find_no_lane_lines_and_very_coarse_ones_nothing(tmp_path)
     assert [c["kind"] for c in crossings if c["source"] == "orthophoto"] == ["zebra"]
     _, lines, crossings, summary = _run(tmp_path, tree=False, pixel_info={"pixel_m": 0.5})
     assert summary["mode"] == "none" and all(x["guessed"] for x in lines)
+
+
+def test_a_crossing_survives_on_a_road_whose_length_is_not_a_whole_number_of_steps(tmp_path):
+    """The centre line is sampled at length / (n - 1), which equals STEP_M only when the length divides by it.
+    A window one step wide then caught a single sample, and every crossing and stop line the photo found was
+    dropped on the way into lanes.json."""
+    odd = dict(ROAD, line=[[E0 - 60, N0], [E0 + 59.37, N0]])  # 119.37 m: 477.48 steps of 0.25 m
+    path = tmp_path / "o.jpg"
+    info = _photo(path, tree=False)
+    report = lane_detect.detect(path, info, [odd], [])
+    assert len(report["roads"]["osm-1"]["crossings"]) == 1  # the photo sees it either way
+    _, crossings, _ = lane_detect.combine(report, [odd], [], [])
+    assert [c["kind"] for c in crossings] == ["zebra"]  # and it reaches the model
+    assert len(crossings[0]["stripes"]) == 12
+
+
+def test_a_zebra_across_the_split_between_two_ways_is_still_one_zebra(tmp_path):
+    """OSM splits a street at the crossing node, which puts half the zebra on each piece."""
+    path = tmp_path / "o.jpg"
+    info = _photo(path, tree=False)  # the zebra's centre is at x = +22
+    west = dict(ROAD, id="osm-w", line=[[E0 - 60, N0], [E0 + 22, N0]])
+    east = dict(ROAD, id="osm-e", line=[[E0 + 60, N0], [E0 + 22, N0]])  # drawn the other way round
+    assert [[w["id"] for w, _ in c] for c in lane_detect.chains([west, east])] == [["osm-w", "osm-e"]]
+    assert [rev for c in lane_detect.chains([west, east]) for _, rev in c] == [False, True]
+    report = lane_detect.detect(path, info, [west, east], [])
+    found = [(rid, z) for rid, r in report["roads"].items() for z in r["crossings"]]
+    assert len(found) == 1 and found[0][1]["kind"] == "zebra" and len(found[0][1]["stripes"]) == 12
+    _, crossings, _ = lane_detect.combine(report, [west, east], [], [])
+    assert len(crossings) == 1 and crossings[0]["centre"][0] == pytest.approx(E0 + 22.0, abs=0.6)
+    # the continuous centre line is traced once, across the split, in the paint's own course
+    centre = [x for x in report["traced"] if abs(_offsets(x["line"]) - CENTRE_OFF) < 0.1]
+    assert len(centre) == 1 and min(p[0] for p in centre[0]["line"]) < E0 - 55 < E0 + 55 < max(p[0] for p in centre[0]["line"])
+
+
+def test_streets_are_not_chained_through_a_junction_or_round_a_corner():
+    a = dict(ROAD, id="a", line=[[E0 - 60, N0], [E0, N0]])
+    b = dict(ROAD, id="b", line=[[E0, N0], [E0 + 60, N0]])
+    side = dict(ROAD, id="s", line=[[E0, N0], [E0, N0 + 60]])
+    assert sorted(len(c) for c in lane_detect.chains([a, b, side])) == [1, 1, 1]  # three meet: a junction
+    bend = dict(ROAD, id="c", line=[[E0, N0], [E0 + 40, N0 + 40]])  # 45 degrees: a different street
+    assert sorted(len(c) for c in lane_detect.chains([a, bend])) == [1, 1]
+    assert [len(c) for c in lane_detect.chains([a, b])] == [2]
+
+
+def test_a_crossing_the_photo_shows_on_a_service_road_needs_osm_to_agree(tmp_path):
+    path = tmp_path / "o.jpg"
+    info = _photo(path, tree=False)
+    yard = dict(ROAD, id="osm-y", kind="service")
+    report = lane_detect.detect(path, info, [yard], [])
+    assert report["roads"]["osm-y"]["crossings"]  # seen
+    _, alone, _ = lane_detect.combine(report, [yard], [], [])
+    assert alone == []  # parking bays look just like this
+    agreed = lanes.zebra(yard, E0 + 25.0, N0, "node-7", "zebra")
+    _, both, _ = lane_detect.combine(report, [yard], [], [agreed])
+    assert len(both) == 1 and both[0]["source"] == "orthophoto"  # the photo's, where OSM has one beside it
+
+
+def test_a_window_one_step_wide_still_gives_a_line():
+    frame = lane_detect._frame(np.array([[E0, N0], [E0 + 101.3, N0]]))
+    assert frame["s"][1] - frame["s"][0] != pytest.approx(lane_detect.STEP_M, abs=1e-9)
+    pts = lane_detect._along(frame, 50.0, 50.0 + lane_detect.STEP_M, 0.0)
+    assert pts is not None and len(pts) >= 2
+    assert pts[0][0] == pytest.approx(E0 + 50.0, abs=0.01)  # the ends are interpolated, not snapped
+    assert pts[-1][0] == pytest.approx(E0 + 50.25, abs=0.01)
+
+
+def test_paint_at_one_offset_is_a_line_only_when_it_is_regular_or_nearly_whole():
+    """A queue of light-coloured cars or a tram rail leaves paint-bright pixels in a few scattered pieces at
+    one offset. A broken line is regular; a continuous line covers nearly the whole road."""
+    dashes = [(0, 6), (18, 24), (36, 42), (54, 60)]  # 3 m painted, 6 m bare, in 0.5 m cells
+    runs = [(a, b) for a, b in dashes]
+    gaps = [b0 - a1 for (_, a1), (b0, _) in zip(runs[:-1], runs[1:])]
+    assert lane_detect._kind(runs, gaps, 0.33) == "dashed"
+    assert lane_detect._kind([(0, 190)], [], 0.95) == "continuous"
+    scattered = [(0, 4), (120, 126), (300, 303)]  # three pieces, gaps of 58 m and 87 m
+    s_gaps = [b0 - a1 for (_, a1), (b0, _) in zip(scattered[:-1], scattered[1:])]
+    assert lane_detect._kind(scattered, s_gaps, 0.4) is None
 
 
 def test_fetch_reads_the_photo_and_keeps_edits(tmp_path, monkeypatch):
@@ -140,7 +415,7 @@ def test_fetch_reads_the_photo_and_keeps_edits(tmp_path, monkeypatch):
     _fetch_lanes(tuple(BBOX), [ROAD], [], gis, Deadline(60, "x"), sources, warnings, "now")
     data = json.loads((gis / "lanes.json").read_text(encoding="utf-8"))
     assert data["orthophoto"]["mode"] == "all" and data["orthophoto"]["roads"]["osm-1"]["photo"] is True
-    assert {x["source"] for x in data["lines"]} == {"orthophoto", "osm"}
+    assert {x["source"] for x in data["lines"]} == {"orthophoto"}  # the photo shows the whole road
     assert sources["lanes_orthophoto"]["year"] == 2025 and any("2025" in w for w in warnings)
     # a person corrects one line; a new fetch keeps it
     edited = data["lines"][1]
