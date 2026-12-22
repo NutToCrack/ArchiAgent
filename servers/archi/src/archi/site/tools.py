@@ -499,7 +499,7 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
         ways = lanes.match_ways(elements, roads)
         lines, crossings = lanes.build(roads, ways, lanes.crossings_of(elements))
     except ArchiError as exc:
-        ways, crossings = lanes.remembered(old)
+        ways, crossings = lanes.remembered(old, roads)
         lines, _ = lanes.build(roads, ways, [])
         dated = sources.get("lanes", {}).get("fetched", "") if ways else None
         shows_paint = info is not None and float(info.get("pixel_m") or 1.0) <= lane_detect.PIXEL_ALL_M

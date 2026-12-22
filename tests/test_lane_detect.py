@@ -377,6 +377,13 @@ def test_a_crossing_the_photo_shows_on_a_service_road_needs_osm_to_agree(tmp_pat
     agreed = lanes.zebra(yard, E0 + 25.0, N0, "node-7", "zebra")
     _, both, _ = lane_detect.combine(report, [yard], [], [agreed])
     assert len(both) == 1 and both[0]["source"] == "orthophoto"  # the photo's, where OSM has one beside it
+    # the next fetch, with Overpass down: the crossing that took the place of OSM's is the word that there is one
+    _, again, _ = lane_detect.combine(report, [yard], [], lanes.remembered({"crossings": both}, [yard])[1])
+    assert again == both
+    bare = {**report, "roads": {"osm-y": {**report["roads"]["osm-y"], "crossings": []}}, "traced_crossings": []}
+    _, gone, _ = lane_detect.combine(bare, [yard], [], lanes.remembered({"crossings": both}, [yard])[1])
+    assert gone == []  # and no more than that: a photo that no longer shows it takes it away
+    assert lanes.remembered({"crossings": both}, [ROAD, dict(yard, kind="secondary")])[1] == []  # needs no OSM there
 
 
 def test_a_window_one_step_wide_still_gives_a_line():

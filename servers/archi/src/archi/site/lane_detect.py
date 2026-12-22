@@ -554,7 +554,7 @@ def combine(report: dict[str, Any], roads: list[dict[str, Any]], lines: list[dic
     stays, guessed. Returns (lines, crossings, a summary for lanes.json)."""
     by_road = {r["id"]: r for r in roads}
     out_lines: list[dict[str, Any]] = []
-    out_cross = list(crossings)
+    out_cross = [c for c in crossings if c.get("source") != "orthophoto"]  # not what an older photo showed
     summary: dict[str, Any] = {"mode": report["mode"], "pixel_m": report["pixel_m"], "year": report["year"], "roads": {}}
     if "arrows" in report:
         # the directional arrows the paint shows (arrows.find), each with the standard's drawing laid on it, and

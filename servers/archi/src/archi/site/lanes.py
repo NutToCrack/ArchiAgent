@@ -436,11 +436,16 @@ def trim(lines: list[dict[str, Any]], crossings: list[dict[str, Any]], roads: li
     return out
 
 
-def remembered(old: dict[str, Any] | None) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
-    """(ways, crossings) as an earlier lanes.json had them from OpenStreetMap, for when Overpass does not answer."""
+def remembered(old: dict[str, Any] | None, roads: list[dict[str, Any]]
+               ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """(ways, crossings) as an earlier lanes.json had them from OpenStreetMap, for when Overpass does not answer. A
+    crossing the photo shows on a service road is among them: it was kept because OpenStreetMap has one there, which
+    it then replaced (lane_detect.combine)."""
     if not old:
         return {}, []
-    return dict(old.get("ways") or {}), [c for c in old.get("crossings", []) if c.get("source") == "osm"]
+    service = {r["id"] for r in roads if r.get("kind") == "service"}
+    return dict(old.get("ways") or {}), [c for c in old.get("crossings", [])
+                                         if c.get("source") == "osm" or c.get("road") in service]
 
 
 def merge(old: dict[str, Any] | None, lines: list[dict[str, Any]], crossings: list[dict[str, Any]]
