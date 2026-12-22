@@ -101,6 +101,7 @@
   "site.no_lanes": "Nie udało się połączyć z usługą Overpass OpenStreetMap ({error}): obszar nie ma linii pasów. Spróbuj warstwy lanes później.",
   "site.no_lane_tags": "Żadna droga na obszarze nie ma w OpenStreetMap tagów pasów ruchu: brak linii pasów (przejścia dla pieszych są nadal rysowane).",
   "site.no_orthophoto": "Nie udało się pobrać ortofotomapy ({error}): eksport nie będzie miał tekstury.",
+  "site.orthophoto_partly_coarse": "Dokładna ortofotomapa GUGiK ({year}) kończy się wewnątrz obszaru: resztę wypełnia mniej dokładna, z której nie odczytuje się oznakowania pasów.",
   "site.orthophoto_undated": "Skorowidz GUGiK nie podał daty ortofotomapy dla tego miejsca: jej wiek jest nieznany.",
   "site.no_lod2": "GUGiK nie ma modeli budynków LoD2 (kształtów dachów) dla tego obszaru: budynki zostają z płaskimi dachami.",
   "site.lod2_partial": {"one": "{n} z {total} budynków nie ma modelu LoD2 i zostaje z płaskim dachem.", "few": "{n} z {total} budynków nie ma modelu LoD2 i zostaje z płaskimi dachami.", "many": "{n} z {total} budynków nie ma modelu LoD2 i zostaje z płaskimi dachami."},

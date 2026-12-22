@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy.spatial import cKDTree
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Polygon, box
 
 PIXEL_ALL_M = 0.10  # finer than this: lane lines too; up to PIXEL_BARS_M: zebra crossings and stop lines only
 PIXEL_BARS_M = 0.25
@@ -131,6 +131,7 @@ class Photo:
         self.px_e = (self.e1 - self.e0) / self.w
         self.px_n = (self.n1 - self.n0) / self.h
         self.pixel = float(info.get("pixel_m") or self.px_e)
+        self.coarse = [box(*b) for b in info.get("coarse", [])]  # filled from a coarser photo: nothing to read there
 
     def to_px(self, xy: np.ndarray) -> list[tuple[float, float]]:
         return [((e - self.e0) / self.px_e, (self.n1 - n) / self.px_n) for e, n in np.asarray(xy)[:, :2]]
@@ -493,7 +494,7 @@ def detect(path: Any, info: dict[str, Any], roads: list[dict[str, Any]], buildin
         report["symbols"] = read.get("symbols", [])  # the bicycle and wheelchair symbols (symbols.find)
         report["traced_stops"] = read["stop_lines"]
         report["classifier"] = read["classifier"]  # what lane_class dropped before the chaining
-    tall = []
+    tall = list(photo.coarse)
     for b in buildings:
         h = float(b["top_h"]) - float(b["base_h"])
         if h >= LEAN_MIN_HEIGHT_M and len(b["footprint"]) >= 3:

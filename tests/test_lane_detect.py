@@ -395,6 +395,21 @@ def test_paint_at_one_offset_is_a_line_only_when_it_is_regular_or_nearly_whole()
     assert lane_detect._kind(scattered, s_gaps, 0.4) is None
 
 
+def test_nothing_is_read_where_a_coarser_photo_fills_in(tmp_path):
+    """The fine photo ends at x = E0 + 5; beyond it the picture is a coarse one stretched, and what looks like paint
+    there is no evidence. A road the fine photo hardly reaches keeps its calculated lines."""
+    from archi.site import lane_trace
+
+    path = tmp_path / "o.jpg"
+    info = {**_photo(path, tree=False), "coarse": [[E0 + 5.0, BBOX[1], BBOX[2], BBOX[3]]]}
+    read = lane_trace.read_paint(lane_detect.Photo(path, info), [ROAD], [])
+    assert read["lines"] and max(p[0] for x in read["lines"] for p in x["line"]) < E0 + 5.5 and not read["zebras"]
+    most = {"coarse": [[E0 - 40.0, BBOX[1], BBOX[2], BBOX[3]]]}
+    calc, lines, crossings, summary = _run(tmp_path, tree=False, pixel_info=most)
+    assert summary["roads"]["osm-1"]["photo"] is False and {c["id"] for c in calc} <= {x["id"] for x in lines}
+    assert max(p[0] for x in lines if x["source"] == "orthophoto" for p in x["line"]) < E0 - 39.5
+
+
 def test_fetch_reads_the_photo_and_keeps_edits(tmp_path, monkeypatch):
     import json
 

@@ -94,6 +94,7 @@
   "site.no_lanes": "OpenStreetMap's Overpass service could not be reached ({error}): the area has no lane lines. Try the lanes layer again later.",
   "site.no_lane_tags": "No road in the area has lane tags in OpenStreetMap: there are no lane lines (zebra crossings are still drawn).",
   "site.no_orthophoto": "The orthophoto could not be fetched ({error}): the export has no texture.",
+  "site.orthophoto_partly_coarse": "GUGiK's fine photo ({year}) ends inside the area: the rest is filled from a coarser one, on which no lane markings are read.",
   "site.orthophoto_undated": "GUGiK's sheet index gave no date for the orthophoto here: its age is unknown.",
   "site.no_lod2": "GUGiK has no LoD2 building models (roof shapes) for this area: the buildings keep flat roofs.",
   "site.lod2_partial": {"one": "{n} of {total} buildings has no LoD2 model and keeps a flat roof.", "other": "{n} of {total} buildings have no LoD2 model and keep flat roofs."},

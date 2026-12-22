@@ -233,8 +233,8 @@ def paint_mask(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
     green = (c[:, :, 1] > c[:, :, 0] + 8) & (c[:, :, 1] > c[:, :, 2] + 8)
     unseen = green | (mx < DEEP_DARK_V) | (sat > LD.PAINT_MAX_SAT)
     footprints = [Polygon(b["footprint"]).buffer(FOOTPRINT_M) for b in buildings if len(b.get("footprint", [])) >= 3]
-    if footprints:
-        unseen |= LD._mask(footprints, (0, 0, w, h), photo.to_px)
+    if footprints or photo.coarse:
+        unseen |= LD._mask(footprints + photo.coarse, (0, 0, w, h), photo.to_px)
     surface = surface_of(mx, photo.pixel)
     paint = paint_of(mx, surface)
     looked, asphalt, ground = grow(seed, mx, sat, unseen, paint, surface, photo.pixel)

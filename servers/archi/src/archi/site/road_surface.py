@@ -102,6 +102,8 @@ def features(photo: LD.Photo, cell: int) -> tuple[np.ndarray, np.ndarray, np.nda
     sat = mx - mn
     green = (c[:, :, 1] > c[:, :, 0] + 8) & (c[:, :, 1] > c[:, :, 2] + 8)
     unseen = green | (mx < 25) | (sat > LD.PAINT_MAX_SAT)
+    if photo.coarse:  # blurred ground would teach the vote what this photo's asphalt does not look like
+        unseen |= LD._mask(photo.coarse, (0, 0, photo.w, photo.h), photo.to_px)
     opened = _opened(mx, photo.pixel)
     above = mx - opened
     sx = ndimage.sobel(mx.astype(np.float32), axis=1)

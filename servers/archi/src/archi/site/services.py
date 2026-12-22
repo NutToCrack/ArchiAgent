@@ -30,7 +30,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import numpy as np
 import shapely
@@ -46,7 +46,8 @@ NMT_POINTS = "https://services.gugik.gov.pl/nmt/"
 NMPT_WCS_URL = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMPT/GRID1/WCS/DigitalSurfaceModel"
 BUILDINGS_WMS = "https://integracja.gugik.gov.pl/cgi-bin/ModeleBudynkow3D"
 BUILDINGS_BASE = "https://integracja.gugik.gov.pl/Budynki3D/"
-ORTHO_WMS = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/HighResolution"
+ORTHO_WMS = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/HighResolution"  # 10 cm or finer, else blank
+ORTHO_ANY_WMS = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution"  # the newest of any pixel
 ORTHO_INDEX = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WFS/Skorowidze"  # sheets by year, with pixel size
 EGIB_WFS = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza"
 # The height service answers at most 1,000 heights per request (checked December 2026): past that it lists the
@@ -65,7 +66,8 @@ SOURCES = {
                   "url": BUILDINGS_BASE, "licence": "Free for any use; see GUGiK_Licencja_na_Budynki3D.pdf"},
     "buildings_lod2": {"source": "GUGiK 3D building models, LoD2 (roof shapes generated from laser scanning)",
                        "url": BUILDINGS_BASE, "licence": "Free for any use; see GUGiK_Licencja_na_Budynki3D.pdf"},
-    "orthophoto": {"source": "GUGiK orthophoto (WMS), as the newest sheet over the area", "url": ORTHO_WMS,
+    "orthophoto": {"source": "GUGiK orthophoto (WMS): the newest photo of 10 cm or finer over the area, or the newest of "
+                             "any pixel size where the last years have none that fine", "url": ORTHO_WMS,
                    "licence": "Free for any use (Polish open geodata)"},
     "lanes_orthophoto": {"source": "Lane lines and zebra crossings detected on the GUGiK orthophoto, where it is fine enough "
                                    "(finer than 10 cm for lines, 25 cm for crossings)",
@@ -762,36 +764,119 @@ ORTHO_TILE_PX = 4096  # the most the WMS returns on a side
 ORTHO_MAX_PIXELS = 64_000_000  # a larger area is fetched at a coarser pixel
 ORTHO_YEARS = 12  # years back from this one that the sheet index is asked about
 ORTHO_WORKERS = 4
+ORTHO_FINE_M = 0.10  # a photo this fine shows lane markings. Towns are flown at 5 cm every two or three years and the
+#                      whole country at 25 cm in between, so in a town the newest sheet is often the coarse one
+ORTHO_FINE_LAG = 5  # a fine photo is taken over a newer coarse one when it is at most this many years older
+ORTHO_PROBE_M, ORTHO_PROBE_PX = 20.0, 64  # the small picture that two years are compared on,
+ORTHO_SAME = 1.0  # and the mean difference under which they are the same photo (the same: 0.0, two flights: 20 or more)
+ORTHO_COVER_M = 5.0  # where a fine photo ends is found on a grid this fine (the service is blank from about 13 m)
 
 
-def orthophoto_sheet(bbox: tuple[float, float, float, float], deadline: Deadline) -> dict[str, Any] | None:
-    """The newest orthophoto sheet over the centre of the area: {"year", "pixel_m", "sheet"}, from GUGiK's sheet index
-    (one layer per year), or None when no recent year has one."""
+def _ortho_picture(bbox: tuple[float, float, float, float], width: int, height: int, service: str,
+                   year: int | None, png: bool = False) -> Any:
+    """One picture from an orthophoto service (ORTHO_WMS or ORTHO_ANY_WMS), as it stood at the end of `year` (None:
+    as it stands today). As a PNG it is transparent where the service has no photo."""
+    from PIL import Image
+
+    e0, n0, e1, n1 = bbox
+    dated = year is not None
+    q = {"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "STYLES": "", "CRS": "EPSG:2180",
+         "LAYERS": "Image" if dated and service == ORTHO_WMS else "Raster",
+         "FORMAT": "image/png" if png else "image/jpeg", "BBOX": f"{n0},{e0},{n1},{e1}",  # northing first in this CRS
+         "WIDTH": str(width), "HEIGHT": str(height), **({"TRANSPARENT": "TRUE"} if png else {}),
+         **({"TIME": f"{year}-12-31"} if dated else {})}
+    data = _request(service + ("Time" if dated else "") + "?" + urllib.parse.urlencode(q), timeout=120)
+    if not data.startswith(b"\x89PNG" if png else b"\xff\xd8"):
+        raise ArchiError("GUGiK's orthophoto service did not return an image: " + data[:200].decode("utf-8", "replace"))
+    return Image.open(io.BytesIO(data)).convert("RGBA" if png else "RGB")
+
+
+def _ortho_shown(year: int, service: str, east: float, north: float) -> bool:
+    """Does the service show a photo of that year there? The index lists a sheet before the service has it (in 4 of
+    40 towns, December 2026), and the picture is then still the older photo, the same as a year earlier. A
+    service that does not answer leaves the index believed."""
+    r = ORTHO_PROBE_M / 2
+    try:
+        now, before = (np.asarray(_ortho_picture((east - r, north - r, east + r, north + r), ORTHO_PROBE_PX,
+                                                 ORTHO_PROBE_PX, service, y, png=True), dtype=np.int16)
+                       for y in (year, year - 1))
+    except ArchiError:
+        return True
+    return float(np.abs(now - before).mean()) >= ORTHO_SAME
+
+
+def orthophoto_sheets(bbox: tuple[float, float, float, float], deadline: Deadline) -> Iterator[dict[str, Any]]:
+    """The photos of the centre of the area that GUGiK's services show, newest year first, the finest of each year:
+    {"year", "pixel_m", "sheet"}, from the sheet index (one layer per year), read as far back as the caller goes on.
+    Only colour photos: the index lists infrared sheets as well."""
     e0, n0, e1, n1 = bbox
     ce, cn = (e0 + e1) / 2, (n0 + n1) / 2
-    for year in range(datetime.now(timezone.utc).year, datetime.now(timezone.utc).year - ORTHO_YEARS, -1):
+    this_year = datetime.now(timezone.utc).year
+    for year in range(this_year, this_year - ORTHO_YEARS, -1):
         deadline.check()
         q = {"SERVICE": "WFS", "VERSION": "2.0.0", "REQUEST": "GetFeature", "TYPENAMES": f"gugik:SkorowidzOrtofomapy{year}",
-             "COUNT": "1", "BBOX": f"{cn},{ce},{cn + 1},{ce + 1},EPSG:2180"}  # northing first in this CRS
+             "COUNT": "50", "BBOX": f"{cn},{ce},{cn + 1},{ce + 1},EPSG:2180"}  # northing first in this CRS
         try:
             text = _request(ORTHO_INDEX + "?" + urllib.parse.urlencode(q)).decode("utf-8", "replace")
         except ArchiError:
             continue
-        px = re.search(r"<gugik:piksel>([\d.]+)<", text)
-        if px:
-            sheet = re.search(r"<gugik:godlo>([^<]+)<", text)
-            return {"year": year, "pixel_m": float(px.group(1)), "sheet": sheet.group(1) if sheet else ""}
-    return None
+        found = []
+        for member in text.split("<wfs:member>")[1:]:
+            field = dict(re.findall(r"<gugik:(piksel|kolor|godlo)>([^<]*)<", member))
+            if field.get("piksel") and field.get("kolor", "RGB") == "RGB":
+                found.append({"year": year, "pixel_m": float(field["piksel"]), "sheet": field.get("godlo", "")})
+        for service, of in ((ORTHO_WMS, [s for s in found if s["pixel_m"] <= ORTHO_FINE_M]),
+                            (ORTHO_ANY_WMS, [s for s in found if s["pixel_m"] > ORTHO_FINE_M])):
+            if of and _ortho_shown(year, service, ce, cn):
+                yield min(of, key=lambda s: s["pixel_m"])
+                break
+
+
+def orthophoto_sheet(bbox: tuple[float, float, float, float], deadline: Deadline) -> dict[str, Any] | None:
+    """The photo to use for the area, as orthophoto_sheets gives it: the newest of ORTHO_FINE_M or finer, or the newest
+    of all where every fine one is more than ORTHO_FINE_LAG years older than that; None when no recent year has any."""
+    newest = None
+    for sheet in orthophoto_sheets(bbox, deadline):
+        newest = newest or sheet
+        if newest["year"] - sheet["year"] > ORTHO_FINE_LAG:
+            break
+        if sheet["pixel_m"] <= ORTHO_FINE_M:
+            return sheet
+    return newest
+
+
+def _boxes(cells: np.ndarray, bbox: tuple[float, float, float, float]) -> list[list[float]]:
+    """The true cells of a north-up grid over the bbox, as boxes [e0, n0, e1, n1]: each run of a row, merged with
+    the same run of the rows below it."""
+    e0, n0, e1, n1 = bbox
+    rows, cols = cells.shape
+    open_runs: dict[tuple[int, int], int] = {}
+    out = []
+    for i in range(rows + 1):
+        edge = np.diff(np.concatenate([[0], cells[i].astype(int), [0]])) if i < rows else np.zeros(1, dtype=int)
+        runs = set(zip(np.flatnonzero(edge == 1).tolist(), np.flatnonzero(edge == -1).tolist()))
+        for run in [r for r in open_runs if r not in runs]:
+            top = open_runs.pop(run)
+            out.append([round(e0 + (e1 - e0) * run[0] / cols, 2), round(n1 - (n1 - n0) * i / rows, 2),
+                        round(e0 + (e1 - e0) * run[1] / cols, 2), round(n1 - (n1 - n0) * top / rows, 2)])
+        for run in runs:
+            open_runs.setdefault(run, i)
+    return out
 
 
 def orthophoto(bbox: tuple[float, float, float, float], deadline: Deadline, path: Path) -> dict[str, Any]:
     """The orthophoto of the area as a JPEG at `path`, north up, its corners on the bbox's corners; returns its
-    description: bbox, pixel size in metres, size in pixels, the year and sheet of the newest data over the area."""
+    description: bbox, pixel size in metres, size in pixels, the year and sheet of the photo at the centre. Where a
+    fine photo ends inside the area the newest one of any pixel size fills the rest, and "coarse" lists those parts
+    as boxes: too blurred to read markings on."""
     from PIL import Image
+    from scipy import ndimage
 
     sheet = orthophoto_sheet(bbox, deadline) or {}
     e0, n0, e1, n1 = bbox
-    pixel = max(float(sheet.get("pixel_m", 0.1)), 0.05)
+    native = float(sheet.get("pixel_m", ORTHO_FINE_M))
+    service, year = (ORTHO_WMS if native <= ORTHO_FINE_M else ORTHO_ANY_WMS), sheet.get("year")
+    pixel = max(native, 0.05)
     while ((e1 - e0) / pixel) * ((n1 - n0) / pixel) > ORTHO_MAX_PIXELS:
         pixel *= 1.25
     width, height = max(1, round((e1 - e0) / pixel)), max(1, round((n1 - n0) / pixel))
@@ -801,26 +886,31 @@ def orthophoto(bbox: tuple[float, float, float, float], deadline: Deadline, path
         for y in range(0, height, ORTHO_TILE_PX):
             jobs.append((x, y, min(ORTHO_TILE_PX, width - x), min(ORTHO_TILE_PX, height - y)))
 
-    def tile(job: tuple[int, int, int, int]) -> tuple[tuple[int, int, int, int], bytes]:
+    def tile(job: tuple[int, int, int, int]) -> tuple[tuple[int, int, int, int], Any]:
         x, y, w, h = job
         te0, te1 = e0 + (e1 - e0) * x / width, e0 + (e1 - e0) * (x + w) / width
         tn1, tn0 = n1 - (n1 - n0) * y / height, n1 - (n1 - n0) * (y + h) / height
-        q = {"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": "Raster", "STYLES": "",
-             "FORMAT": "image/jpeg", "CRS": "EPSG:2180", "BBOX": f"{tn0},{te0},{tn1},{te1}", "WIDTH": str(w),
-             "HEIGHT": str(h)}
-        data = _request(ORTHO_WMS + "?" + urllib.parse.urlencode(q), timeout=120)
-        if not data.startswith(b"\xff\xd8"):
-            raise ArchiError("GUGiK's orthophoto service did not return an image: " + data[:200].decode("utf-8", "replace"))
-        return job, data
+        return job, _ortho_picture((te0, tn0, te1, tn1), w, h, service, year)
 
     with ThreadPoolExecutor(ORTHO_WORKERS) as pool:
-        for job, data in pool.map(tile, jobs):
+        for job, part in pool.map(tile, jobs):
             deadline.check()
-            image.paste(Image.open(io.BytesIO(data)).convert("RGB"), (job[0], job[1]))
+            image.paste(part, (job[0], job[1]))
+    coarse: list[list[float]] = []
+    if service == ORTHO_WMS:
+        cols, rows = (max(1, min(ORTHO_TILE_PX, round(d / ORTHO_COVER_M))) for d in (e1 - e0, n1 - n0))
+        alpha = np.asarray(_ortho_picture(bbox, cols, rows, service, year, png=True))[:, :, 3]
+        if (alpha == 0).any():  # a cell more on every side, since the photo ends somewhere inside a cell
+            blank = ndimage.binary_dilation(alpha == 0, structure=np.ones((3, 3), dtype=bool))
+            coarse = _boxes(blank, bbox)
+            size = [max(1, min(ORTHO_TILE_PX, round(d / 0.25))) for d in (e1 - e0, n1 - n0)]
+            under = _ortho_picture(bbox, size[0], size[1], ORTHO_ANY_WMS, None).resize((width, height), Image.BICUBIC)
+            image.paste(under, (0, 0), Image.fromarray(blank).resize((width, height), Image.NEAREST))
     path.parent.mkdir(parents=True, exist_ok=True)
     image.save(path, quality=90)
     return {"file": path.name, "bbox": [e0, n0, e1, n1], "pixel_m": round((e1 - e0) / width, 4), "size_px": [width, height],
-            "year": sheet.get("year"), "sheet": sheet.get("sheet", ""), "native_pixel_m": sheet.get("pixel_m")}
+            "year": year, "sheet": sheet.get("sheet", ""), "native_pixel_m": sheet.get("pixel_m"),
+            **({"coarse": coarse} if coarse else {})}
 
 
 # ----------------------------------------------------------------------------- LoD2 roofs

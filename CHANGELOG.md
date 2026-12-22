@@ -47,6 +47,14 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   stripes of a hatched area are not lines. Measured line by line on the three test sites, the metres on bare
   asphalt fell from 41, 56 and 59 % to 14, 15 and 4 %, and the paint the lines explain rose from 39, 22 and 26 %
   to 47, 38 and 33 %.
+- **The photo is the newest one that can show markings.** The sheet index was asked for the newest sheet of any
+  pixel size, and in a town flown at 5 cm one year and at 25 cm the next it named the coarse one: the fine photo
+  was fetched blurred to 25 cm, too coarse for lines, and with the wrong year (17 of 40 towns checked, Poznań and
+  Łódź among them). Now the newest photo of 10 cm or finer is taken, unless it is over 5 years older than the
+  newest of any size. The index can also list a sheet the service does not show yet (4 of the 40 towns), so
+  the picture itself is compared with the year before's, and the year reported is the year of the picture. Where
+  there is no fine photo the site got a blank white one; it now gets the 25 cm photo, and where a fine photo ends
+  inside the area the rest is filled from the coarse one and left out of the reading of markings.
 - **The road surface is read from the photo** (`site/road_surface.py`). The strips grown by a brightness rule
   stopped at the paving slabs of a tram crossing inside a junction and ran into a car park behind the houses.
   Now the photo is read in 0.2 m cells, each described by its brightness without the paint, colour, fine and

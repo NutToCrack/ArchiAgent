@@ -389,6 +389,8 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
                                      "pixel_m": info["pixel_m"]}
             if info["year"] is None:
                 warnings.append(tr("site.orthophoto_undated"))
+            if info.get("coarse"):
+                warnings.append(tr("site.orthophoto_partly_coarse", year=info["year"] or "?"))
         except ArchiError as exc:
             warnings.append(tr("site.no_orthophoto", error=str(exc)))
     if "surface" in layers:
