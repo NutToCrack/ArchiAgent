@@ -41,7 +41,8 @@ LAND_BEYOND_M = 4.0  # outside the BDOT10k street land, this far beyond the seed
 K = 25  # neighbours in the vote
 TRAIN_MAX = 30000  # samples per class the vote is cast against
 TRAIN_MIN = 300  # under this many of either class the photo cannot teach, and the brightness rule grows the seed
-ASPHALT_P = 0.5  # a cell is asphalt at this share of the vote
+ASPHALT_P = 0.5  # a cell is asphalt at this share of the vote,
+SURE_P = 0.8  # and surely asphalt at this one
 UNSEEN_SHARE = 0.5  # a cell this much unseen (cars, trees, deep shade) casts no vote and is passed through
 PAINT_SHARE = 0.4  # a cell this much paint (or car) is not a positive, though it may well be on the road
 GROW_MAX_M = 12.0  # how far the carriageway may reach beyond the seed
@@ -153,7 +154,7 @@ def vote(F: np.ndarray, pos: np.ndarray, neg: np.ndarray, rng: Any = None) -> np
 
 def surface(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[str, Any]],
             land: dict[str, Any] | None = None) -> dict[str, Any]:
-    """{"road": the carriageway pixels, "asphalt": the pixels voted asphalt (None without a vote), "p": the vote
+    """{"road": the carriageway pixels, "sure": the pixels surely asphalt (None without a vote), "p": the vote
     per cell, "cell": pixels per cell, "voted": whether the photo could teach}. `land` holds the job's
     street_land.json ("roads", "squares", "parking": lists of rings) and greenery.json ("high", "medium",
     "low") when it has them."""
@@ -183,7 +184,7 @@ def surface(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[s
     neg = barrier & (unseen <= 0.5)
     p = vote(F, pos, neg)
     if p is None:
-        return {"road": None, "asphalt": None, "p": None, "cell": cell, "voted": False}
+        return {"road": None, "sure": None, "p": None, "cell": cell, "voted": False}
     p[unseen > UNSEEN_SHARE] = np.nan
     passable = (np.isnan(p) | (p >= ASPHALT_P)) & ~barrier
     region = seed | passable
@@ -207,6 +208,6 @@ def surface(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[s
     up = lambda m: np.repeat(np.repeat(m, cell, axis=0), cell, axis=1)
     full = np.zeros((photo.h, photo.w), dtype=bool)
     full[:nci * cell, :ncj * cell] = up(road)
-    asphalt = np.zeros((photo.h, photo.w), dtype=bool)
-    asphalt[:nci * cell, :ncj * cell] = up(np.nan_to_num(p, nan=0.0) >= ASPHALT_P)
-    return {"road": full, "asphalt": asphalt, "p": p, "cell": cell, "voted": True}
+    sure = np.zeros((photo.h, photo.w), dtype=bool)
+    sure[:nci * cell, :ncj * cell] = up(np.nan_to_num(p, nan=0.0) >= SURE_P)
+    return {"road": full, "sure": sure, "p": p, "cell": cell, "voted": True}

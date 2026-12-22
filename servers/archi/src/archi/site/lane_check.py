@@ -325,7 +325,7 @@ def _read_tile(bits: Bits, corner: tuple[float, float], year: int, pixel: float)
     side = TILE_M + 2 * TILE_MARGIN_M
     bbox = (e0, n0, e0 + side, n0 + side)
     rgb = services.orthophoto_part(bbox, pixel, year)
-    unseen = lane_trace.colours(rgb)[2]
+    unseen = lane_trace.value_of(rgb)[1]
     unseen |= ndimage.binary_opening((rgb >= BLANK_V).all(axis=2), iterations=max(1, int(round(BLANK_M / pixel))))
     shown = np.array([unseen[_cells(b["pts"], bbox, unseen.shape)].mean() < HIDDEN_SHARE for b in bits])
     return shown & on_even_ground(bits, rgb, bbox), shown

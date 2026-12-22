@@ -194,11 +194,22 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   `orthophoto.checked.left_out` with the reason (`survey` or `edge`), and the user is told how much it is. On
   the three labelled sites the check takes out 641 of the 744 m that are no lane line and none of the 94 m
   labelled real; of the 2,248 m it took out in eight towns it was never tuned on, judged by eye, about 180 m
-  were real, some of them where a street was rebuilt since the base map was drawn. About one kept stroke in six
-  is still no lane line, for one in four before: cars, kerbs, signal masts, single zebra stripes. Of 40 towns
-  looked at the base map names its surfaces in 22, is only drawn in 14 (there a line along a drawn outline
-  counts as a kerb) and is missing in 4 (Poznań, Białystok, Koszalin and Nowy Sącz), where only the photos are
-  left to judge by.
+  were real, some of them where a street was rebuilt since the base map was drawn. About one kept stroke in ten
+  is still no lane line, for one in four before (19 of 182 drawn at random in 16 towns the tracer was not made
+  on): signal masts and branches over the road, car roofs, barriers, the shafts of arrows the arrow reader
+  missed, the borders of cycle paths. Of 40 towns looked at the base map names its surfaces in 22, is only drawn
+  in 14 (there a line along a drawn outline counts as a kerb) and is missing in 4 (Poznań, Białystok, Koszalin
+  and Nowy Sącz), where only the photos are left to judge by.
+- **Asphalt is known by the colour the road has in the photo, not by being grey.** A lane line has asphalt on
+  both sides, and only colourless ground passed for asphalt; but many a photo has a cast, and over 20 towns the
+  tracer knew 22 to 72 % of the carriageway for asphalt and dropped the lines on the rest. Now a pixel is held
+  against the road's own colour in that photo at the same brightness, since the shade is bluer than the sun;
+  ground the photo's vote is sure of counts whatever its brightness, such as a patch or a paler lane; and paint
+  counts as ground only on the carriageway. It knows 75 to 88 % now, and the painted metres left after the check
+  rose from 18,704 to 22,305 in those towns (Radom 235 to 750, Rzeszów 1,103 to 1,623, Częstochowa 852 to
+  1,448), hardly at all in the cities the old rule was made on (Kraków 1,345 to 1,362, Warszawa 1,380 to 1,383).
+  Of 88 added strokes drawn at random 61 are lane lines, 3 are borders of cycle paths, 22 are no line and 2 are
+  unclear; some 40 m of real line went.
 - **Lane lines no longer depend on Overpass.** When OpenStreetMap's Overpass service refused, the site got no
   lane lines at all, painted or not. Now the lane tags of the last fetch are used, or, where there are none, the
   lines painted on the photo alone, and the user is told which.

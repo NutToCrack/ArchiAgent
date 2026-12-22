@@ -27,15 +27,22 @@ def _curve(offset, x0=2.0, x1=90.0):
     return LineString(np.column_stack([E0 + xs, N0 + _bend(xs)])).offset_curve(offset)
 
 
-def _paint(tmp_path, lines, stripes=(), blur=1.0):
-    """A photo of the street with each line painted: (curve, [[from, to], ...] in metres along it, width)."""
+def _band(a, b, x0=0.0, x1=92.0):
+    """What lies between two offsets from the street's centre line."""
+    return _curve((a + b) / 2, x0, x1).buffer(abs(b - a) / 2, cap_style="flat")
+
+
+def _paint(tmp_path, lines, stripes=(), blur=1.0, asphalt=(ASPHALT,) * 3, ground=(), footways=()):
+    """A photo of the street with each line painted: (curve, [[from, to], ...] in metres along it, width), on a
+    carriageway of this colour, with any other ground laid over it: (polygon, colour)."""
     img = Image.new("RGB", (round(SIZE[0] / PIXEL), round(SIZE[1] / PIXEL)), (112, 145, 92))
     d = ImageDraw.Draw(img)
 
     def px(g):
         return [((e - E0) / PIXEL, (N0 + SIZE[1] - n) / PIXEL) for e, n in g.exterior.coords]
 
-    d.polygon(px(_curve(0.0, 0.0, 92.0).buffer(6.0, cap_style="flat")), fill=(ASPHALT,) * 3)
+    for shape, colour in [(_band(-6.0, 6.0), asphalt), *ground]:
+        d.polygon(px(shape), fill=colour)
     for curve, runs, width in lines:
         for a, b in runs:
             d.polygon(px(shapely.ops.substring(curve, a, b).buffer(width / 2, cap_style="flat")), fill=(PAINT,) * 3)
@@ -44,9 +51,11 @@ def _paint(tmp_path, lines, stripes=(), blur=1.0):
     path = tmp_path / "street.png"
     img.filter(ImageFilter.GaussianBlur(blur)).save(path)
     photo = lane_detect.Photo(path, {"bbox": BBOX, "pixel_m": PIXEL, "year": 2025})
-    road = {"id": "osm-1", "level": "road", "kind": "secondary", "subclass": "secondary", "width_m": 12.0, "oneway": False,
-            "line": [list(p) for p in _curve(0.0, 0.0, 92.0).simplify(0.05).coords]}
-    return lane_trace.read_paint(photo, [road], [])
+    way = lambda k, level, kind, width, curve: {
+        "id": f"osm-{k}", "level": level, "kind": kind, "subclass": kind, "width_m": width, "oneway": False,
+        "line": [list(p) for p in curve.simplify(0.05).coords]}
+    return lane_trace.read_paint(photo, [way(1, "road", "secondary", 12.0, _curve(0.0, 0.0, 92.0)),
+                                         *(way(k, "path", "footway", 2.0, c) for k, c in enumerate(footways, 2))], [])
 
 
 def _dashes(length, dash, gap, start=0.5):
@@ -128,3 +137,53 @@ def test_the_cheapest_reading_of_runs_and_gaps():
     assert read([2.0, 2.0, 8.0, 2.0, 2.0], [4.0] * 4, [True] * 4) == [(0, 1, False), (2, 2, True), (3, 4, False)]
     assert read([20.0, 20.0], [12.0], [True]) == [(0, 0, True), (1, 1, True)]  # an opening, left open
     assert read([20.0, 20.0], [0.0], [True]) == [(0, 1, True)]  # a gap the photo cannot see costs nothing
+
+
+def _painted(read, curve, a=0.0, b=1000.0):
+    """The metres of paint the traced lines have on this curve between these two distances along it."""
+    part = shapely.ops.substring(curve, a, min(b, curve.length))
+    on = curve.buffer(0.3).intersection(part.buffer(0.5, cap_style="flat"))
+    runs = [shapely.ops.substring(LineString(x["line"]), p, q) for x in read["lines"] for p, q in x["dashes"]]
+    return sum(g.intersection(on).length for g in runs)
+
+
+@pytest.mark.parametrize("asphalt", [(80, 86, 108), (108, 99, 84)])
+def test_lines_are_traced_whatever_the_cast_of_the_photo(tmp_path, asphalt):
+    """Asphalt is grey underfoot, and blue or brown in many a photo: the whole of it, a small brighter patch too."""
+    curve, on_patch = _curve(-2.0), _curve(3.0)
+    patch = (_band(2.2, 3.8, 10.0, 32.0), tuple(v + 8 for v in asphalt))
+    read = _paint(tmp_path, [(curve, [[0.5, curve.length - 0.5]], 0.12), (on_patch, [[10.0, 28.0]], 0.12)],
+                  asphalt=asphalt, ground=[patch])
+    assert _painted(read, curve) > 0.95 * (curve.length - 1) and _painted(read, on_patch) > 17.0
+
+
+def test_the_colour_of_the_road_is_read_in_the_sun_and_in_the_shade(tmp_path):
+    """The shade of a house is bluer than the street in the sun, and neither may stand for the other."""
+    sun, shade = _curve(3.0), _curve(-3.0)
+    read = _paint(tmp_path, [(sun, [[2.0, 42.0]], 0.12), (shade, [[60.0, 90.0]], 0.12)], asphalt=(150, 142, 130),
+                  ground=[(_band(-6.0, 6.0, 55.0, 92.0), (78, 88, 106))])
+    assert _painted(read, sun) > 38.0 and _painted(read, shade) > 28.0
+
+
+def test_a_line_on_a_strip_of_paler_asphalt_is_traced(tmp_path):
+    """Along a filled trench the road's brightness is that of the asphalt around it; the photo's own vote knows both."""
+    line = _curve(-3.5)
+    dashes = _dashes(line.length, 4.0, 2.0)
+    read = _paint(tmp_path, [(line, dashes, 0.12)], footways=[_curve(-9.0)],
+                  ground=[(_band(-4.3, -2.7), (142, 142, 142)), (_band(-11.0, -7.0), (186, 172, 154))])
+    assert _painted(read, line) > 0.9 * sum(b - a for a, b in dashes)
+
+
+def test_a_kerb_beside_paving_as_dark_as_the_road_is_no_line(tmp_path):
+    """Only the colour of that paving says that it is no asphalt."""
+    read = _paint(tmp_path, [(_curve(0.0), [[0.5, 80.0]], 0.12)],
+                  ground=[(_band(-9.0, -6.0), (112, 96, 88)), (_band(-6.25, -6.05), (204, 191, 174))])
+    assert _painted(read, _curve(0.0)) > 70 and _painted(read, _curve(-6.15)) < 1.0
+
+
+def test_a_kerb_beside_a_parapet_is_no_line(tmp_path):
+    """Both are pale and narrow, as paint is; but paint lies on the carriageway."""
+    pale = (204, 191, 174)
+    read = _paint(tmp_path, [(_curve(0.0), [[0.5, 80.0]], 0.12)], footways=[_curve(9.0)],
+                  ground=[(_band(-6.4, -6.2), pale), (_band(-7.1, -6.65), pale), (_band(7.0, 11.0), (186, 172, 154))])
+    assert _painted(read, _curve(0.0)) > 70 and _painted(read, _curve(-6.3)) < 1.0

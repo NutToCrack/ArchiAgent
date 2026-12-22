@@ -36,14 +36,16 @@ from . import arrows, bars, flow, lane_class, markings, road_surface, symbols
 
 MARGIN_M = 0.5  # the carriageway widened by this: the kerb line is the carriageway's own edge
 GROW_MAX_M = 12.0  # and grown into contiguous asphalt up to this far beyond that (a lane the way's width misses, a
-CELL_M = 1.0  # junction box), cell by cell: a cell is asphalt when ASPHALT_SHARE of its pixels are colourless (up to
-ASPHALT_SHARE = 0.7  # ASPHALT_SAT), within ASPHALT_BELOW_V / ASPHALT_ABOVE_V of the seed's surface brightness, or paint;
-ASPHALT_SAT = 12  # pavers are paler and warmer than asphalt, and a zebra's cell is paint and asphalt in turns
+CELL_M = 1.0  # junction box), cell by cell: a cell is asphalt when ASPHALT_SHARE of its pixels are paint, or have the
+ASPHALT_SHARE = 0.7  # road's own colour (off_tint, up to ASPHALT_TINT) and lie within ASPHALT_BELOW_V / ASPHALT_ABOVE_V
+ASPHALT_TINT = 12  # of the seed's surface brightness: pavers are paler and warmer, and a zebra is paint and asphalt
 ASPHALT_BELOW_V, ASPHALT_ABOVE_V = 35, 12
+TINT_V = 16  # the road's colour is read for every so many levels of surface brightness, a shadow being bluer than the
+TINT_SHARE = 0.05  # sun, from the levels this share of the seed lies at: what is rarer in it is a kerb or a car
 ASPHALT_SHARES = (0.25, 0.6)  # the seed's brightness is taken at these quantiles per block (shadow and sun),
 SEED_BLOCK_SHARE = 0.25  # from the blocks the seed covers by this share at least
-SHADOW_V = 70  # a surface darker than this is in shadow, where any dark ground (up to ASPHALT_SAT_SHADOW of colour,
-ASPHALT_SAT_SHADOW = 35  # since shadows are bluish) counts as asphalt: the seed's brightness says nothing there
+SHADOW_V = 70  # a surface darker than this is in shadow, where any dark ground up to ASPHALT_TINT_SHADOW off the
+ASPHALT_TINT_SHADOW = 35  # road's colour counts as asphalt: the seed's brightness says nothing there
 HOLE_MAX_M2 = 60.0  # an island of non-asphalt this small inside the grown corridor (a car, an arrow) is part of it
 FOOTPRINT_M = 1.0  # buildings, widened by this, are never asphalt: a grey roof beside the street is one otherwise
 SIDE_M = (0.4, 0.55, 0.7)  # a lane line has asphalt on both sides, sampled at these offsets; a kerb, a platform
@@ -175,14 +177,14 @@ def _cells(mask: np.ndarray, cell: int) -> np.ndarray:
     return pad.reshape(nb_i, cell, nb_j, cell).mean(axis=(1, 3))
 
 
-def grow(seed: np.ndarray, value: np.ndarray, sat: np.ndarray, unseen: np.ndarray, paint: np.ndarray,
+def grow(seed: np.ndarray, value: np.ndarray, tint: np.ndarray, unseen: np.ndarray, paint: np.ndarray,
          surface: np.ndarray, pixel: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The seed corridor grown into the asphalt around it, cell by cell (CELL_M): a cell is asphalt when
     ASPHALT_SHARE of its pixels look like the seed's own surface (within ASPHALT_BELOW_V / ASPHALT_ABOVE_V of its
-    brightness, up to ASPHALT_SAT of colour) or are paint. Islands up to HOLE_MAX_M2 inside are filled, and only
+    brightness, up to ASPHALT_TINT off its colour) or are paint. Islands up to HOLE_MAX_M2 inside are filled, and only
     cells connected to the seed and within GROW_MAX_M of it are taken. In shadow (SHADOW_V) any dark ground is
-    asphalt too. Returns (corridor, asphalt, ground): every sunlit asphalt cell whether taken or not, and the
-    pixels that look like asphalt or paint at all."""
+    asphalt too. Returns (corridor, asphalt, bare): every sunlit asphalt cell whether taken or not, and the pixels
+    that look like bare asphalt at all."""
     h, w = seed.shape
     cell = max(4, int(round(CELL_M / pixel)))
     block = max(20, int(round(SURFACE_M / pixel)))
@@ -192,8 +194,9 @@ def grow(seed: np.ndarray, value: np.ndarray, sat: np.ndarray, unseen: np.ndarra
     for share in ASPHALT_SHARES:
         ref = _block_surface(value, seed & ~unseen, block, share, int(block * block * SEED_BLOCK_SHARE))
         like |= (value >= ref - ASPHALT_BELOW_V) & (value <= ref + ASPHALT_ABOVE_V)
-    sun = ~unseen & ((like & (sat <= ASPHALT_SAT)) | paint)
-    shadow = ~unseen & (surface <= SHADOW_V) & (value <= surface + ASPHALT_ABOVE_V) & (sat <= ASPHALT_SAT_SHADOW)
+    bare = ~unseen & like & (tint <= ASPHALT_TINT)
+    sun = bare | (paint & ~unseen)
+    shadow = ~unseen & (surface <= SHADOW_V) & (value <= surface + ASPHALT_ABOVE_V) & (tint <= ASPHALT_TINT_SHADOW)
     sun_cells = _cells(sun, cell) >= ASPHALT_SHARE
     cells = sun_cells | (_cells(sun | shadow, cell) >= ASPHALT_SHARE)
     seeds = _cells(seed, cell) > 0
@@ -212,7 +215,7 @@ def grow(seed: np.ndarray, value: np.ndarray, sat: np.ndarray, unseen: np.ndarra
     touching[0] = False
     region = touching[labels] & (ndimage.distance_transform_edt(~seeds) <= GROW_MAX_M / CELL_M)
     up = lambda m: np.repeat(np.repeat(m, cell, axis=0), cell, axis=1)[:h, :w]
-    return seed | up(region), up(sun_cells), sun | shadow
+    return seed | up(region), up(sun_cells), bare | shadow
 
 
 def surface_of(value: np.ndarray, pixel: float) -> np.ndarray:
@@ -237,20 +240,39 @@ def paint_of(value: np.ndarray, surface: np.ndarray) -> np.ndarray:
     return ndimage.binary_propagation(strong, mask=weak)
 
 
-def colours(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(brightness, colour, unseen) of a photo: each pixel's brightest channel, how far apart its channels lie, and
-    whether it shows nothing of a road (greenery, deep shade, anything coloured)."""
+def value_of(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(value, unseen) of a photo: each pixel's brightest channel, and whether it shows nothing of a road (greenery,
+    deep shade, anything coloured)."""
     c = rgb.astype(np.int16)
     mx, mn = c.max(axis=2), c.min(axis=2)
-    sat = mx - mn
     green = (c[:, :, 1] > c[:, :, 0] + 8) & (c[:, :, 1] > c[:, :, 2] + 8)
-    return mx, sat, green | (mx < DEEP_DARK_V) | (sat > LD.PAINT_MAX_SAT)
+    return mx, green | (mx < DEEP_DARK_V) | (mx - mn > LD.PAINT_MAX_SAT)
+
+
+def off_tint(rgb: np.ndarray, surface: np.ndarray, road: np.ndarray) -> np.ndarray:
+    """How far each pixel's colour lies from the road's own: how far apart its channels are once the colour of the
+    bare road (`road`: its pixels, the median of them) at the same surface brightness is taken away. Asphalt is grey
+    underfoot and not in a photo, which has a cast of its own and is bluer in the shade than in the sun."""
+    c = rgb.astype(np.int16)
+    red, blue = c[:, :, 0] - c[:, :, 1], c[:, :, 2] - c[:, :, 1]
+    level = surface // TINT_V
+    every = np.arange(256 // TINT_V)
+    there = level[road]
+    known = [k for k in every if np.count_nonzero(there == k) > TINT_SHARE * there.size]
+    if known:
+        for channel in (red, blue):
+            bare = channel[road]
+            own = np.interp(every, known, [np.median(bare[there == k]) for k in known])
+            channel -= np.rint(own).astype(np.int16)[level]
+    return np.maximum(np.maximum(red, blue), 0) - np.minimum(np.minimum(red, blue), 0)
 
 
 def paint_mask(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[str, Any]],
                land: dict[str, Any] | None = None, lean_mask: bool = True, with_raw: bool = False) -> Any:
     """(paint, looked, ground): the paint pixels of the carriageways, the pixels the photo shows of those
-    carriageways at all, and the pixels that look like asphalt or paint anywhere (for the sides of a stroke).
+    carriageways at all, and the ground a lane line may lie on (for the sides of a stroke): what looks like asphalt
+    anywhere and, on the carriageways, the paint and what road_surface is sure of whatever its brightness (a patch, a
+    paler lane). Off them what looks like paint is a pavement or a roof.
     With `with_raw`, a fourth and a fifth mask: the paint anywhere the photo shows it, carriageway or not, for
     what reaches off the road mask (a zebra's last stripes on a paved tram stop), and the pixels the photo cannot
     see through (deep shade, colour, greenery, a building), for what may hide a stripe.
@@ -263,13 +285,14 @@ def paint_mask(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
         return (empty, empty.copy(), empty.copy(), empty.copy(), empty.copy()) if with_raw \
             else (empty, empty.copy(), empty.copy())
     seed = LD._mask(shapes, (0, 0, w, h), photo.to_px)
-    mx, sat, unseen = colours(photo.rgb)
+    mx, unseen = value_of(photo.rgb)
     footprints = [Polygon(b["footprint"]).buffer(FOOTPRINT_M) for b in buildings if len(b.get("footprint", [])) >= 3]
     if footprints or photo.coarse:
         unseen |= LD._mask(footprints + photo.coarse, (0, 0, w, h), photo.to_px)
     surface = surface_of(mx, photo.pixel)
     paint = paint_of(mx, surface)
-    looked, asphalt, ground = grow(seed, mx, sat, unseen, paint, surface, photo.pixel)
+    tint = off_tint(photo.rgb, surface, seed & ~unseen & ~paint)
+    looked, asphalt, ground = grow(seed, mx, tint, unseen, paint, surface, photo.pixel)
     found = road_surface.surface(photo, roads, buildings, land)
     if found["voted"]:
         looked = found["road"]
@@ -282,6 +305,9 @@ def paint_mask(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
             looked &= ~(LD._mask(lean, (0, 0, w, h), photo.to_px) & ~asphalt & ~seed)
     raw = paint & ~unseen
     paint &= looked
+    ground |= paint
+    if found["voted"]:
+        ground |= looked & found["sure"]
     paint = ndimage.binary_closing(paint, structure=np.ones((MEND_PX, MEND_PX), dtype=bool)) & looked
     if with_raw:
         raw = ndimage.binary_closing(raw, structure=np.ones((MEND_PX, MEND_PX), dtype=bool)) & ~unseen
