@@ -210,6 +210,10 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   1,448), hardly at all in the cities the old rule was made on (Kraków 1,345 to 1,362, Warszawa 1,380 to 1,383).
   Of 88 added strokes drawn at random 61 are lane lines, 3 are borders of cycle paths, 22 are no line and 2 are
   unclear; some 40 m of real line went.
+- **The street reader takes 6 to 16 s a site, for 15 to 213 s before.** It placed every pixel of the box around
+  a street along the street's line, and the box around a long street that runs aslant is mostly houses; now
+  only the pixels of the strip it reads are placed. The numbers it gives are the same on 1,011 streets of 21
+  sites.
 - **Lane lines no longer depend on Overpass.** When OpenStreetMap's Overpass service refused, the site got no
   lane lines at all, painted or not. Now the lane tags of the last fetch are used, or, where there are none, the
   lines painted on the photo alone, and the user is told which.

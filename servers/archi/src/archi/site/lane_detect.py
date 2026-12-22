@@ -180,8 +180,9 @@ def _read_road(photo: Photo, road: dict[str, Any], frame: dict[str, np.ndarray],
     bright, unseen, value = _classify(crop)
     if leaning:
         unseen |= _mask(leaning, (j0, i0, j1, i1), photo.to_px)
-    ii, jj = np.mgrid[i0:i1, j0:j1]
-    xy = photo.world(ii.ravel(), jj.ravel())
+    # only the pixels near the line are placed along it: the box around a street that runs aslant is mostly houses
+    ii, jj = np.nonzero(_mask([LineString(pts).buffer(2 * half + 2)], (j0, i0, j1, i1), photo.to_px))
+    xy = photo.world(ii + i0, jj + j0)
     dist, idx = cKDTree(pts).query(xy)
     rel = xy - pts[idx]
     t = frame["t"][idx]
@@ -190,21 +191,21 @@ def _read_road(photo: Photo, road: dict[str, Any], frame: dict[str, np.ndarray],
     keep = (np.abs(d) <= half) & (s >= END_TRIM_M) & (s <= frame["length"] - END_TRIM_M)
     if keep.sum() < 50:
         return None
-    s, d = s[keep], d[keep]
-    seen = ~unseen.ravel()[keep]
+    s, d, ii, jj = s[keep], d[keep], ii[keep], jj[keep]
+    seen = ~unseen[ii, jj]
     ns = max(1, int(np.ceil(frame["length"] / S_BIN_M)))
     nd = int(np.ceil(2 * half / D_BIN_M))
     k = int(np.clip(S_BIN_M // max(1.5 * photo.pixel, BAR_MIN_BIN_M), 1, BAR_FINE))
     bar_bin = S_BIN_M / k
     si = np.clip((s / S_BIN_M).astype(int), 0, ns - 1)
     # paint is what stands out against the road it is on, stretch by stretch along the road
-    v = value.ravel()[keep]
+    v = value[ii, jj]
     per = max(1, int(round(SURFACE_M / S_BIN_M)))
     block = si // per
     nb = (ns - 1) // per + 1
     surface = _surface(v[seen], block[seen], nb) if seen.any() else np.zeros(nb)
     above = PAINT_ABOVE_ROAD * np.clip((255 - surface) / (255 - ROAD_DARK_V), 0.0, 1.0)
-    isp = bright.ravel()[keep] & (v >= surface[block] + above[block])
+    isp = bright[ii, jj] & (v >= surface[block] + above[block])
     sf = np.clip((s / bar_bin).astype(int), 0, ns * k - 1)
     di = np.clip(((d + half) / D_BIN_M).astype(int), 0, nd - 1)
     total = np.zeros((ns, nd))
