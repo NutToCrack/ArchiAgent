@@ -99,6 +99,20 @@ def test_a_broken_line_beside_a_continuous_one_or_another_broken_one(sign, dash,
         assert x["gaps_m"] == pytest.approx([gap] * (len(runs) - 1), abs=0.2)
 
 
+@pytest.mark.parametrize("dash, gap, crumb", [(1.25, 0.4, 0.0), (1.1, 0.9, 0.3)])
+def test_gaps_that_keep_a_beat(dash, gap, crumb):
+    """Each of the short ones could be a nick in a continuous line: one every 1.65 metres is the gap of a P-3b. In the
+    longer ones a crumb of paint here and there is no dash, and does not join the two beside it."""
+    broken = row(DOWN, dash, gap)
+    middles = [g.bounds[2] + gap / 2 for g in broken[2:9:3]]
+    crumbs = [solid(DOWN, e - crumb / 2, e + crumb / 2)[0] for e in middles if crumb]
+    street = Street().paint(*solid(UP), *broken, *crumbs)
+    first, second = split(street, traced(street))
+    assert [(x["sign"], x["type"]) for x in (first, second)] == [("P-3b", "continuous"), ("P-3b", "dashed")]
+    runs = np.array([[g.bounds[0], g.bounds[2]] for g in broken])
+    assert np.array(paint_of(street, second)) == pytest.approx(runs, abs=0.12)
+
+
 def test_a_soft_photo_of_pale_ground():
     """No place says it strongly there. A row of dashes beside the line does."""
     street = Street(asphalt=(165, 165, 167)).paint(*solid(UP), *row(DOWN, 1.0, 1.0))
@@ -165,6 +179,22 @@ def test_a_worn_place_in_one_of_the_two():
     """It is no gap of a broken line: that would be longer beside dashes as long as these."""
     street = Street().paint(*solid(UP, -5.0, 5.0), *solid(DOWN, -5.0, -0.7), *solid(DOWN, 0.7, 5.0))
     assert whole(street, split(street, traced(street, a=-5.0, b=5.0)), -5.0, 5.0)
+
+
+def test_one_of_the_two_worn_thin():
+    """Less than half of its paint is left in places. The road is bare nowhere."""
+    worn = [solid(DOWN, a, b, width=0.2)[0] for a, b in ((-9.0, -6.5), (-5.0, -3.4), (1.0, 4.5))]
+    street = Street().paint(*solid(UP), *solid(DOWN)).paint(*worn, left=0.6, colour=ASPHALT)
+    parts = doubles.split(street.look(noise=0.5)["photo"], [traced(street)])
+    assert whole(street, parts) and [x["strokes"] for x in parts] == [1, 1]
+
+
+def test_one_of_the_two_stained():
+    """Here and there something covers a little of it. Gaps between dashes would follow each other more evenly."""
+    stains = [box(e, -0.3, e + 0.3, 0.0) for e in (-9.0, -7.9, -3.8, -2.9, 0.1, 3.3, 4.3, 8.0)]
+    street = Street().paint(*solid(UP), *solid(DOWN)).paint(*stains, colour=(60, 60, 64))
+    parts = split(street, traced(street))
+    assert whole(street, parts) and [x["strokes"] for x in parts] == [1, 1]
 
 
 def test_a_pair_smeared_over_in_one_place():
@@ -252,6 +282,14 @@ def test_a_pair_whose_broken_line_turns_continuous():
         assert (a, b) == pytest.approx((-END, 0.0) if x["sign"] == "P-3b" else (0.0, END), abs=1.2)
     up = sorted(lies(street, x)[:2] for x in parts if lies(street, x)[2] > 0)
     assert up[0][1] == pytest.approx(up[1][0], abs=0.01)  # nothing is missing between the two
+
+
+def test_two_short_dashes_before_a_continuous_stretch():
+    """Together their gaps are shorter than what a change of reading costs, but they keep the beat of such a row."""
+    street = Street().paint(*solid(UP, -6.0, 6.0), *row(DOWN, 0.95, 0.7, -6.0, -2.7), *solid(DOWN, -2.7, 6.0))
+    parts = split(street, traced(street, a=-6.0, b=6.0))
+    down = sorted((x for x in parts if lies(street, x)[2] < 0), key=lambda x: lies(street, x)[0])
+    assert [(x["sign"], x["type"], x["strokes"]) for x in down] == [("P-3b", "dashed", 2), ("P-4", "continuous", 1)]
 
 
 @pytest.mark.parametrize("other", ["solid", "broken"])

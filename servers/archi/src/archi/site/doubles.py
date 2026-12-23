@@ -67,8 +67,11 @@ HALF_ON = 0.5  # one of the two is painted where it has this share of the height
 WORN = 0.55  # which is no less than this share of the other's: a shadow's edge, a car's or a kerb has less.
 USUAL_M, LEAST = 5.0, 0.5  # Where the traced line has no paint the higher one is first compared with the paint this far
 # around, and where the pair is clear all the same with this share of that, which tells where a dash ends
+BARE_M, BARE_LEFT = 0.25, 0.3  # so much of a gap has no more than this left of the paint's height. Worn paint has more
 GAP_LEAST, GAP_WORN_M = 0.4, 2.5  # P-3 has gaps half as long as its dashes, or as long: a gap under this share of them,
-# and shorter than this, is worn paint or something that hides it
+# and shorter than this, is something that hides the paint
+BEATS_M = 1.5, 2.4  # P-3b is painted with gaps down to 0.4 m as well: one of BARE_M or more is a gap where the next
+BEAT_COUNTS = 2.0  # follows so far on, as they do there, and it speaks twice against a continuous line
 LONE = 0.6  # a single run that is under this share of the other line is a dash,
 LEAD_M = 2.0  # and the pair begins and ends where both are, or this much further: the longest gap such a row has
 IN_STEP = 0.8  # two rows are P-5 when they agree over this share of their length
@@ -80,7 +83,7 @@ PAIR_MIN_M = 1.8  # a pair is at least this long in all
 SAME_M, SAME_DEG = 0.25, 20.0  # what is traced this close to the middle of a pair, in its course, is the pair's paint
 
 AGAIN_M = 10.0  # what is left of a continuous line, if shorter than this, is read again: it may be a dash or two,
-BARE_M = 0.25  # and one run of paint further than this from both ends of it is a dash; nearer to one it reaches it
+NEAR_M = 0.25  # and one run of paint further than this from both ends of it is a dash; nearer to one it reaches it
 REST_SMOOTH_M = 1.2  # where its paint is, is averaged over about so much of it,
 EASE_M = 5.0  # and over this much the rest of a line comes back from where its paint is to where it was traced
 WIDE_FROM_M = 0.2  # the rest is a wide line from this width
@@ -466,7 +469,8 @@ def _halves(x: dict[str, Any], s: np.ndarray, heights: np.ndarray, ground: np.nd
     if own.min() < WORN:
         return None
     full = np.maximum(top, usual * np.where(traced, 0.0, np.where(clear, LEAST, 1.0)))
-    on = heights >= HALF_ON * own * np.maximum(full, 1.0)[:, None]
+    left = heights / (own * np.maximum(full, 1.0)[:, None])
+    on = left >= HALF_ON
     runs = [[[float(s[a] - ALONG_M / 2), float(s[b - 1] + ALONG_M / 2)] for a, b in _joined(half)] for half in on.T]
     if not all(runs):
         return None
@@ -476,7 +480,8 @@ def _halves(x: dict[str, Any], s: np.ndarray, heights: np.ndarray, ground: np.nd
     runs = [[[max(p, a), min(q, b)] for p, q in r if min(q, b) - max(p, a) >= lane_trace.RUN_MIN_M] for r in runs]
     if not all(runs):
         return None
-    out = [_parts(r, s, on[:, 1 - side] | (x["type"] != "continuous")) for side, r in enumerate(runs)]
+    seen = on | (x["type"] != "continuous")
+    out = [_parts(r, s, left[:, side], seen[:, 1 - side]) for side, r in enumerate(runs)]
     for half, other in (out, out[::-1]):
         if len(half) == 1 and len(half[0].runs) == 1 and half[0].b - half[0].a < LONE * (other[-1].b - other[0].a):
             half[0] = half[0]._replace(solid=False)
@@ -485,22 +490,52 @@ def _halves(x: dict[str, Any], s: np.ndarray, heights: np.ndarray, ground: np.nd
     return out
 
 
-def _parts(runs: list[list[float]], s: np.ndarray, bare: np.ndarray) -> list[_Part]:
-    """The painted runs of one of the two lines read as continuous and broken stretches. `bare`: where along s a gap in
-    it is one: where the other line is painted, since what hides both is a car or a shadow."""
+def _parts(runs: list[list[float]], s: np.ndarray, left: np.ndarray, seen: np.ndarray) -> list[_Part]:
+    """The painted runs of one of the two lines read as continuous and broken stretches. `left`: how much of the paint's
+    height it has at the places s, `seen`: where a gap in it is one, which is where the other line is painted, since
+    what hides both is a car or a shadow."""
+    level = ndimage.uniform_filter1d(left, int(round(BARE_M / ALONG_M)), mode="nearest")
+
+    def bare(a: float, b: float) -> bool:
+        return level[(s > a) & (s < b)].min() <= BARE_LEFT
+
+    beat = _in_beat(s, left)
+    dashes = []  # the runs, parted at the gaps too short to part them if they were not in a row's beat
+    for a, b in runs:
+        ends = [a, *(v for gap in beat if a < gap[0] and gap[1] < b for v in gap), b]
+        dashes += [[p, q] for p, q in zip(ends[::2], ends[1::2]) if q - p >= lane_trace.RUN_MIN_M]
+    dashes = dashes or runs
     cost, real = [], []
-    for (p, a), (b, q) in zip(runs, runs[1:]):
-        gap = float(bare[(s > a) & (s < b)].sum()) * ALONG_M
-        real.append(gap >= max(lane_trace.DASH_JOIN_M, GAP_LEAST * min(a - p, q - b)))
-        cost.append(gap if real[-1] or gap > GAP_WORN_M else 0.0)
-    read = lane_trace.stretches([q - p for p, q in runs], cost, real)
+    for (p, a), (b, q) in zip(dashes, dashes[1:]):
+        gap = float(seen[(s > a) & (s < b)].sum()) * ALONG_M
+        inside = any(a <= c and d <= b for c, d in beat)
+        real.append(bare(a, b) and (inside or gap >= max(lane_trace.DASH_JOIN_M, GAP_LEAST * min(a - p, q - b))))
+        counts = max(gap, min(BEAT_COUNTS * gap, lane_trace.TURN_COST_M)) if inside else gap
+        cost.append(counts if real[-1] or gap > GAP_WORN_M and bare(a, b) else 0.0)
+    read = lane_trace.stretches([q - p for p, q in dashes], cost, real)
     out = []
     for n, (first, last, solid) in enumerate(read):
         # as in lane_trace, a broken stretch reaches the continuous one beside it: the gap between them is its own
-        a = runs[first][0] if solid or n == 0 else runs[first - 1][1]
-        b = runs[last][1] if solid or n == len(read) - 1 else runs[last + 1][0]
-        out.append(_Part(a, b, runs[first:last + 1], solid))
+        a = dashes[first][0] if solid or n == 0 else dashes[first - 1][1]
+        b = dashes[last][1] if solid or n == len(read) - 1 else dashes[last + 1][0]
+        some = dashes[first:last + 1]
+        if solid:
+            some = []
+            for p, q in ([max(p, a), min(q, b)] for p, q in runs if p < b and q > a):
+                if some and not bare(some[-1][1], p):  # it goes on where it is only worn
+                    some[-1][1] = q
+                else:
+                    some.append([p, q])
+        out.append(_Part(a, b, some, solid))
     return out
+
+
+def _in_beat(s: np.ndarray, left: np.ndarray) -> list[tuple[float, float]]:
+    """The gaps (from, to) that follow each other as those of a row of short dashes do."""
+    gaps = [(float(s[a] - ALONG_M / 2), float(s[b - 1] + ALONG_M / 2)) for a, b in LD._runs(left < HALF_ON)
+            if (b - a) * ALONG_M >= BARE_M - 1e-6]
+    on = [BEATS_M[0] <= (c + d - a - b) / 2 <= BEATS_M[1] for (a, b), (c, d) in zip(gaps, gaps[1:])]
+    return [gap for gap, before, after in zip(gaps, [False] + on, on + [False]) if before or after]
 
 
 def _joined(on: np.ndarray) -> list[list[int]]:
@@ -616,13 +651,13 @@ def _rest_of(photo: LD.Photo, value: np.ndarray, x: dict[str, Any], g: LineStrin
     if solid and b - a < AGAIN_M and seen.any():
         columns = _columns_of(_strip(g, s, np.interp(s, at, off), value, photo))
         high = columns[:, np.abs(_ACROSS) < HALF_M / 2].mean(axis=1) - _ground(columns)
-        runs = [[float(s[p] - ALONG_M / 2), float(s[q - 1] + ALONG_M / 2)]
-                for p, q in _joined(high >= HALF_ON * np.percentile(high, 75))]
+        left = high / max(np.percentile(high, 75), 1.0)
+        runs = [[float(s[p] - ALONG_M / 2), float(s[q - 1] + ALONG_M / 2)] for p, q in _joined(left >= HALF_ON)]
         if runs:
-            lone = len(runs) == 1 and runs[0][0] - a > BARE_M and b - runs[0][1] > BARE_M
-            runs[0][0] = a if runs[0][0] - a <= BARE_M else runs[0][0]
-            runs[-1][1] = b if b - runs[-1][1] <= BARE_M else runs[-1][1]
-            parts = [q._replace(solid=q.solid and not lone) for q in _parts(runs, s, np.ones(len(s), dtype=bool))]
+            lone = len(runs) == 1 and runs[0][0] - a > NEAR_M and b - runs[0][1] > NEAR_M
+            runs[0][0] = a if runs[0][0] - a <= NEAR_M else runs[0][0]
+            runs[-1][1] = b if b - runs[-1][1] <= NEAR_M else runs[-1][1]
+            parts = [q._replace(solid=q.solid and not lone) for q in _parts(runs, s, left, np.ones(len(s), dtype=bool))]
     out = []
     for q in parts:
         rest = {**_drawn(x, g, q.a, q.b, q.runs, at, off, q.solid), "width_m": round(width, 3)}

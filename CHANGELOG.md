@@ -248,8 +248,10 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   each is read and drawn by itself with its own dashes, also where a car or worn paint hides them for a few metres, and
   what is left of the line before and after them stays single. In `lanes.json` a double line is two entries, both with
   its sign. Of the 50.4 km in the 36 towns 5.5 km are double. Of 90 places drawn at random on such lines of all 41
-  photos, and judged without knowing the answer, all are double lines and 89 have the right sign; of 120 on the other
-  lines none is one that was missed. In a photo of 10 cm pixels about 4 % of them stay one line.
+  photos, and judged without knowing the answer, all are double lines; of 120 on the other lines none is one that was
+  missed. Looked at one by one, 435 of the 447 stretches have every dash and gap where the photo has it; in the other
+  12 one or two dashes are wrong, most of them at tram tracks and beside cars. In a photo of 10 cm pixels about 4 % of
+  the double lines stay one.
 - **What looks like a lane line is checked before it is drawn** (`site/lane_check.py`). From above, the side of
   a tram, a parked car, a roof, a barrier and a kerb can all pass for paint, and two witnesses now have their
   say about every traced line. The county's 1:500 base map (BDOT500, through GUGiK's public view service, which
