@@ -635,7 +635,7 @@ def plan_page(d: SiteData, sheet: Sheet, style: Style = PLAN
         c.fill_shape(ways, st.carriageway)
         c.stroke(_outlines(ways), st.kerb, lw["kerbs"])
         if within is None and d.lanes and sheet.scale <= LANE_SCALE:  # thin white lines, where they can be seen
-            lines = d.lanes.get("lines", [])
+            lines = [x for x in d.lanes.get("lines", []) if not x.get("shape")]
             c.stroke([x["line"] for x in lines if x.get("type") == "continuous"], LANE_WHITE, lw["lanes"])
             c.stroke([x["line"] for x in lines if x.get("type") != "continuous"], LANE_WHITE, lw["lanes"],
                      dash_mm=(1.2, 2.4))
@@ -646,6 +646,9 @@ def plan_page(d: SiteData, sheet: Sheet, style: Style = PLAN
             for cr in d.lanes.get("crossings", []):
                 for stripe in cr.get("stripes", []):
                     c.fill([stripe], LANE_WHITE)
+            for x in d.lanes.get("lines", []):  # stop and give-way lines made of blocks
+                for block in x.get("shape", []):
+                    c.fill(block, LANE_WHITE)
         paths = road_shapes.trails(roads, bridges=False)
         c.stroke(paths, st.path, lw["trails"], dash_mm=(1.1, 0.7))
         rails = road_shapes.path_lines(roads, "rail", bridges=False)

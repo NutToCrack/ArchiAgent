@@ -251,11 +251,12 @@ def _stripes_union(c: dict[str, Any]) -> Any:
     return shapely.union_all(polys) if polys else Polygon()
 
 
-def crossings(drawn: LineSet, reference: LineSet, radius: float = MATCH_CROSSING_M) -> dict[str, Any]:
-    """Zebras matched one to one by centre within the radius, nearest first: precision, recall, F1 by count,
-    and the mean IoU of the matched zebras' stripes."""
-    d = [c for c in drawn if c.get("kind") == "zebra" and c.get("centre")]
-    r = [c for c in reference if c.get("kind") == "zebra" and c.get("centre")]
+def crossings(drawn: LineSet, reference: LineSet, radius: float = MATCH_CROSSING_M, kind: str = "zebra"
+              ) -> dict[str, Any]:
+    """Zebras (or cycle crossings, kind "cycle") matched one to one by centre within the radius, nearest first:
+    precision, recall, F1 by count, and the mean IoU of the matched ones' stripes."""
+    d = [c for c in drawn if c.get("kind") == kind and c.get("centre")]
+    r = [c for c in reference if c.get("kind") == kind and c.get("centre")]
     pairs = sorted(((np.hypot(a["centre"][0] - b["centre"][0], a["centre"][1] - b["centre"][1]), i, j)
                     for i, a in enumerate(d) for j, b in enumerate(r)), key=lambda t: t[0])
     used_d: set[int] = set()
@@ -317,6 +318,7 @@ def score(drawn: dict[str, Any], reference: dict[str, Any], roads: list[dict[str
     r_all = clip(reference.get("lines", []), window)
     d_lines, r_lines = [e for e in d_all if not _stop(e)], [e for e in r_all if not _stop(e)]
     d_stop, r_stop = [e for e in d_all if _stop(e)], [e for e in r_all if _stop(e)]
+    d_cross, r_cross = (clip_crossings(x.get("crossings", []), window) for x in (drawn, reference))
     kinds = {r["id"]: r.get("kind") or r.get("level") or "?" for r in roads or []}
     by_kind: dict[str, Any] = {}
     for kind in sorted({kinds.get(e.get("road"), "?") for e in d_lines + r_lines}):
@@ -331,8 +333,7 @@ def score(drawn: dict[str, Any], reference: dict[str, Any], roads: list[dict[str
         "stop_lines": {"coverage": coverage(d_stop, r_stop), "lateral": lateral(d_stop, r_stop),
                        "count": stop_lines(d_all, r_all)},
         "no_paint": no_paint(d_all, reference.get("no_paint", [])),
-        "zebras": crossings(clip_crossings(drawn.get("crossings", []), window),
-                            clip_crossings(reference.get("crossings", []), window)),
+        "zebras": crossings(d_cross, r_cross), "cycle_crossings": crossings(d_cross, r_cross, kind="cycle"),
     }
 
 
@@ -390,9 +391,13 @@ def _paint_pixels(photo: LD.Photo, street: dict[str, Any], frame: dict[str, np.n
 
 def _marking_shapes(lines: LineSet, crossings: LineSet, roads_by_id: dict[str, dict[str, Any]], buffer: float,
                     parking: LineSet = ()) -> list[Any]:
-    """Every drawn marking as the area it covers, widened by the buffer: lines as ribbons, zebras as stripes."""
+    """Every drawn marking as the area it covers, widened by the buffer: lines as ribbons, crossings as stripes and
+    squares, stop lines made of blocks as those."""
     shapes = []
     for e in lines:
+        if e.get("shape"):
+            shapes += [Polygon(rings[0]).buffer(buffer) for rings in e["shape"]]
+            continue
         g = _geom(e)
         if g is None:
             continue
@@ -416,9 +421,10 @@ def paint_check(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[di
     For every lane line and stop line, sampled every GEO_STEP_M: is there paint within CORRIDOR_M across the
     road, and where is the nearest paint within SEARCH_M (its offset, signed, is what the line is off by). A
     continuous line should be under paint along its whole length, a broken line along the share its pattern
-    paints, a stop line all along; the share of samples under paint comes out per type. Then every paint pixel
-    on the carriageway that lies farther than EXPLAINED_M from any drawn marking, grouped into patches; the ones
-    at least PATCH_MIN_LENGTH_M long are listed as unexplained, with their centre and length, longest first.
+    paints, a stop line all along, or as far as its blocks reach; the share of samples under paint comes out per
+    type. Then every paint pixel on the carriageway that lies farther than EXPLAINED_M from any drawn marking,
+    grouped into patches; the ones at least PATCH_MIN_LENGTH_M long are listed as unexplained, with their centre
+    and length, longest first.
     "lines" gives the same per drawn line, worst first, so that a line through a bare junction box stands out
     where the site's average would hide it."""
     roads_by_id = {r["id"]: r for r in roads}
@@ -465,7 +471,7 @@ def paint_check(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[di
             g = _geom(e)
             if g is None:
                 continue
-            kind = "stop_line" if _stop(e) else str(e.get("type"))
+            kind = ("block_line" if e.get("shape") else "stop_line") if _stop(e) else str(e.get("type"))
             slot = per_type.setdefault(kind, {"samples": 0, "under_paint": 0, "paint_near": 0, "lines": 0})
             slot["lines"] += 1
             mine_offsets: list[float] = []

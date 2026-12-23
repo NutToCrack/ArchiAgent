@@ -16,6 +16,10 @@ apart. P-12 stop line: 0.50 m. P-10 zebra crossing: the bar's own width, as draw
 of parking bays (P-18, P-20) are 0.12 m, the dashed edge of a parking strip (P-19) 0.24 m. A line with no sign (one
 calculated from the tags) is P-1b or P-2a, widened to 0.24 m on a motorway, an expressway or a trunk road.
 
+What is painted as a shape and not as a line is a polygon in lanes.json already, and is triangulated as it is
+(`surface`): the arrows and symbols, the squares of a cycle crossing (P-11), and the rectangles and triangles that
+the conditional stop line (P-14) and the give-way line (P-13) are made of.
+
 A broken line is cut into real dashes. A line traced from the orthophoto carries the dashes the photo saw
 (`dashes`, along the line) and is cut there; a calculated line is cut to its sign's pattern, matching the
 ARCHI_LANE linetype the DXF writers use, so the same marking reads the same in the 2D plan and in the model.
@@ -52,7 +56,7 @@ EDGE_SIGNS = ("P-7a", "P-7b", "P-7c", "P-7d")
 PARKING_M = {"P-18": 0.12, "P-19": 0.24}  # the paint's width around parking bays, and at the edge of a parking strip
 
 NAMES = {"marking_continuous": "Continuous lane lines", "marking_dashed": "Broken lane lines",
-         "marking_stop_line": "Stop lines", "marking_crossing": "Zebra crossings",
+         "marking_stop_line": "Stop and give-way lines", "marking_crossing": "Zebra and cycle crossings",
          "marking_symbol": "Arrows and symbols", "marking_parking": "Parking bays"}
 
 

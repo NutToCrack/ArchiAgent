@@ -150,6 +150,28 @@ def test_ways_are_matched_to_roads_and_built():
     assert len(stripes) == 1 and stripes[0]["road"] == "osm-1"
 
 
+def test_people_cross_at_every_mapped_crossing_but_the_unmarked_ones():
+    """Crossings with signals have a zebra as often as not, whatever OpenStreetMap calls them: the photo is asked."""
+    def node(k, **tags):
+        lat, lon = geo.from_2180(np.array([E0 + 10.0 * k]), np.array([N0]))
+        return {"type": "node", "id": k, "lat": float(lat[0]), "lon": float(lon[0]),
+                "tags": {key.replace("_", ":"): v for key, v in tags.items()}}
+
+    elements = [node(0, highway="crossing", crossing="zebra"), node(1, highway="crossing", crossing="traffic_signals"),
+                node(2, highway="crossing", crossing="unmarked"), node(3, highway="crossing"),
+                node(4, highway="crossing", crossing="marked", crossing_markings="no"),
+                node(5, highway="traffic_signals"), {**node(6, highway="crossing"), "type": "way"}]
+    points = lanes.crossing_points(elements)
+    assert [round((e - E0) / 10, 2) for e, _ in points] == [0, 1, 3] and points[0][1] == pytest.approx(N0, abs=0.01)
+    # they are kept in lanes.json for a fetch that Overpass does not answer; an older file has only its crossings
+    crossing = {"id": "crossing-n1", "source": "osm", "centre": [E0, N0]}
+    seen = {"id": "crossing-trace-0", "source": "orthophoto", "centre": [E0 + 30, N0]}
+    old = {"ways": {"osm-1": {}}, "crossings": [crossing, seen]}
+    assert lanes.remembered({**old, "crossing_points": points}) == ({"osm-1": {}}, [crossing], points)
+    assert lanes.remembered(old) == ({"osm-1": {}}, [crossing], [[E0, N0], [E0 + 30, N0]])
+    assert lanes.remembered(None) == ({}, [], [])
+
+
 def test_edits_survive_a_new_fetch():
     old = {"lines": [{"id": "lane-osm-1-2", "edited": True, "type": "dashed", "line": [[0, 0], [1, 1]]},
                      {"id": "lane-osm-1-1", "type": "dashed", "line": [[0, 0], [2, 2]]}],
@@ -229,7 +251,7 @@ def test_markings_are_surfaces_on_a_layer_of_their_own_in_the_cad_files(jobs):
     import ifcopenshell
 
     ifc = ifcopenshell.open(str(folder / "site.ifc"))
-    assert {e.Name for e in ifc.by_type("IfcCivilElement")} >= {"Continuous lane lines", "Zebra crossings"}
+    assert {e.Name for e in ifc.by_type("IfcCivilElement")} >= {"Continuous lane lines", "Zebra and cycle crossings"}
     assert {e.ObjectType for e in ifc.by_type("IfcCivilElement")} >= {"RoadMarking"}
 
 
@@ -271,6 +293,76 @@ def test_the_dashes_of_one_line_keep_their_rhythm_across_the_pieces_it_was_cut_i
     # and without the phase the second piece would start its own pattern
     naive = [float(r[0, 0]) + cut_at for r in markings.dash_runs(second)]
     assert not all(any(abs(a - b) < 1e-6 for b in full) for a in naive)
+
+
+def _blocks_job(jobs, name):
+    """A give-way line of triangles, a stop line of rectangles and a cycle crossing whose squares lean, all on the
+    street along y = N0 - 10; (job, the painted shapes by layer)."""
+    from fixtures.make_site import write_site
+
+    gis = write_site(jobs / name)
+    y = N0 - 13.0 + np.arange(7)
+    triangles = [Polygon([(E0 - 30, v), (E0 - 29.3, v + 0.25), (E0 - 30, v + 0.5)]) for v in y]
+    blocks = [Polygon([(E0 - 20, v), (E0 - 19.5, v), (E0 - 19.5, v + 0.75), (E0 - 20, v + 0.75)]) for v in y]
+    squares = [Polygon([(E0 + x, v), (E0 + x + 0.5, v), (E0 + x + 0.7, v + 0.5), (E0 + x + 0.2, v + 0.5)])
+               for x in (10.0, 12.5) for v in y]
+
+    def rings(shapes):
+        return [np.array(g.exterior.coords).tolist() for g in shapes]
+
+    def line(lid, sign, x, shapes):
+        return {"id": lid, "road": "r1", "type": "dashed", "kind": "stop_line", "sign": sign, "traced": True,
+                "line": [[E0 + x, y[0]], [E0 + x, y[-1] + 0.5]], "source": "orthophoto", "guessed": False,
+                "shape": [[r] for r in rings(shapes)]}
+
+    (gis / "lanes.json").write_text(json.dumps({
+        "lines": [line("stop-row-0", "P-13", -29.65, triangles), line("stop-row-1", "P-14", -19.75, blocks)],
+        "crossings": [{"id": "cycle-trace-0", "road": "r1", "kind": "cycle", "sign": "P-11", "centre": [E0 + 11.5, N0 - 10],
+                       "stripes": rings(squares), "source": "orthophoto", "guessed": False, "traced": True}]}),
+        encoding="utf-8")
+    return name, {"marking_stop_line": triangles + blocks, "marking_crossing": squares}
+
+
+def test_blocks_and_squares_are_painted_as_the_shapes_they_are_in_the_cad_files(jobs):
+    from archi.site.cad import SiteGeometry
+    from archi.site.tools import _load, export_site_model
+
+    name, painted = _blocks_job(jobs, "site-synthetic-blocks-0000")
+    made = SiteGeometry(_load(jobs / name / "00-gis")[1]).markings
+    assert {k for k, v in made.items() if v} == set(painted)
+    for kind, shapes in painted.items():
+        left = list(shapes)
+        for piece in made[kind]:
+            laid = Polygon(np.asarray(piece["ring"])[:, :2] + (E0, N0))
+            g = max(left, key=lambda g: g.intersection(laid).area)
+            left.remove(g)
+            assert laid.symmetric_difference(g).area < 0.01  # none widened to a line, none lost
+            v = np.asarray(piece["vertices"])[np.asarray(piece["faces"])][:, :, :2]
+            a, b = v[:, 1] - v[:, 0], v[:, 2] - v[:, 0]
+            assert np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2 == pytest.approx(g.area, abs=0.01)
+        assert left == []
+    data = export_site_model(name, formats=["ifc"]).data
+    assert {"MARKING_STOP_LINE", "MARKING_CROSSING"} <= set(data["layers"]["model"])
+
+
+def test_blocks_and_squares_are_filled_one_by_one_on_the_map(jobs):
+    from archi.site import sitemap
+
+    name, painted = _blocks_job(jobs, "site-synthetic-blocks-map-0000")
+    d = sitemap.load(jobs / name / "00-gis")
+    sheet = sitemap.choose_sheet(tuple(d.meta["bbox"]), "A3", 500, sitemap._focus(d))
+    img, _, _ = sitemap.plan_page(d, sheet)
+    a, canvas = np.asarray(img).astype(int), sitemap.Canvas(sheet, (0, 0, 0))
+
+    def white(e, n):
+        (u, v), = canvas.px([[e, n]])
+        return tuple(a[int(v), int(u)]) == sitemap.LANE_WHITE
+
+    for shapes in painted.values():
+        assert all(white(g.centroid.x, g.centroid.y) for g in shapes)
+        for g, after in zip(shapes[:-1], shapes[1:]):  # and the road between two of them
+            if after.centroid.distance(g.centroid) < 1.1:
+                assert not white((g.centroid.x + after.centroid.x) / 2, (g.bounds[3] + after.bounds[1]) / 2)
 
 
 def test_a_zebra_stripe_ring_becomes_its_axis_and_its_width():

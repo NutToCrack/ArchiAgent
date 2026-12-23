@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+import shapely
 from PIL import Image, ImageDraw
 
-from archi.site import lane_detect, lanes
+from archi.site import lane_detect, lanes, symbols
 from fixtures.make_site import E0, N0
 
 PIXEL = 0.08
@@ -29,24 +30,13 @@ PATH = {"id": "osm-2", "level": "path", "kind": "path", "subclass": "footway", "
 
 
 ARROWS = {  # painted arrows: a straight one in the eastbound lane, a left-turn one in the westbound lane
-    "straight": ((E0 - 45.0, N0 - 1.6), (1.0, 0.0), None),  # (tail, direction of travel, bend of the head)
-    "left": ((E0 + 45.0, N0 + 4.9), (-1.0, 0.0), "left")}
-ARROW_SHAFT_M, ARROW_SHAFT_W_M, ARROW_HEAD_M, ARROW_HEAD_W_M = 3.0, 0.18, 1.2, 0.9
+    "P-8a": ((E0 - 45.0, N0 - 1.6), (1.0, 0.0)),  # (tail, direction of travel)
+    "P-8b": ((E0 + 45.0, N0 + 4.9), (-1.0, 0.0))}
 
 
-def _arrow(d, tail, direction, bend):
-    """A P-8 arrow: a shaft and a triangular head; a bent head points 45 degrees to the left of travel."""
-    paint = (236, 236, 232)
-    t, u = np.asarray(tail, dtype=float), np.asarray(direction, dtype=float)
-    left = np.array([-u[1], u[0]])
-    base = t + u * ARROW_SHAFT_M
-    d.polygon([_px(*p) for p in (t + left * ARROW_SHAFT_W_M / 2, base + left * ARROW_SHAFT_W_M / 2,
-                                  base - left * ARROW_SHAFT_W_M / 2, t - left * ARROW_SHAFT_W_M / 2)], fill=paint)
-    hd = (u + left) / np.sqrt(2.0) if bend == "left" else u  # a bent head sits off the shaft's axis, to its side
-    base = base + left * ARROW_HEAD_W_M / 3 if bend == "left" else base
-    hl = np.array([-hd[1], hd[0]])
-    d.polygon([_px(*p) for p in (base + hl * ARROW_HEAD_W_M / 2, base + hd * ARROW_HEAD_M,
-                                  base - hl * ARROW_HEAD_W_M / 2)], fill=paint)
+def _arrow(code, tail, direction):
+    """A P-8 arrow as the regulation draws it, on the ground."""
+    return symbols.to_world(symbols.drawing(code), np.array(tail), np.array(direction))
 
 
 def _photo(path, tree=True, kerb=False, arrows=False, skew=0.0, stop=False):
@@ -86,8 +76,8 @@ def _photo(path, tree=True, kerb=False, arrows=False, skew=0.0, stop=False):
     if stop:  # a stop line across the eastbound half, 0.5 m wide, 8 m before the zebra
         bar(E0 + 11.5, E0 + 12.0, N0 - 6.0, N0 + CENTRE_OFF)
     if arrows:
-        for tail, direction, bend in ARROWS.values():
-            _arrow(d, tail, direction, bend)
+        for code, (tail, direction) in ARROWS.items():
+            d.polygon([_px(*p) for p in _arrow(code, tail, direction).geoms[0].exterior.coords], fill=paint)
     if tree:
         te, tn, r = TREE
         d.ellipse([*_px(te - r, tn + r), *_px(te + r, tn - r)], fill=(54, 104, 48))
@@ -181,11 +171,12 @@ def test_painted_arrows_are_read_with_their_type_and_direction_of_travel(tmp_pat
     assert straight["bearing_deg"] == pytest.approx(90.0, abs=3.0) and straight["forward"] is True
     assert left["bearing_deg"] == pytest.approx(270.0, abs=3.0) and left["forward"] is False
     assert straight["road"] == "osm-1" and left["road"] == "osm-1"
-    for a, (tail, _, _) in zip(found, ARROWS.values()):  # the centre reported is on the shaft's tail half
-        assert abs(a["centre"][1] - tail[1]) < 0.2 and abs(a["centre"][0] - tail[0]) < ARROW_SHAFT_M
-        assert 1.0 < a["area_m2"] < 1.6 and 3.9 < a["length_m"] < 4.8
-        ring = np.asarray(a["outline"])
-        assert ring.shape[0] >= 5 and np.abs(ring[:, 1] - tail[1]).max() < 1.6
+    for a, (code, (tail, direction)) in zip(found, ARROWS.items()):  # each where it is painted, in its own shape
+        painted, laid = _arrow(code, tail, direction), shapely.Polygon(a["outline"])
+        assert a["sign"] == code and laid.intersection(painted).area > 0.8 * laid.union(painted).area
+        assert a["length_m"] == pytest.approx(painted.bounds[2] - painted.bounds[0], abs=0.01)
+        assert a["area_m2"] == pytest.approx(painted.area, abs=0.01)
+        assert a["centre"] == pytest.approx((np.add(tail, np.multiply(direction, a["length_m"] / 2))).tolist(), abs=0.15)
 
 
 def test_the_direction_field_gives_every_traced_line_what_travels_on_its_sides(tmp_path):
@@ -366,24 +357,85 @@ def test_streets_are_not_chained_through_a_junction_or_round_a_corner():
     assert [len(c) for c in lane_detect.chains([a, b])] == [2]
 
 
-def test_a_crossing_the_photo_shows_on_a_service_road_needs_osm_to_agree(tmp_path):
+def test_a_crossing_a_coarse_photo_shows_on_a_service_road_needs_osm_to_agree(tmp_path):
     path = tmp_path / "o.jpg"
-    info = _photo(path, tree=False)
+    info = {**_photo(path, tree=False), "pixel_m": 0.2}
     yard = dict(ROAD, id="osm-y", kind="service")
     report = lane_detect.detect(path, info, [yard], [])
-    assert report["roads"]["osm-y"]["crossings"]  # seen
+    assert report["mode"] == "bars" and report["roads"]["osm-y"]["crossings"]  # seen
     _, alone, _ = lane_detect.combine(report, [yard], [], [])
     assert alone == []  # parking bays look just like this
     agreed = lanes.zebra(yard, E0 + 25.0, N0, "node-7", "zebra")
     _, both, _ = lane_detect.combine(report, [yard], [], [agreed])
     assert len(both) == 1 and both[0]["source"] == "orthophoto"  # the photo's, where OSM has one beside it
-    # the next fetch, with Overpass down: the crossing that took the place of OSM's is the word that there is one
-    _, again, _ = lane_detect.combine(report, [yard], [], lanes.remembered({"crossings": both}, [yard])[1])
+    # the next fetch, with Overpass down: the file still knows the place OpenStreetMap had a crossing at
+    _, crossings, points = lanes.remembered({"crossings": both, "crossing_points": [[E0 + 25.0, N0]]})
+    assert crossings == []
+    known = lane_detect.detect(path, info, [yard], [], crossings=points)
+    _, again, _ = lane_detect.combine(known, [yard], [], crossings)
     assert again == both
-    bare = {**report, "roads": {"osm-y": {**report["roads"]["osm-y"], "crossings": []}}, "traced_crossings": []}
-    _, gone, _ = lane_detect.combine(bare, [yard], [], lanes.remembered({"crossings": both}, [yard])[1])
-    assert gone == []  # and no more than that: a photo that no longer shows it takes it away
-    assert lanes.remembered({"crossings": both}, [ROAD, dict(yard, kind="secondary")])[1] == []  # needs no OSM there
+    bare = {**known, "roads": {"osm-y": {**known["roads"]["osm-y"], "crossings": []}}}
+    assert lane_detect.combine(bare, [yard], [], crossings)[1] == []  # and no more than that: what the photo no
+    # longer shows is not drawn
+
+
+def test_a_fine_photo_reads_a_zebra_and_a_stop_line_on_a_service_road_by_itself(tmp_path):
+    """The stripes stand a metre apart and end in line across the whole road, as no parking bay does, and the line is
+    half a metre wide, as none of a bay's is. The way out of a car park has a stop line as often as a street."""
+    path = tmp_path / "o.jpg"
+    info = _photo(path, tree=False, stop=True)
+    yard = dict(ROAD, id="osm-y", kind="service")
+    report = lane_detect.detect(path, info, [yard], [])
+    lines, (z,), _ = lane_detect.combine(report, [yard], [], [])
+    assert z["traced"] and z["road"] == "osm-y" and len(z["stripes"]) == 12
+    assert [(x["sign"], x["road"]) for x in lines if x.get("kind") == "stop_line"] == [("P-12", "osm-y")]
+
+
+def _seen(*crossings, stops=(), bare=()):
+    """A report of a photo read as a whole that shows these crossings and stop lines and nothing else; `bare` are the
+    places where it shows plain ground."""
+    class Look:
+        def bare(self, hull):
+            return any(hull.intersects(shapely.Point(p)) for p in bare)
+
+    return {"mode": "all", "pixel_m": 0.05, "year": 2025, "roads": {}, "traced": [], "look": Look(),
+            "traced_crossings": list(crossings), "traced_stops": list(stops)}
+
+
+def _squares(e):
+    """A cycle crossing 3 m wide: two rows of squares across the road, about x = e."""
+    rings = [shapely.box(E0 + x - 0.25, N0 + y, E0 + x + 0.25, N0 + y + 0.5) for x in (e - 1.25, e + 1.25)
+             for y in np.arange(-6.0, 6.0)]
+    return {"id": "cycle-trace-0", "road": "osm-1", "kind": "cycle", "sign": "P-11", "centre": [E0 + e, N0],
+            "stripes": [np.array(g.exterior.coords).tolist() for g in rings], "source": "orthophoto", "traced": True}
+
+
+def test_a_cycle_crossing_leaves_the_zebra_beside_it_and_takes_the_place_of_one_it_lies_on():
+    osm = lanes.zebra(ROAD, E0 + 20.0, N0, "node-1", "zebra")  # calculated; the photo hides it
+    beside, on = _squares(24.0), _squares(20.5)
+    assert {c["id"] for c in lane_detect.combine(_seen(beside), [ROAD], [], [osm])[1]} == {osm["id"], beside["id"]}
+    assert lane_detect.combine(_seen(on), [ROAD], [], [osm])[1] == [on]
+    zebra = {**osm, "id": "crossing-trace-0", "source": "orthophoto", "traced": True}  # a zebra the photo shows does
+    assert lane_detect.combine(_seen(zebra), [ROAD], [], [osm])[1] == [zebra]
+
+
+def test_a_mapped_zebra_goes_where_the_photo_shows_plain_ground_and_stays_where_it_is_hidden():
+    here, there = (lanes.zebra(ROAD, E0 + x, N0, f"node-{x}", "zebra") for x in (-20, 20))
+    _, crossings, summary = lane_detect.combine(_seen(bare=[(E0 - 20.0, N0)]), [ROAD], [], [here, there])
+    assert crossings == [there] and summary["no_zebra"] == [{"id": here["id"], "centre": here["centre"]}]
+
+
+def test_a_stop_line_counts_on_any_road():
+    """Solid or made of blocks, on the way out of a car park too, and with no road the map has beside it."""
+    yard = dict(ROAD, id="osm-y", kind="service")
+    bar = {"id": "stop-trace-0", "road": "osm-y", "kind": "stop_line", "sign": "P-12", "type": "continuous",
+           "line": [[E0, N0 - 5], [E0, N0]]}
+    row = {**bar, "id": "stop-row-0", "sign": "P-13", "type": "dashed",
+           "shape": [[[[E0, N0], [E0 + 0.7, N0 + 0.25], [E0, N0 + 0.5], [E0, N0]]]]}
+    lost = {**row, "id": "stop-row-1", "road": None}
+    lines, _, _ = lane_detect.combine(_seen(stops=[bar, row, lost, {**bar, "id": "b", "road": "osm-1"}]), [yard, ROAD],
+                                      [], [])
+    assert [x["id"] for x in lines] == ["stop-trace-0", "stop-row-0", "stop-row-1", "b"]
 
 
 def test_a_window_one_step_wide_still_gives_a_line():

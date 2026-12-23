@@ -663,7 +663,8 @@ class SiteGeometry:
 
         Each is cut to the area, laid on the ground or on the bridge deck it is painted on, and widened to the width
         that marking really has, so a lane line is 12 cm of paint rather than a hairline. A broken line becomes its
-        separate dashes.
+        separate dashes, and what is painted as a shape (arrows, symbols, the blocks of a stop or give-way line, the
+        squares of a cycle crossing) keeps that shape.
         """
         data = site.lanes or {}
         by_road = {r["id"]: r for r in roads}
@@ -675,9 +676,27 @@ class SiteGeometry:
             if built is not None and ring is not None:
                 out[kind].append({"vertices": built[0], "faces": built[1], "ring": ring})
 
+        def add_shape(kind: str, rings: list[Any], road: str = "") -> None:
+            if not rings or len(rings[0]) < 4:
+                return
+            poly = Polygon(self.local(np.asarray(rings[0], dtype=np.float64)),
+                           [self.local(np.asarray(r, dtype=np.float64)) for r in rings[1:] if len(r) >= 4])
+            if not poly.is_valid:
+                poly = poly.buffer(0)
+            cut, decks = poly.intersection(self.inside), self._painted_on(poly, road)
+            for g in getattr(cut, "geoms", [cut]):
+                if g.geom_type != "Polygon" or g.area < 0.01:
+                    continue
+                built = road_markings.surface(g)
+                if built is not None:
+                    out[kind].append({"vertices": self._lay(built[0], decks), "faces": built[1],
+                                      "ring": self._lay(np.asarray(g.exterior.coords)[:, :2], decks)})
+
         for x in data.get("lines", []):
+            for rings in x.get("shape", []):  # a line made of blocks
+                add_shape(road_markings.kind_of(x), rings, str(x.get("road", "")))
             pts = self.local(np.asarray(x["line"], dtype=np.float64))
-            if len(pts) < 2:
+            if len(pts) < 2 or x.get("shape"):
                 continue
             kind = road_markings.kind_of(x)
             width = road_markings.line_width(kind, by_road.get(str(x.get("road", ""))), x.get("sign"))
@@ -721,6 +740,9 @@ class SiteGeometry:
                         add("marking_parking", run, width)
         for c in data.get("crossings", []):
             for ring in c.get("stripes", []):
+                if c.get("kind") == "cycle":  # squares, not stripes with a course of their own
+                    add_shape("marking_crossing", [ring], str(c.get("road", "")))
+                    continue
                 pts = self.local(np.asarray(ring, dtype=np.float64))
                 if len(pts) < 4 or not self.inside.contains(Polygon(pts)):
                     continue
@@ -731,22 +753,7 @@ class SiteGeometry:
                     add("marking_crossing", self._lay(self._drape(axis[0])[:, :2], decks), axis[1])
         for s in (data.get("orthophoto") or {}).get("symbols", []):  # arrows and symbols: the standard's drawings
             for rings in s.get("shape", []):
-                if len(rings[0]) < 4:
-                    continue
-                poly = Polygon(self.local(np.asarray(rings[0], dtype=np.float64)),
-                               [self.local(np.asarray(r, dtype=np.float64)) for r in rings[1:] if len(r) >= 4])
-                if not poly.is_valid:
-                    poly = poly.buffer(0)
-                cut, decks = poly.intersection(self.inside), self._painted_on(poly, "")
-                for g in getattr(cut, "geoms", [cut]):
-                    if g.geom_type != "Polygon" or g.area < 0.01:
-                        continue
-                    built = road_markings.surface(g)
-                    if built is None:
-                        continue
-                    v2, faces = built
-                    out["marking_symbol"].append({"vertices": self._lay(v2, decks), "faces": faces,
-                                                  "ring": self._lay(np.asarray(g.exterior.coords)[:, :2], decks)})
+                add_shape("marking_symbol", rings)
         return out
 
     def _plot_shape(self, site: SiteInput) -> Any:

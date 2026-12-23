@@ -3,7 +3,7 @@
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
 `servers/archi/pyproject.toml`; to get a new one, run `/archi:update`.
 
-## 0.9.12 (2026-12-22)
+## 0.9.12 (2026-12-23)
 
 Road markings as painted surfaces, and lane lines that stop where the paint stops.
 
@@ -39,8 +39,8 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
 - **Fewer phantom lines.** Vector tiles repeat a way near their edges; the repeats are now cut away, so no street
   carries its paint twice. Paint is what stands out against the road surface around it, measured per 10 m,
   which keeps pale concrete and sun-bleached asphalt out of the lines; the paint of one offset is a line only
-  when it is regular (a broken line's rhythm) or nearly whole; a crossing on a `service` road counts only
-  where OpenStreetMap has one too, since parking bays look the same from above.
+  when it is regular (a broken line's rhythm) or nearly whole; on a photo too coarse for lane lines a crossing on a
+  `service` road counts only where OpenStreetMap has one too, since parking bays look the same from above.
 - Fixes every stop line and crossing the photo found being dropped on roads whose length was not a whole
   number of sampling steps.
 - **Lane lines are traced from the paint itself** (`site/lane_trace.py`). The road frame read a street as offsets
@@ -80,19 +80,17 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   hole. Where the photo cannot teach (too little of either class) the brightness rule still grows the strips.
   On the three test sites the metres of lane line on bare asphalt fell further, to 8, 7 and 1 %, with the
   well-painted metres kept.
-- **Directional arrows are read from the paint** (`site/arrows.py`): the one marking that carries a signed
-  direction. Every patch of paint of an arrow's size on the carriageway is taken apart into its heads, where
-  the paint is wider than a shaft, and the shaft, whose tail gives the axis of travel. A head on the axis past
-  the shaft is a straight head, a head off to a side is a turn, two heads a combined arrow; the head must be
-  a triangle that narrows to its tip, at least 0.6 m across at its widest, the arrow must stand on asphalt all
-  round, away from any zebra stripe or hatching bar, with nothing painted behind its tail. `lanes.json` now
-  carries them under `orthophoto.symbols`, each with its type (`straight`, `left`, `right`, `straight_left`,
-  `straight_right`, `left_right`), centre, direction of travel and bearing, the road it lies on and whether it
-  runs with that road's own direction, and its outline. Nothing is matched against a drawing of the sign.
-  On the three test sites 83 arrows are read, 2 or 3 of them wrong (a pole lying on a square, a line's bulge at
-  a dropped kerb); the ones still missed are the short arrows of Wrocław with a head that is most of the arrow,
-  arrows beside lettering, and arrows a car's shadow has cut. Not read on purpose: U-turn arrows and lane-change
-  arrows (P-9).
+- **Arrows are read by laying the standard's drawings on the photo** (`site/arrows.py`). Every lane arrow of the
+  regulation (P-8, U-turns and combinations among them), the lane-end arrows (P-9) and the give-way triangle (P-15)
+  is compared with how far the photo stands out of the asphalt beside it, so paint worn to a third still reads. The
+  first reader took an arrow apart into a shaft and heads and could turn it round: a straight-and-right arrow came
+  out as a straight one pointing back at the traffic. In 36 towns 984 arrows are read, for 609 before; where the
+  traffic's direction is known 0.7 % point against it, for 7.2 %, and where OpenStreetMap has the turn lanes 94.5 %
+  agree with them, for 86.4 %. `lanes.json` has them under `orthophoto.symbols`, each with its type (`straight`,
+  `left`, `right`, `straight_left`, `straight_right`, `left_right`, `all`, `u_turn`, `straight_u_turn`,
+  `left_u_turn`, `keep_left`, `keep_right`, `give_way`), its sign, centre, direction of travel and bearing, the road
+  it lies on, whether it runs with that road's own direction, and its outline. Not read: the small arrows of cycle
+  paths, and an arrow that is mostly under a car.
 - **A direction field over the carriageway** (`site/flow.py`): which way the lanes run at every point of the
   road, and which way the traffic goes where anything says so. The field blends the traced lines, the arrows and
   the OpenStreetMap ways over a 1 m grid: the lines and arrows give the lanes' course where they are painted,
@@ -137,19 +135,28 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   photo saw rather than a regular pattern; a calculated line is cut to its sign's pattern. The width only tells
   apart signs that have one pattern or none: a wide line is one 1.3 times wider than the site's own 0.12 m lines,
   which their pattern gives away, since a 0.12 m line reads 0.15 to 0.25 m at 5 cm pixels.
-- **Zebras and stop lines are read where they are painted** (`site/bars.py`). The thick paint on the
-  carriageway (half-width over 0.19 m, which no lane line reaches) is cut into bars at its cores, so a lane line
-  that crosses a stripe neither joins two stripes nor widens one, and a bar worn into pieces is put back
-  together along its course. Bars 0.3 to 0.85 m wide and 2 to 9 m long, running parallel a metre apart (or two,
-  over a worn-away stripe) and overlapping along their course, are a zebra of three stripes or more, with each
-  stripe's own rectangle, the zebra's centre, its axis along the stripes and its reach across; the earlier
-  reader took the stripes from the road's frame, so a slanting or offset crossing came out straight and in the
-  wrong place. A bar 2 to 16 m long that stands across the direction field (55 degrees or more off its course)
-  with no parallel bar beside it is a stop line, with `span_m` the offsets it covers from the road's line, so
-  the lane lines it spans end at it; a broken thick line beside a zebra is the edge of the cycle crossing (P-11),
-  not a stop line. On the Wrocław site 14 zebras and 11 stop lines reach `lanes.json` for the earlier 7 and 17
-  (of which most were fragments), on Warszawa 3 and 11 for 1 and 10, where the one earlier zebra stood a lane
-  off its paint; two traced zebras 6 m apart are the two halves of a dual carriageway's crossing and both stay.
+- **A zebra is read by its beat** (`site/zebras.py`): stripes half a metre wide, one every metre, all ending on the
+  same two lines. The beat is found first and every stripe is then asked for where it must be, so one that is worn,
+  half in the shade, cut by a tram rail or under a car leaves no hole and does not end the crossing, and crossings
+  over tram tracks, on paving and on red surfacing read as well, and those of cycle paths where OpenStreetMap has them.
+  The last stripes, which a kerb that runs askew cuts short, are drawn as long as they are; a kerb, a rail or a strip of
+  tactile paving past them is no stripe, and a stripe goes on under a car. In 36 towns 332 crossings are read, for 199
+  before, and all 73 that OpenStreetMap does not have are real. About a dozen on carriageways are missed, in deep shade,
+  nearly worn away or with a lane line run into them, and some short ones on cycle paths. A stripe drawn where the photo
+  shows no paint is listed in the crossing's `filled` and counted in `added`. A crossing only OpenStreetMap has is drawn
+  where the photo cannot see; where it shows plain ground it is left out, and listed under `orthophoto.no_zebra`.
+- **Cycle crossings, stop lines and give-way lines are drawn block by block** (`site/rows.py`). The squares of a
+  cycle crossing (P-11), the rectangles of the stop line at signals (P-14) and the triangles of a give-way line
+  (P-13) ran together into one thick bar and were drawn as a solid stop line. Now each row is read by the
+  regulation's drawing of it and drawn as it is painted, the triangles pointing at those who give way. Squares along a
+  strip of red surfacing are a cycle crossing even where they are few or stand unevenly. A cycle crossing is an entry of
+  `crossings` with the kind `cycle`; the lines have their `sign`, and their blocks in `shape`. In 36 towns that is 130
+  cycle crossings, 238 stop lines and 112 give-way lines.
+- **A solid stop line is a line, and nothing else** (`site/bars.py`). P-12 goes with a STOP sign and is rare, but any
+  thick bar across the lanes passed for one: of 130 that would have been drawn in 36 towns 38 were rows of blocks and
+  the rest the gap between two parked cars, a kerb, the parapet of a bridge or a van's front. Now the band is laid on
+  the photo as the regulation draws it and followed to where its paint ends. Two are read in those towns, both real;
+  at 72 STOP signs in 12 cities 30 of the 38 that can be seen, and 3 bands that may be something else.
 - **A classifier keeps the strokes that are no lane line out of the lines** (`site/lane_class.py`). No site
   has been labelled, so it learns from the pipeline's own confident reads: a stroke in a chain of three or of
   15 m along a course the field is sure of is a lane example; a stroke inside an arrow or a zebra stripe, a
@@ -171,25 +178,12 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   against the corrected truth with the measures the literature uses: Wiedemann's completeness, correctness and
   quality at a 0.3 m buffer, lateral RMS and p95, GEO F1 at 25 cm, type accuracy, endpoint error, metres of line
   in no-paint areas, and zebras and stop lines by count.
-- **A zebra read in part is continued to the kerb.** The thick-paint reader fits only the stripes it can see
-  whole, and a car on the crossing, a stripe worn to flecks or one a tram rail cuts in two left holes in a zebra
-  and ended it early. Each zebra is now continued at its own pitch, in its own frame: a gap of two pitches
-  gets its stripe, and from each end the next stripe is added (looked for 0.3 m either side of its pitch)
-  while it shows paint across its width wherever it lies, or lies within the carriageway (the road surface the
-  photo shows, closed over anything up to 6 m across, or the road's own width) in a row that shows road past
-  the stripe's ends, and shows some paint or is hidden under what the photo cannot see through (a dark or a
-  coloured car, deep shade; paving past the kerb is not that, however the road vote took it in), hidden ones
-  three in a row at most. A crossing read as two zebras, where it bends or a pole cuts it, is continued by
-  each up to the other and never twice. Added stripes are listed in the crossing's `filled` and counted in
-  `added`: on the three sites 31 of 117 stripes (Wrocław, among them a crossing over the tram tracks and one
-  under a car in the bus lane), 5 of 50 (Warszawa) and 8 of 25 (Kraków), none on a pavement in the pictures
-  checked.
 - **Arrows and symbols are drawn as the standard draws them** (`site/symbols.py`, `data/road_symbols.json`, a
   fifth marking layer `MARKING_SYMBOL` in DXF, glTF, 3dm and OBJ, surfaces with their holes). The arrows
   P-8a to P-8h come from the dimensioned figures of Załącznik 2 (rys. 3.2.1.2 to 3.2.1.9: a 0.15 m shaft, a
   0.75 m straight head, a 1.05 m chevron) in the 5.0 m and the 7.5 m size, and reproduce the areas the figures
-  print (1.21 m² for the short straight arrow); each arrow the photo reader found gets its drawing laid on its
-  paint, the shaft where the painted shaft is, under `shape` and `sign` in `orthophoto.symbols`. The bicycle
+  print (1.21 m² for the short straight arrow); each arrow read is drawn as it was laid on its paint, under `shape`
+  in `orthophoto.symbols`. The bicycle
   (P-23, with its mini size) and the wheelchair (P-24) have no dimensioned figure, so they are traced once
   from the regulation's 0.10 m-grid figures and kept as polygons; the paint is matched against them where a
   patch of a symbol's size, drawn in strokes, lies on the carriageway outside every arrow and stripe: the
@@ -197,8 +191,8 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   either side), and matched when the paint lies within 4 cm of the drawing on average and the drawing within
   that of the paint, nine tenths of each within 12 cm, with the area and the extents near the drawing's. The
   distances are exact, so a drawing is never rasterized; a drawing whose strokes the photo shows under 1.5
-  pixels wide (the mini bicycle at 5 cm a pixel) is not looked for. Not drawn yet: the U-turn arrows, the
-  lane-change arrows, the give-way triangles and lettering (BUS, STOP), which have no drawing here.
+  pixels wide (the mini bicycle at 5 cm a pixel) is not looked for. Not drawn yet: lettering (BUS, STOP) and hatched
+  areas (P-21).
 - **What looks like a lane line is checked before it is drawn** (`site/lane_check.py`). From above, the side of
   a tram, a parked car, a roof, a barrier and a kerb can all pass for paint, and two witnesses now have their
   say about every traced line. The county's 1:500 base map (BDOT500, through GUGiK's public view service, which
@@ -220,7 +214,8 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   line, while the paint around and the nearest street run the other line's way, must be paint in two other years
   as well: a mast hangs above the road, so a photo taken from elsewhere shows its arm elsewhere. In 36 towns this
   takes out 41 strokes, 267 m: 25 mast arms, the frames of solar roofs, two tram rails, a branch and three lines
-  of car parks, and no lane line.
+  of car parks, and no lane line. Two photos can be taken from the same place, so an unbroken line across the lane
+  lines of a street is not believed whatever they show: 26 more, 179 m, none of them paint.
 - **Paint on pale concrete and between worn tracks is no edge.** It is hardly brighter than its ground, or darker
   ground lies on one side of it, and the border of a hatched area has paint on one side in every year; the check
   took all of these for the edge of something. Now such a line stays when it has 6 m of paint or more and the

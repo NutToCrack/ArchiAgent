@@ -393,9 +393,38 @@ def test_the_arm_of_a_signal_mast_is_left_out_and_the_lanes_below_it_stay(world)
     and a half away. The lanes were painted since, and nobody asks about them."""
     arm, moved = _over(10.0), _over(11.5)
     w = world(photos={2023: [moved], 2021: [_over(8.0)], 2019: [arm]})
-    found = w.check([LANES[0], arm, *LANES[1:]])
+    found = w.check([LANES[0], arm, *LANES[1:]], roads=[{**ROAD, "kind": "service"}])
     assert _ids(found) == ["0", "2", "3"] and [(x["id"], x["why"]) for x in found["left_out"]] == [("1", "edge")]
     assert found["years"] == [2023, 2021, 2019] and w.tiles(2023) == w.tiles(2019) == 1
+
+
+@pytest.mark.parametrize("line, kind, stays", [
+    (_over(10.0), "secondary", False),  # over all three lanes
+    (_over(10.0, -1.5, 1.5), "secondary", False),  # over one
+    (_over(10.0), "service", True),  # in a car park it may be paint
+    (_over(10.0, dashes=[[0.0, 2.2], [2.8, 5.2], [5.8, 8.0]]), "secondary", True),  # a broken line may cross others
+])
+def test_an_unbroken_line_over_the_lanes_of_a_street_is_an_arm_whatever_other_years_show(world, line, kind, stays):
+    """The mast stands where it stood, and planes fly the same lines: the other photos may show it in the same place."""
+    w = world(photos={y: [line, *LANES] for y in (2023, 2021, 2019)})
+    found = w.check([*LANES, line], roads=[{**ROAD, "kind": kind}])
+    assert _ids(found) == (["0", "1", "2", "3"] if stays else ["0", "1", "2"])
+    assert [x["why"] for x in found["left_out"]] == ([] if stays else ["edge"])
+
+
+@pytest.mark.parametrize("piece, gone", [
+    (_over(10.0, 0.7, 4.8), True),  # between the last lane line and the mast, over no line itself
+    (_over(10.4, 0.2, 4.0), True),  # the arm's other edge, traced beside its end
+    (_over(11.5, 0.7, 4.8), False),  # beside the arm
+    (_over(10.0, 3.7, 4.9), False),  # too far on
+    (_over(10.0, 0.7, 4.8, slant=2.0), False),  # turned from it
+    (_line(0.8, 10.5, 14.0), False)])  # a lane line's piece that begins at its end
+def test_what_goes_on_from_an_arm_in_line_with_it_is_a_piece_of_it(world, piece, gone):
+    """An arm 9 m long is traced as two lines, and only one of them runs over a lane line."""
+    arm = _over(10.0, -4.5, 0.5)
+    w = world(photos={y: [arm, piece, *LANES[:2]] for y in (2023, 2021, 2019)})
+    found = w.check([*LANES[:2], arm, piece], roads=[ROAD])
+    assert _ids(found) == (["0", "1"] if gone else ["0", "1", "3"])
 
 
 @pytest.mark.parametrize("shown_in, stays, last", [

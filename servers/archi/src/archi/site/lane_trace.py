@@ -32,7 +32,7 @@ from shapely.geometry import LineString, Polygon
 from shapely.ops import substring
 
 from . import lane_detect as LD
-from . import arrows, bars, flow, lane_class, markings, road_surface, symbols
+from . import arrows, bars, flow, lane_class, markings, road_surface, rows, symbols, zebras
 
 MARGIN_M = 0.5  # the carriageway widened by this: the kerb line is the carriageway's own edge
 GROW_MAX_M = 12.0  # and grown into contiguous asphalt up to this far beyond that (a lane the way's width misses, a
@@ -62,6 +62,7 @@ WEAK = 0.6  # hysteresis in shadow (SHADOW_V): a pixel at this share of the marg
 WEAK_FLOOR_V = 15  # is paint when it touches paint that passes in full, so a dim dash keeps its whole length
 DEEP_DARK_V = 25  # a pixel darker than this shows nothing (tree shade on the road, a black roof)
 MEND_PX = 3  # the paint closed by this many pixels: a worn or shadowed line reads as a chain of specks otherwise
+CONTRAST_MAX = 120  # paint further above the surface than this is white all the same
 HOLE_PX = 60  # and holes in it up to this many pixels filled: a hole makes the thinning draw a ring, not a line
 HATCH_M = 2.2  # a stroke with parallel strokes (HATCH_DEG) beside it within this, on both sides or two on one side,
 HATCH_DEG = 20.0  # is a stripe of a hatched area (P-21), not a lane line; lanes are wider apart
@@ -273,16 +274,18 @@ def paint_mask(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
     carriageways at all, and the ground a lane line may lie on (for the sides of a stroke): what looks like asphalt
     anywhere and, on the carriageways, the paint and what road_surface is sure of whatever its brightness (a patch, a
     paler lane). Off them what looks like paint is a pavement or a roof.
-    With `with_raw`, a fourth and a fifth mask: the paint anywhere the photo shows it, carriageway or not, for
-    what reaches off the road mask (a zebra's last stripes on a paved tram stop), and the pixels the photo cannot
-    see through (deep shade, colour, greenery, a building), for what may hide a stripe.
+    With `with_raw`, three masks and three brightnesses more: the paint anywhere the photo shows it, carriageway or
+    not, for what reaches off the road mask; the pixels the photo cannot see through (deep shade, colour, greenery, a
+    building), for what may hide a mark; the contrast, how far each pixel stands above the road surface beside it (up
+    to CONTRAST_MAX, none where nothing is seen), for paint too worn to be in any mask; that surface; the photo's
+    brightness; and the carriageways with what the map has of them where the photo cannot see through.
     The carriageways are the road surface the photo shows (road_surface, from the strips and `land`: the job's
     street land and greenery), or the strips grown by the brightness rule where the photo cannot teach."""
     h, w = photo.h, photo.w
     shapes = corridor(roads)
     if not shapes:
-        empty = np.zeros((h, w), dtype=bool)
-        return (empty, empty.copy(), empty.copy(), empty.copy(), empty.copy()) if with_raw \
+        empty, dark = np.zeros((h, w), dtype=bool), np.zeros((h, w), dtype=np.uint8)
+        return (*(empty.copy() for _ in range(5)), dark, dark.copy(), dark.copy(), empty.copy()) if with_raw \
             else (empty, empty.copy(), empty.copy())
     seed = LD._mask(shapes, (0, 0, w, h), photo.to_px)
     mx, unseen = value_of(photo.rgb)
@@ -311,7 +314,10 @@ def paint_mask(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
     paint = ndimage.binary_closing(paint, structure=np.ones((MEND_PX, MEND_PX), dtype=bool)) & looked
     if with_raw:
         raw = ndimage.binary_closing(raw, structure=np.ones((MEND_PX, MEND_PX), dtype=bool)) & ~unseen
-        return _fill_small_holes(paint, HOLE_PX), looked, ground, _fill_small_holes(raw, HOLE_PX), unseen
+        contrast = np.where(unseen, 0, np.clip(mx - surface, 0, CONTRAST_MAX)).astype(np.uint8)
+        raw = _fill_small_holes(raw, HOLE_PX)
+        return (_fill_small_holes(paint, HOLE_PX), looked, ground, raw, unseen, contrast, surface, mx,
+                looked | (seed & unseen))
     return _fill_small_holes(paint, HOLE_PX), looked, ground
 
 
@@ -835,17 +841,21 @@ def trace(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[str
 
 
 def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[str, Any]],
-               land: dict[str, Any] | None = None) -> dict[str, Any]:
+               land: dict[str, Any] | None = None, crossings: Any = ()) -> dict[str, Any]:
     """Everything one reading of the paint gives: {"lines": the lane lines as trace gives them, each with "flow"
     (what travels on its sides, flow.sides_of_line), its type and its sign (sign_of); "arrows": arrows.find's;
-    "field": the direction field (flow.Field) or None; "zebras" and "stop_lines": bars.find's; "classifier":
-    what lane_class dropped before the chaining}."""
-    paint, looked, ground, raw, unseen = paint_mask(photo, roads, buildings, land, with_raw=True)
+    "field": the direction field (flow.Field) or None; "zebras": zebras.Look.find's; "look": that look, which also
+    says where there is none; "cycle_crossings" and "stop_lines": rows.find's, the second with bars.find's;
+    "classifier": what lane_class dropped before the chaining}.
+    `crossings` is where OpenStreetMap has a crossing: [[e, n], ...]."""
+    paint, looked, ground, raw, unseen, contrast, surface, bright, road = \
+        paint_mask(photo, roads, buildings, land, with_raw=True)
     if not paint.any():
-        return {"lines": [], "arrows": [], "field": None, "zebras": [], "stop_lines": [], "classifier": None,
-                "symbols": []}
-    found_arrows = arrows.find(paint, looked, photo, roads)
+        return {"lines": [], "arrows": [], "field": None, "zebras": [], "look": None, "cycle_crossings": [],
+                "stop_lines": [], "classifier": None, "symbols": []}
     strokes, hatched = _strokes_of(paint, ground, photo, roads, with_hatched=True)
+    # an arrow lies along its lane, whose course the lines and the ways give; then it says which way the lane runs
+    found_arrows = arrows.find(contrast, surface, looked, photo, roads, flow.build(photo, looked, strokes, [], roads))
     field = flow.build(photo, looked, strokes, found_arrows, roads)
     # the hatching rule takes three lane lines close together (about a tram track, a bus lane) for stripes: a
     # hatched stroke that runs along a course the field is sure of is a lane line after all
@@ -856,14 +866,18 @@ def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
         strokes += [s for s, a in zip(hatched, along) if a]
         hatched = [s for s, a in zip(hatched, along) if not a]
         field = flow.build(photo, looked, strokes, found_arrows, roads)
-    zebras, stops = bars.find(paint, looked, photo, roads, field)
-    bars.extend(zebras, raw, looked, unseen, photo, roads)
-    read = lane_class.classify(strokes, hatched, field, chain(strokes, field),
-                               lane_class.symbol_shapes(found_arrows, zebras))
+    look = zebras.Look(bright, road, unseen, photo, roads, crossings)
+    found_zebras = look.find()
+    bands = bars.bands(paint, looked, bright, road, found_zebras, look.lines, photo)
+    cycle_crossings, block_lines = rows.find(look, road, found_zebras, photo, roads, bands)
+    crossed = found_zebras + cycle_crossings
+    stops = block_lines + bars.find(bands, crossed, block_lines, lane_class.symbol_shapes(found_arrows, []), look.lines)
+    shapes = lane_class.symbol_shapes(found_arrows, crossed, block_lines)
+    read = lane_class.classify(strokes, hatched, field, chain(strokes, field), shapes)
     strokes = [s for s, keep in zip(strokes, read["keep"]) if keep]
-    # a lane line is not painted on a zebra or a stop line, whose own paint would read as a piece of it
-    bars_at = [shapely.MultiPoint(np.vstack(z["stripes"])).convex_hull.buffer(BAR_CLEAR_M) for z in zebras if z["stripes"]]
-    bars_at += [LineString(s["line"]).buffer(markings.STOP_LINE_M / 2 + BAR_CLEAR_M) for s in stops]
+    # a lane line is not painted on a crossing or a stop line, whose own paint would read as a piece of it
+    bars_at = [shapely.MultiPoint(np.vstack(z["stripes"])).convex_hull.buffer(BAR_CLEAR_M) for z in crossed]
+    bars_at += [LineString(s["line"]).buffer(max(s["width_m"], markings.STOP_LINE_M) / 2 + BAR_CLEAR_M) for s in stops]
     lines = _lines_of(strokes, field, raw, unseen, shapely.unary_union(bars_at) if bars_at else None, photo)
     for x in lines:
         x["flow"] = flow.sides_of_line(field, np.asarray(x["line"]))
@@ -876,11 +890,9 @@ def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
     for x in lines:
         x.update(sign_of(x, wide_from))
     doubles(lines)
-    for a in found_arrows:  # the standard's drawing of each arrow, laid where the paint is
-        a.update(symbols.place_arrow(a))
-    signs = symbols.find(paint, looked, photo, field, lane_class.symbol_shapes(found_arrows, zebras))
-    return {"lines": lines, "arrows": found_arrows, "field": field, "zebras": zebras, "stop_lines": stops,
-            "classifier": read["summary"], "symbols": signs}
+    signs = symbols.find(paint, looked, photo, field, shapes)
+    return {"lines": lines, "arrows": found_arrows, "field": field, "zebras": found_zebras, "look": look,
+            "cycle_crossings": cycle_crossings, "stop_lines": stops, "classifier": read["summary"], "symbols": signs}
 
 
 def _strokes_of(paint: np.ndarray, ground: np.ndarray, photo: LD.Photo, roads: list[dict[str, Any]],

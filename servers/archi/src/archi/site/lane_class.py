@@ -5,7 +5,7 @@ whatever strokes lie in a row, so a stroke that is no lane line makes a short fa
 No site has been labelled, so the classifier learns from the pipeline's own confident reads (weak labels):
 - lane: a stroke in a chain of CHAIN_MIN strokes or of CHAIN_LONG_M, running along the direction field where the
   field is sure of its course (within LANE_DEG, coherence LANE_COHERENCE at least);
-- symbol: a stroke inside an arrow's outline or a zebra's stripe (within INSIDE_M), a stripe of a hatched area
+- symbol: a stroke inside an arrow or a zebra's stripe (within INSIDE_M), a stripe of a hatched area
   that runs across the field (HATCH_OFF_DEG), or a stroke OFF_DEG or more off a course every source agrees on
   (coherence OFF_COHERENCE).
 Every other stroke is read by its K nearest labelled strokes in feature space (length, width, straightness,
@@ -40,7 +40,8 @@ OFF_DEG = 45.0  # this far off a course every source agrees on (OFF_COHERENCE): 
 OFF_COHERENCE = 0.8
 HATCH_OFF_DEG = 25.0  # a hatched stroke this far off the field is a symbol example; one along it may be a lane
 # line between two others (the lines about a tram track), which the hatching rule cannot tell from a stripe
-INSIDE_M = 0.3  # a stroke whose middle lies within this of an arrow or a zebra is that symbol's edge
+INSIDE_M = 0.3  # a stroke that lies within this of an arrow or a zebra for INSIDE_SHARE of its length is that
+INSIDE_SHARE = 0.6  # symbol's own paint; a lane line that only runs up to one, or across it, is not
 
 
 def features(strokes: list[dict[str, Any]], field: Any) -> np.ndarray:
@@ -117,10 +118,12 @@ def weak_labels(strokes: list[dict[str, Any]], field: Any, chains: list[list[tup
     off = has & (coherence >= OFF_COHERENCE) & (angle >= OFF_DEG)
     labels[off] = -1
     if symbols:
-        tree = shapely.STRtree(symbols)
-        pts = shapely.points(mids)
-        hit = tree.query(pts, predicate="dwithin", distance=INSIDE_M)
-        labels[np.unique(hit[0])] = -1
+        near = shapely.unary_union([p.buffer(INSIDE_M) for p in symbols])
+        shapely.prepare(near)
+        lines = np.array([LineString(s["pts"]) for s in strokes], dtype=object)
+        touching = np.flatnonzero(shapely.intersects(near, lines))
+        inside = shapely.length(shapely.intersection(lines[touching], near))
+        labels[touching[inside >= INSIDE_SHARE * shapely.length(lines[touching])]] = -1
     return labels
 
 
@@ -141,17 +144,18 @@ def off_course(strokes: list[dict[str, Any]], field: Any, degrees: float) -> np.
     return ~sure | (angle >= degrees)
 
 
-def symbol_shapes(arrows: list[dict[str, Any]], zebras: list[dict[str, Any]]) -> list[Polygon]:
-    """The outlines of the symbols read from the thick paint, as polygons."""
+def symbol_shapes(arrows: list[dict[str, Any]], crossings: list[dict[str, Any]], lines: list[dict[str, Any]] = ()
+                  ) -> list[Polygon]:
+    """The ground the arrows cover (their hulls: what lies in the bend of one is no lane line either), the stripes
+    and squares of the crossings, and the blocks of the stop and give-way lines (rows.find), as polygons."""
     out = []
     for a in arrows:
         ring = a.get("outline") or []
         if len(ring) >= 3:
-            out.append(Polygon(ring))
-    for z in zebras:
-        for ring in z.get("stripes", []):
-            if len(ring) >= 3:
-                out.append(Polygon(ring))
+            out.append(Polygon(ring).convex_hull)
+    painted = [ring for z in crossings for ring in z.get("stripes", [])]
+    painted += [rings[0] for x in lines for rings in x.get("shape", [])]
+    out += [Polygon(ring) for ring in painted if len(ring) >= 3]
     return [p for p in out if p.is_valid and not p.is_empty]
 
 

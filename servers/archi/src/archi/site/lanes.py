@@ -42,6 +42,7 @@ LANE_KINDS = ("road",)
 MIN_LANE_M = 2.4  # lines are not drawn for lanes narrower than this (the tags and the width disagree)
 LANE_LIMIT = 8
 ZEBRA = ("zebra", "marked", "yes")
+UNMARKED = ("no", "unmarked")
 
 # Where lane lines stop. A way ends at the junction's centre node, so a line drawn along the whole way runs
 # through the junction box; on the road the lines stop at the stop line, before the crossing carriageway.
@@ -125,6 +126,19 @@ def match_ways(elements: list[dict[str, Any]], roads: list[dict[str, Any]]) -> d
                 best, best_d = (wid, tags), float(np.mean(d))
         if best:
             out[r["id"]] = {"osm_way": best[0], "tags": best[1]}
+    return out
+
+
+def crossing_points(elements: list[dict[str, Any]]) -> list[list[float]]:
+    """Where people cross a road, [[e, n], ...] in EPSG:2180: every crossing node but those without markings, whatever
+    kind they say they are (most of those with signals have a zebra too). What the photo is then asked about."""
+    out = []
+    for e in elements:
+        tags = e.get("tags", {})
+        if e.get("type") == "node" and tags.get("highway") == "crossing" \
+                and (tags.get("crossing:markings") or tags.get("crossing", "")) not in UNMARKED:
+            xy = _xy([{"lat": e["lat"], "lon": e["lon"]}])[0]
+            out.append([round(float(xy[0]), 3), round(float(xy[1]), 3)])
     return out
 
 
@@ -438,16 +452,15 @@ def trim(lines: list[dict[str, Any]], crossings: list[dict[str, Any]], roads: li
     return out
 
 
-def remembered(old: dict[str, Any] | None, roads: list[dict[str, Any]]
-               ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
-    """(ways, crossings) as an earlier lanes.json had them from OpenStreetMap, for when Overpass does not answer. A
-    crossing the photo shows on a service road is among them: it was kept because OpenStreetMap has one there, which
-    it then replaced (lane_detect.combine)."""
+def remembered(old: dict[str, Any] | None
+               ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], list[list[float]]]:
+    """(ways, crossings, crossing_points) as an earlier lanes.json had them from OpenStreetMap, for when Overpass does
+    not answer. A file from before the points were kept has a crossing's centre for one."""
     if not old:
-        return {}, []
-    service = {r["id"] for r in roads if r.get("kind") == "service"}
-    return dict(old.get("ways") or {}), [c for c in old.get("crossings", [])
-                                         if c.get("source") == "osm" or c.get("road") in service]
+        return {}, [], []
+    crossings = old.get("crossings", [])
+    points = old.get("crossing_points") or [c["centre"] for c in crossings if c.get("centre")]
+    return dict(old.get("ways") or {}), [c for c in crossings if c.get("source") == "osm"], points
 
 
 def merge(old: dict[str, Any] | None, lines: list[dict[str, Any]], crossings: list[dict[str, Any]]

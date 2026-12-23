@@ -13,10 +13,11 @@ a signal mast: all of them bright, straight and beside asphalt. Two other source
   a vehicle and a kerb have not. Where a car stood beside a line, or a tree's shade ended on it, another year shows
   it as paint; an edge is one in all of them, or gone. They are also asked about a stroke that runs steeply over the
   lane lines, as the arm of a signal mast does: it hangs above the road, so a photo taken from elsewhere shows it
-  elsewhere. A stroke that does look like paint needs no other photo, and would not always have it: streets are
-  rebuilt and painted anew, and in many a photo one lies in the shade of its houses or behind their roofs. Nor does
-  one with the very brightness, colour and width of the photo's paint: on pale concrete that is hardly brighter than
-  its ground, and between two tracks of worn asphalt the ground is not the same.
+  elsewhere. Not every photo is taken from elsewhere, though, so an unbroken line over the lane lines of a street is
+  not believed whatever they show. A stroke that does look like paint needs no other photo, and would not always have
+  it: streets are rebuilt and painted anew, and in many a photo one lies in the shade of its houses or behind their
+  roofs. Nor does one with the very brightness, colour and width of the photo's paint: on pale concrete that is hardly
+  brighter than its ground, and between two tracks of worn asphalt the ground is not the same.
 
 A line is judged by its bits (a dash, or BIT_M of a continuous line), and the bits of a line vote along it, so that
 one dash with a car beside it does not cut it in two. The survey is not believed where the streets
@@ -72,7 +73,10 @@ OVER_DEG = 40.0
 OVER_NEAR_M = 10.0  # and across the lanes when less of the paint this close by runs its way, within OVER_SAME_DEG, than
 OVER_SAME_DEG = 15.0  # the other line's. The nearest street that close counts as so much paint running along it, but
 OVER_STREET_M = 10.0  # not a service road: in a car park lines run along those and across them.
-OVER_YEARS = 2  # Such a stroke stays where this many other years show it as paint
+OVER_YEARS = 2  # Such a stroke stays where this many other years show it as paint, but not an unbroken one over a line
+ARM_BESIDE_M = 1.0  # that runs along the street it is on, no further than this beside the carriageway
+ARM_ON_M, ARM_ASIDE_M, ARM_M = 3.0, 0.5, 15.0  # A line in line with such an arm, that near its end and no further
+# aside, is a piece of it: together they are no longer than this on either side
 
 SURVEY_PIXEL_M = 0.1
 SURVEY_BLOCK_M = 100.0  # the base map is read in blocks this wide, with SURVEY_MARGIN_M more on every side
@@ -203,17 +207,19 @@ def _course(g: LineString, s: float) -> np.ndarray:
     return (p[1] - p[0]) / max(float(np.linalg.norm(p[1] - p[0])), 1e-9)
 
 
-def across(lines: list[dict[str, Any]], bits: Bits, sure: np.ndarray, roads: list[dict[str, Any]]) -> np.ndarray:
-    """The bits that lie across the lanes: those within VOTE_M of a place where a stroke of their line goes steeply over
-    another line and more of the paint around, of the bits that are `sure`ly paint, runs the other line's way. Lane
-    lines run side by side and along their street; what lies over them is the arm of a signal mast or a rail, or, in a
-    car park, the line between two rows of bays."""
+def across(lines: list[dict[str, Any]], bits: Bits, sure: np.ndarray, roads: list[dict[str, Any]]
+           ) -> tuple[np.ndarray, np.ndarray]:
+    """(the bits that lie across the lanes, those of them that no paint would be): those within VOTE_M of a place where
+    a stroke of their line goes steeply over another line and more of the paint around, of the bits that are `sure`ly
+    paint, runs the other line's way. Lane lines run side by side and along their street; what lies over them is the
+    arm of a signal mast or a rail, or, in a car park, the line between two rows of bays. Unbroken and over the lane
+    line of a street it is always one of the first two, and so is a line that goes on from it to the mast."""
     g = [LineString(x["line"]) for x in lines]
-    streets = [q for q, service in _centre_lines(roads) if not service]
+    streets = [(q, width / 2) for q, service, width in _centre_lines(roads) if not service]
     of, m, mid = np.array([b["line"] for b in bits]), np.array([b["m"] for b in bits]), _middles(bits)
     along = np.array([(b["a"] + b["b"]) / 2 for b in bits])
     way = np.array([_course(g[k], s) for k, s in zip(of, along)])
-    out = np.zeros(len(bits), dtype=bool)
+    out, arm = np.zeros((2, len(bits)), dtype=bool)
     for i, j in shapely.STRtree(g).query(g, predicate="crosses").T.tolist():
         strokes = [(a + OVER_END_M, b - OVER_END_M) for a, b in lines[i]["dashes"] if b - a >= OVER_M]
         for p in shapely.get_parts(shapely.intersection(g[i], g[j])):
@@ -224,14 +230,28 @@ def across(lines: list[dict[str, Any]], bits: Bits, sure: np.ndarray, roads: lis
                 continue
             near = sure & (of != i) & (of != j) & (np.linalg.norm(mid - (p.x, p.y), axis=1) <= OVER_NEAR_M)
             ways, metres = way[near], m[near]
-            street = min(streets, key=p.distance, default=None)
+            street, half = min(streets, key=lambda q: q[0].distance(p), default=(None, 0.0))
+            on = None
             if street is not None and street.distance(p) <= OVER_NEAR_M:
-                ways = np.vstack([ways, _course(street, street.project(p))])
-                metres = np.append(metres, OVER_STREET_M)
+                on = _course(street, street.project(p))
+                ways, metres = np.vstack([ways, on]), np.append(metres, OVER_STREET_M)
             same = [metres[np.abs(ways @ c) >= np.cos(np.radians(OVER_SAME_DEG))].sum() for c in (own, other)]
             if same[0] < same[1]:
                 out |= (of == i) & (np.abs(along - s) <= VOTE_M)
-    return out
+                if (on is not None and lines[i]["type"] == "continuous" and street.distance(p) <= half + ARM_BESIDE_M
+                        and abs(on @ own) <= np.cos(np.radians(OVER_DEG))
+                        and abs(on @ other) >= np.cos(np.radians(OVER_SAME_DEG))):
+                    arm |= (of == i) & (np.abs(along - s) <= VOTE_M)
+    tree = shapely.STRtree(g)
+    for i in np.unique(of[arm]).tolist():
+        own = [b for b, taken in zip(bits, arm & (of == i)) if taken]
+        ends = shapely.line_interpolate_point(g[i], [min(b["a"] for b in own), max(b["b"] for b in own)])
+        a, b = shapely.get_coordinates(ends)
+        u = (b - a) / max(float(np.linalg.norm(b - a)), 1e-9)
+        beside = LineString([a - ARM_M * u, b + ARM_M * u]).buffer(ARM_ASIDE_M, cap_style="flat")
+        arm |= np.isin(of, [j for j in tree.query(beside, predicate="contains").tolist()
+                            if g[j].distance(LineString(ends)) <= ARM_ON_M])
+    return out | arm, arm
 
 
 def vote(bits: Bits, good: np.ndarray) -> np.ndarray:
@@ -274,9 +294,10 @@ def _squares(bits: Bits, of: np.ndarray, side: float) -> dict[tuple[float, float
     return out
 
 
-def _centre_lines(roads: list[dict[str, Any]]) -> list[tuple[LineString, bool]]:
-    """The centre line of every carriageway, and whether it is a service road's."""
-    return [(LineString(np.asarray(r["line"], dtype=np.float64)[:, :2]), r.get("kind") == "service")
+def _centre_lines(roads: list[dict[str, Any]]) -> list[tuple[LineString, bool, float]]:
+    """The centre line of every carriageway, whether it is a service road's, and its width."""
+    return [(LineString(np.asarray(r["line"], dtype=np.float64)[:, :2]), r.get("kind") == "service",
+             float(r.get("width_m") or 6.0))
             for r in roads if r.get("level") == "road" and len(r.get("line", [])) >= 2]
 
 
@@ -287,7 +308,7 @@ def _streets(bits: Bits, roads: list[dict[str, Any]]) -> tuple[np.ndarray, np.nd
     if not lines:
         return np.full((len(bits), 2), np.nan), np.zeros(len(bits), dtype=bool)
     mid = shapely.points(_middles(bits))
-    geoms = np.array([g for g, _ in lines])
+    geoms = np.array([g for g, *_ in lines])
     k = shapely.STRtree(geoms).nearest(mid)
     at = shapely.line_interpolate_point(geoms[k], shapely.line_locate_point(geoms[k], mid))
     return shapely.get_coordinates(at), np.array([lines[q][1] for q in k])
@@ -522,13 +543,14 @@ def check(path: Any, info: dict[str, Any], lines: list[dict[str, Any]], roads: l
     surveyed, how = on_carriageway(lines, bits, roads, look, deadline)
     row = regular(lines, bits)
     sure = surveyed & (row | look.even)
-    over = across(lines, bits, sure, roads) & ~row
+    over, arm = (q & ~row for q in across(lines, bits, sure, roads))
     known = in_doubt(lines, bits, look, how is not None) & like_the_paint(look, sure, NEAR_TINT)
     paint = row | ((look.even | known) & ~over)
     years: list[int] | None = None
-    if (surveyed & ~paint).any():
-        elsewhen, years = in_other_years(bits, info, (surveyed & ~paint) * np.where(over, OVER_YEARS, 1), deadline)
-        paint |= elsewhen
+    doubt = surveyed & ~paint & ~arm
+    if doubt.any():
+        elsewhen, years = in_other_years(bits, info, doubt * np.where(over, OVER_YEARS, 1), deadline)
+        paint |= elsewhen & ~arm
     paint = vote(bits, paint)
     why = ["survey" if not s else "edge" if not p else "" for s, p in zip(surveyed.tolist(), paint.tolist())]
     first = np.searchsorted([b["line"] for b in bits], np.arange(len(lines) + 1)).tolist()

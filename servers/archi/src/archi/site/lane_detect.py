@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy.spatial import cKDTree
-from shapely.geometry import LineString, Polygon, box
+from shapely.geometry import LineString, MultiPoint, Polygon, box
 
 PIXEL_ALL_M = 0.10  # finer than this: lane lines too; up to PIXEL_BARS_M: zebra crossings and stop lines only
 PIXEL_BARS_M = 0.25
@@ -62,7 +62,9 @@ ZEBRA_HOLE_M = 0.6  # a hole this long in the bar cells of a zebra (a manhole, a
 ZEBRA_STRIPES = 3  # and it shows at least this many stripes across the road,
 STRIPE_MIN_M, STRIPE_MAX_M = 0.3, 0.9  # each about 0.5 m wide
 STOP_MIN_M, STOP_MAX_M = 0.25, 0.8  # a stop line: one bar this long along the road
-SERVICE_AGREE_M = 10.0  # on a service road a crossing the photo shows needs OpenStreetMap's within this
+SERVICE_AGREE_M = 10.0  # on a service road a crossing read in the road's frame needs OpenStreetMap's within this
+BESIDE_M = 3.0  # a calculated crossing this near a traced one is the same crossing
+OVER_SHARE = 0.3  # and one that covers more than this of a cycle crossing the photo shows is not where it was put
 
 
 def _frame(line: np.ndarray) -> dict[str, np.ndarray]:
@@ -472,28 +474,32 @@ def _member_crossings(found: list[dict[str, Any]], s0: float, s1: float, length:
 
 
 def detect(path: Any, info: dict[str, Any], roads: list[dict[str, Any]], buildings: list[dict[str, Any]],
-           land: dict[str, Any] | None = None, mapped: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+           land: dict[str, Any] | None = None, mapped: list[dict[str, Any]] | None = None,
+           crossings: list[list[float]] | None = None) -> dict[str, Any]:
     """What the photo shows of every carriageway: {"mode", "roads": {id: {"coverage", "lines", "crossings"}}}.
     The photo is read along whole streets (chains) and the result handed back to each way of them. `land` is
     the job's street land and greenery (street_land.json and greenery.json merged), for the road surface; `mapped`
-    the car parks and bays OpenStreetMap has (parking.areas_of)."""
+    the car parks and bays OpenStreetMap has (parking.areas_of), `crossings` where it has a crossing
+    (lanes.crossing_points)."""
     pixel = float(info.get("pixel_m") or 1.0)
     mode = "all" if pixel <= PIXEL_ALL_M else "bars" if pixel <= PIXEL_BARS_M else "none"
-    report: dict[str, Any] = {"mode": mode, "pixel_m": pixel, "year": info.get("year"), "roads": {}}
+    report: dict[str, Any] = {"mode": mode, "pixel_m": pixel, "year": info.get("year"), "roads": {},
+                              "crossing_points": crossings or []}
     if mode == "none":
         return report
     photo = Photo(path, info)
     if mode == "all":  # the lane lines come from the paint's own course (lane_trace); the frame reads the bars
         from . import lane_trace, parking
 
-        read = lane_trace.read_paint(photo, roads, buildings, land)
+        read = lane_trace.read_paint(photo, roads, buildings, land, crossings or [])
         report["parking"] = parking.read(photo, roads, buildings, mapped or [], land, read["arrows"])
         traced = parking.clear(read["lines"], report["parking"], mapped, roads)  # the side of a bay is no lane line
         lane_trace.attach(traced, roads)
         report["traced"] = traced
         report["arrows"] = read["arrows"]
         report["field"] = read["field"]  # the direction field (flow.Field), for lanes.json's summary
-        report["traced_crossings"] = read["zebras"]  # zebras and stop lines read from the thick paint (bars)
+        report["traced_crossings"] = read["zebras"] + read["cycle_crossings"]  # stripes and squares (zebras, rows)
+        report["look"] = read["look"]  # and what says where the photo shows none (zebras.Look)
         report["symbols"] = read.get("symbols", [])  # the bicycle and wheelchair symbols (symbols.find)
         report["traced_stops"] = read["stop_lines"]
         report["classifier"] = read["classifier"]  # what lane_class dropped before the chaining
@@ -547,13 +553,19 @@ def _entry(t: dict[str, Any], n: int) -> dict[str, Any]:
             **{k: t[k] for k in ("flow", "sign", "dash_m", "gap_m", "dashes") if k in t}}
 
 
+def _hull(crossing: dict[str, Any]) -> Any:
+    """The ground a crossing covers."""
+    return MultiPoint(np.vstack([np.asarray(r, dtype=np.float64)[:, :2] for r in crossing["stripes"]])).convex_hull
+
+
 def combine(report: dict[str, Any], roads: list[dict[str, Any]], lines: list[dict[str, Any]],
             crossings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     """The calculated lines and crossings (lanes.build) with what the photo shows. Where the photo was read as a
     whole (mode "all") the lane lines of every road it shows are the traced ones (lane_trace), in the paint's own
     course, and that road's calculated lines are dropped; a road the photo does not show keeps its calculated
-    lines. Lines read in the road frame (lines_of) replace a calculated one where they are seen; the rest of it
-    stays, guessed. Returns (lines, crossings, a summary for lanes.json)."""
+    lines. A crossing read there replaces the calculated one beside it, and a calculated one where the photo shows
+    plain ground is left out. Lines read in the road frame (lines_of) replace a calculated one where they are seen;
+    the rest of it stays, guessed. Returns (lines, crossings, a summary for lanes.json)."""
     by_road = {r["id"]: r for r in roads}
     out_lines: list[dict[str, Any]] = []
     out_cross = [c for c in crossings if c.get("source") != "orthophoto"]  # not what an older photo showed
@@ -641,9 +653,8 @@ def combine(report: dict[str, Any], roads: list[dict[str, Any]], lines: list[dic
             if by_road[rid].get("kind") == "service":
                 # bars across a service road are parking bays as often as not: the photo's crossing counts
                 # there only where OpenStreetMap has one as well, and a stop line not at all
-                beside = any(c2["road"] == rid and np.hypot(c2["centre"][0] - centre[0][0],
-                                                            c2["centre"][1] - centre[0][1]) < SERVICE_AGREE_M
-                             for c2 in crossings)
+                beside = any(np.hypot(p[0] - centre[0][0], p[1] - centre[0][1]) < SERVICE_AGREE_M
+                             for p in [c2["centre"] for c2 in crossings] + report.get("crossing_points", []))
                 if z["kind"] != "zebra" or not beside:
                     continue
             if z["kind"] == "zebra":
@@ -680,23 +691,21 @@ def combine(report: dict[str, Any], roads: list[dict[str, Any]], lines: list[dic
         summary["roads"][rid] = {"coverage": seen_road["coverage"], "used": used,
                                  "photo": seen_road["coverage"] >= MIN_COVERAGE}
     out_lines += [c for c in lines if c["id"] not in handled]  # roads the photo did not cover
+    calculated = [(c, _hull(c)) for c in out_cross]
     for z in report.get("traced_crossings") or []:
-        road = by_road.get(z.get("road") or "")
-        if road is not None and road.get("kind") == "service":
-            # bars across a service road are parking bays as often as not: the photo's crossing counts there
-            # only where OpenStreetMap has one as well
-            if not any(np.hypot(c2["centre"][0] - z["centre"][0], c2["centre"][1] - z["centre"][1]) < SERVICE_AGREE_M
-                       for c2 in crossings):
-                continue
-        near = [k for k, c2 in enumerate(out_cross) if not c2.get("traced")
-                and np.hypot(c2["centre"][0] - z["centre"][0], c2["centre"][1] - z["centre"][1]) < 6.0]
-        for k in reversed(near):
-            out_cross.pop(k)  # the photo's crossing replaces the calculated one beside it; two traced ones
-        out_cross.append(z)  # 6 m apart are the two halves of a dual carriageway's crossing, both kept
-    for z in report.get("traced_stops") or []:
-        road = by_road.get(z.get("road") or "")
-        if road is None or road.get("kind") == "service":
+        hull = _hull(z)
+        if z["kind"] == "cycle":  # the zebra beside it may be hidden and stays, but not on top of its squares
+            calculated = [(c, g) for c, g in calculated if g.intersection(hull).area <= OVER_SHARE * hull.area]
             continue
-        out_lines.append(z)
+        # it replaces the calculated ones it lies on or beside
+        calculated = [(c, g) for c, g in calculated if g.distance(hull) > BESIDE_M
+                      and np.hypot(c["centre"][0] - z["centre"][0], c["centre"][1] - z["centre"][1]) >= 6.0]
+    look = report.get("look")
+    if look is not None:  # one that OpenStreetMap has where the photo shows plain ground was never painted, or is gone
+        bare = {id(c) for c, g in calculated if look.bare(g)}
+        summary["no_zebra"] = [{"id": c["id"], "centre": c["centre"]} for c, _ in calculated if id(c) in bare]
+        calculated = [(c, g) for c, g in calculated if id(c) not in bare]
+    out_cross = [c for c, _ in calculated] + list(report.get("traced_crossings") or [])
+    out_lines += report.get("traced_stops") or []
     out_lines += [_entry(t, n) for n, t in enumerate(traced or [])]
     return out_lines, out_cross, summary
