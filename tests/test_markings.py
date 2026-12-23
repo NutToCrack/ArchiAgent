@@ -27,6 +27,7 @@ def test_signs_give_the_width_and_the_pattern():
     assert markings.line_width("marking_stop_line", None, "P-1a") == 0.5
     assert markings.pattern_of("P-1a") == (4.0, 8.0) and markings.pattern_of("P-6") == (4.0, 2.0)
     assert markings.pattern_of("P-2a") == (2.0, 4.0) and markings.pattern_of(None) == (2.0, 4.0)
-    for sign in ("P-1a", "P-1b", "P-1c", "P-1d", "P-1e", "P-6", "P-7a", "P-7c"):
+    for sign in ("P-1a", "P-1b", "P-1c", "P-1d", "P-1e", "P-3a", "P-3b", "P-5", "P-6", "P-7a", "P-7c"):
         dash, gap, _ = markings.SIGNS[sign]
         assert dash and gap  # every broken sign has a pattern, as the regulation draws it
+    assert all(markings.line_width("marking_dashed", None, sign) == 0.12 for sign in markings.DOUBLE_SIGNS)

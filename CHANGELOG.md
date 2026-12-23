@@ -130,8 +130,8 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   against 26 before.
   The sign is the one whose pattern lies nearest the median dash and gap: P-1a (4 m of paint, 8 m bare), P-1b
   (2 and 4), P-1c (2 and 2, 0.24 m wide), the guide lines P-1d and P-1e (1 and 1), the warning line P-6 (4 and
-  2); P-2a and P-2b continuous; P-7a to P-7d where the direction field found the pavement on one side; P-4
-  where two continuous lines run 0.15 to 0.5 m apart. The dimensions are those of Załącznik 2 to the regulation
+  2); P-2a and P-2b continuous; P-7a to P-7d where the direction field found the pavement on one side; the
+  double lines P-3 to P-5 as told below. The dimensions are those of Załącznik 2 to the regulation
   on the technical conditions for road signs and signals (Dz.U. 2019 poz. 2311), now in `markings.SIGNS`. Each
   traced line in `lanes.json` carries `type`, `sign`, `dash_m`, `gap_m` and `dashes`, the extent of every
   dash along the line, and the exported surfaces are cut at those dashes, so the model shows the dashes the
@@ -241,6 +241,15 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   random on the lines of all 41 photos before the last of the four, and judged without knowing which reading they came
   from, 82 lie on a lane line, 2 on other paint, 4 on no paint and 2 cannot be told; of 90 on the lines before any of
   them it was 78, 5, 6 and 1.
+- **A double line is drawn as the two lines it is** (`site/doubles.py`): P-4, two continuous ones, and P-3a, P-3b and
+  P-5, where one or both are broken. They lie 0.12 m apart, two pixels of the photo, and were traced as one wide line,
+  in which the dashes of the broken one were lost. Now the brightness across every traced line is compared with that of
+  one line of any width and of two side by side, both as blurred as this photo is. Where the two explain it better,
+  each is read and drawn by itself with its own dashes, also where a car or worn paint hides them for a few metres, and
+  what is left of the line before and after them stays single. In `lanes.json` a double line is two entries, both with
+  its sign. Of the 50.4 km in the 36 towns 5.5 km are double. Of 90 places drawn at random on such lines of all 41
+  photos, and judged without knowing the answer, all are double lines and 89 have the right sign; of 120 on the other
+  lines none is one that was missed. In a photo of 10 cm pixels about 4 % of them stay one line.
 - **What looks like a lane line is checked before it is drawn** (`site/lane_check.py`). From above, the side of
   a tram, a parked car, a roof, a barrier and a kerb can all pass for paint, and two witnesses now have their
   say about every traced line. The county's 1:500 base map (BDOT500, through GUGiK's public view service, which

@@ -546,6 +546,35 @@ def test_fetch_draws_a_solid_line_the_chaining_left_in_two_in_one(tmp_path, monk
     assert whole.difference(unary_union(centre).buffer(0.1)).length < 0.1
 
 
+def test_fetch_draws_a_double_line_as_two(tmp_path, monkeypatch):
+    from archi.site.tools import ORTHOPHOTO_FILE
+
+    gis, fetch = _fetched(tmp_path, monkeypatch)
+    before, _, _ = fetch()
+    rgb = np.asarray(Image.open(gis / ORTHOPHOTO_FILE).convert("RGB")).astype(np.float64)
+    north = N0 + 25.0 - (np.arange(H) + 0.5) * PIXEL - (N0 + CENTRE_OFF)
+    share = sum(_softened(north - m, 0.12) for m in (0.12, -0.12))[:, None, None]  # in place of the centre line
+    rows, beside_the_zebra = np.abs(north) < 0.8, np.r_[0:round(79.9 / PIXEL), round(84.1 / PIXEL):W]
+    rgb[np.ix_(rows, beside_the_zebra)] = (104, 104, 110) * (1 - share[rows]) + np.array([236, 236, 232]) * share[rows]
+    Image.fromarray(rgb.astype(np.uint8)).save(gis / ORTHOPHOTO_FILE, quality=95)
+    after, _, _ = fetch()
+    two = [x for x in after["lines"] if abs(_offsets(x["line"]) - CENTRE_OFF) < 0.3]
+    assert {x["sign"] for x in two} == {"P-4"} and {x["type"] for x in two} == {"continuous"}
+    for side in (0.12, -0.12):
+        half = [x for x in two if abs(_offsets(x["line"]) - CENTRE_OFF - side) < 0.03]
+        assert len(half) == 2 and sum(x["painted_m"] for x in half) == pytest.approx(115.0, abs=2.5)  # beside the zebra
+    assert len({x["id"] for x in after["lines"]}) == len(after["lines"]) and len(two) == 4
+    others = [sum(abs(_offsets(x["line"]) - CENTRE_OFF) > 0.3 for x in data["lines"]) for data in (before, after)]
+    assert others[0] == others[1] > 2
+
+
+def _softened(off, width, blur=0.08):
+    """How much of a line of this width a photo shows this far from its middle."""
+    from scipy.special import erf
+
+    return 0.5 * (erf((off + width / 2) / (blur * 2 ** 0.5)) - erf((off - width / 2) / (blur * 2 ** 0.5)))
+
+
 def test_fetch_writes_the_hatched_areas_and_keeps_one_a_person_corrected(tmp_path, monkeypatch):
     import json
 

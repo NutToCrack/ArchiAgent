@@ -18,7 +18,8 @@ What is deliberately left out: anything thicker than a lane line (zebra stripes,
 cut away before thinning, so the strokes are lines only. A stroke along no road, or in the midst of parallel ones, is
 seldom a lane line; it is one where it carries a sure line on, as the lines of a turning lane do across a junction
 (`_continued`). The ground of the hatched areas (hatched.find) is theirs: their border is drawn with them. Each line's
-sign (`sign_of`, `doubles`) comes from its own dashes and gaps, its width and what the direction field found beside it.
+sign (`sign_of`) comes from its own dashes and gaps, its width and what the direction field found beside it. A double
+line is one here, a band of paint, and is taken apart later (doubles.split).
 """
 
 from __future__ import annotations
@@ -120,8 +121,6 @@ BESIDE_M = (0.45, 0.55, 0.65)  # the asphalt beside a line is taken this far off
 WIDE_RATIO = 1.3  # a line this much wider than the site's 0.12 m lines (NARROW_SIGNS, known by their pattern), or else
 WIDE_MIN_M = 0.26  # than its median line and than this, is a 0.24 m line: a 0.12 m line reads 0.15 to 0.25 m at 5 cm
 NARROW_SIGNS = ("P-1a", "P-1b", "P-6")  # pixels, a 0.24 m one 0.3 to 0.35
-DOUBLE_M = (0.15, 0.5)  # two continuous lines this far apart are the halves of a P-4 double line
-DOUBLE_SHARE = 0.7  # along this share of the shorter one
 FOLLOW_STEP_M = 0.5  # the field's course is followed from a stroke's end in steps this long
 FOLLOW_SLACK = 1.3  # for up to this times the longest gap: a bend is longer than its chord
 FOLLOW_COHERENCE = 0.5  # and only where the field knows its course this well: in a junction box it does not
@@ -975,7 +974,6 @@ def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
         wide_from = max(WIDE_MIN_M, WIDE_RATIO * float(np.median([x["width_m"] for x in lines]))) if lines else WIDE_MIN_M
     for x in lines:
         x.update(sign_of(x, wide_from))
-    doubles(lines)
     signs = pictograms.find(contrast, surface, road, _beside(looked, MARKS_NEAR_M, photo), photo, shapes + grounds)
     return {"lines": lines, "gaps": gaps, "arrows": found_arrows, "field": field, "zebras": found_zebras, "look": look,
             "cycle_crossings": cycle_crossings, "stop_lines": stops, "hatching": areas, "classifier": read["summary"],
@@ -1404,8 +1402,7 @@ def sign_of(x: dict[str, Any], wide_from: float = WIDE_MIN_M) -> dict[str, Any]:
     A broken line has the sign whose pattern (markings.SIGNS) lies nearest its dashes' and gaps' median lengths in
     proportion: the pattern reads more surely than the width, which only tells apart two signs of one pattern (P-1d
     and P-1e), wide from `wide_from`, which read_paint sets from the site's own lines. The edge signs P-7 go where
-    the field found the pavement on one side (flow.role "edge"); P-4 where another continuous line runs DOUBLE_M
-    beside it, decided in `doubles`."""
+    the field found the pavement on one side (flow.role "edge"). A double line's sign comes from doubles.split."""
     wide = float(x.get("width_m") or 0.0) >= wide_from
     edge = (x.get("flow") or {}).get("role") == "edge"
     dashes = x.get("dashes") or []
@@ -1418,30 +1415,11 @@ def sign_of(x: dict[str, Any], wide_from: float = WIDE_MIN_M) -> dict[str, Any]:
     if edge:
         sign = "P-7a" if wide else "P-7c"
     else:
-        pool = {k: v for k, v in markings.SIGNS.items() if v[0] is not None and k not in markings.EDGE_SIGNS}
+        others = markings.EDGE_SIGNS + markings.DOUBLE_SIGNS
+        pool = {k: v for k, v in markings.SIGNS.items() if v[0] is not None and k not in others}
         sign = min(pool, key=lambda k: (abs(np.log(dash / pool[k][0])) + abs(np.log(gap / pool[k][1])),
                                         (pool[k][2] >= 0.2) != wide))
     return {"sign": sign, "dash_m": round(dash, 2), "gap_m": round(gap, 2)}
-
-
-def doubles(lines: list[dict[str, Any]]) -> None:
-    """Two continuous lines running DOUBLE_M apart for DOUBLE_SHARE of the shorter one are the two halves of a
-    P-4 double line: both get that sign."""
-    cont = [(n, LineString(x["line"])) for n, x in enumerate(lines) if x.get("type") == "continuous"]
-    if len(cont) < 2:
-        return
-    tree = shapely.STRtree([g for _, g in cont])
-    for n, g in cont:
-        samples = [g.interpolate(d) for d in np.arange(0.0, g.length, 2.0)]
-        if len(samples) < 3:
-            continue
-        for j in tree.query(g.buffer(DOUBLE_M[1])):
-            m, h = cont[int(j)]
-            if m == n:
-                continue
-            near = sum(1 for p in samples if DOUBLE_M[0] <= h.distance(p) <= DOUBLE_M[1])
-            if near / len(samples) >= DOUBLE_SHARE:
-                lines[n]["sign"] = lines[m]["sign"] = "P-4"
 
 
 def attach(lines: list[dict[str, Any]], roads: list[dict[str, Any]]) -> None:

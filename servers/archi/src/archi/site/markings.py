@@ -12,9 +12,11 @@ Widths and patterns follow the Polish marking standard (Załącznik 2 to the reg
 for road signs and signals, Dz.U. 2019 poz. 2311), in SIGNS: a broken line P-1a is 4 m of paint and 8 m bare,
 P-1b 2 and 4, P-1c 2 and 2 at 0.24 m wide, the guide lines P-1d and P-1e 1 and 1; P-2a and P-2b are continuous
 at 0.12 and 0.24 m; the edge lines P-7a to P-7d the same at the carriageway's edge; P-4 is two P-2a lines 0.12 m
-apart. P-12 stop line: 0.50 m. P-10 zebra crossing: the bar's own width, as drawn in lanes.json (0.50 m). The lines
-of parking bays (P-18, P-20) are 0.12 m, the dashed edge of a parking strip (P-19) 0.24 m. A line with no sign (one
-calculated from the tags) is P-1b or P-2a, widened to 0.24 m on a motorway, an expressway or a trunk road.
+apart, P-3a and P-3b a continuous line and a broken one (4 m of paint and 2 m bare, or 1 and 1), P-5 two broken ones,
+all of 0.12 m and as far apart, and each of the two is a line of its own here. P-12 stop line: 0.50 m. P-10 zebra
+crossing: the bar's own width, as drawn in lanes.json (0.50 m). The lines of parking bays (P-18, P-20) are 0.12 m, the
+dashed edge of a parking strip (P-19) 0.24 m. A line with no sign (one calculated from the tags) is P-1b or P-2a,
+widened to 0.24 m on a motorway, an expressway or a trunk road.
 
 What is painted as a shape and not as a line is a polygon in lanes.json already, and is triangulated as it is
 (`surface`): the arrows, symbols and words, the squares of a cycle crossing (P-11), the rectangles and triangles that
@@ -47,14 +49,17 @@ STOP_LINE_M = 0.50      # P-12
 DASH_M, GAP_M = 2.0, 4.0  # P-1b, as the ARCHI_LANE linetype draws it
 FAST = ("motorway", "trunk")
 MIN_RUN_M = 0.25        # a dash shorter than this is not worth a surface
-DOUBLE_APART_M = 0.12   # P-4: the clear width between its two lines
+DOUBLE_APART_M = 0.12   # P-3, P-4, P-5: the clear width between the two lines
 
 # the signs a lane line can be: (dash m, gap m, width m); a continuous line has no dash and no gap
 SIGNS = {"P-1a": (4.0, 8.0, 0.12), "P-1b": (2.0, 4.0, 0.12), "P-1c": (2.0, 2.0, 0.24), "P-1d": (1.0, 1.0, 0.12),
          "P-1e": (1.0, 1.0, 0.24), "P-2a": (None, None, 0.12), "P-2b": (None, None, 0.24),
-         "P-4": (None, None, 0.12), "P-6": (4.0, 2.0, 0.12),
+         "P-3a": (4.0, 2.0, 0.12), "P-3b": (1.0, 1.0, 0.12), "P-4": (None, None, 0.12), "P-5": (4.0, 2.0, 0.12),
+         "P-6": (4.0, 2.0, 0.12),
          "P-7a": (1.0, 1.0, 0.24), "P-7b": (None, None, 0.24), "P-7c": (1.0, 1.0, 0.12), "P-7d": (None, None, 0.12)}
 EDGE_SIGNS = ("P-7a", "P-7b", "P-7c", "P-7d")
+# double lines: each of the two is a line with the pair's sign, and the pattern above is that of a broken one
+DOUBLE_SIGNS = ("P-3a", "P-3b", "P-4", "P-5")
 PARKING_M = {"P-18": 0.12, "P-19": 0.24}  # the paint's width around parking bays, and at the edge of a parking strip
 
 NAMES = {"marking_continuous": "Continuous lane lines", "marking_dashed": "Broken lane lines",

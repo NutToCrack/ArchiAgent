@@ -488,7 +488,7 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
     from it does as well, and a photo fine enough to show the paint needs none."""
     from shapely.geometry import box
 
-    from . import hatched, lane_check, lane_detect, lane_trace, lanes, parking
+    from . import doubles, hatched, lane_check, lane_detect, lane_trace, lanes, parking
 
     path = gis / LANES_FILE
     old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
@@ -527,7 +527,8 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
             if report.get("traced"):
                 checked = lane_check.check(gis / ORTHOPHOTO_FILE, info, report["traced"], roads, dl)
                 lane_trace.close_gaps(checked["lines"], report["gaps"])
-                report.update(traced=checked.pop("lines"), checked=checked)
+                traced = doubles.split(lane_detect.Photo(gis / ORTHOPHOTO_FILE, info), checked.pop("lines"))
+                report.update(traced=traced, checked=checked)
             lines, crossings, seen = lane_detect.combine(report, roads, lines, crossings)
         except (OSError, ValueError) as exc:  # a photo that cannot be read leaves the calculated lines
             warnings.append(tr("site.lane_detect_failed", error=str(exc)))
@@ -557,7 +558,8 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
                 "photo and was not believed is under orthophoto.checked.left_out, with the reason: \"survey\" (on a "
                 "kerb or off the carriageway in the county's base map) or \"edge\" (by its looks the edge of a "
                 "vehicle, a roof or a kerb, or the arm of a mast over the lanes, and no paint on the photos of other "
-                "years either). To put one back, move its entry to \"lines\" and add \"edited\": true. A crossing of "
+                "years either). To put one back, move its entry to \"lines\" and add \"edited\": true. A double line "
+                "is two entries side by side, both with its sign: P-4, P-3a, P-3b or P-5. A crossing of "
                 "kind \"cycle\" has its squares (P-11) under \"stripes\"; a stop or give-way line made of blocks "
                 "(P-14, P-13) has them under \"shape\"; arrows, bicycles, wheelchairs, words (\"text\") and painted "
                 "speed limits (\"red\" is their ring, \"text\" is empty where the number cannot be read) are under "
