@@ -231,9 +231,16 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   duller, broader or of another colour than the paint around, it is mostly the side of a car or a tram, a branch, or a
   strip of sun: 1.9 km fewer in the 36 towns, where of 48 judged that go 41 are no lane line, 4 are other paint and 3
   are real.
-- **With these three there are 50.7 km of lane lines in the 36 towns, for 49.0 km without.** Of 90 places drawn at
-  random on the lines of all 41 photos, and judged without knowing which reading they came from, 82 lie on a lane
-  line, 2 on other paint, 4 on no paint and 2 cannot be told; of 90 on the lines before it was 78, 5, 6 and 1.
+- **A line ends where it leaves its course.** Past its last gap lay the roof of a car, a mast, a kerb, a railway
+  sleeper or the end of another line, and the line was drawn on to it. Now it is parted at a gap over which it turns
+  by 12 degrees or more in a bend tighter than 22 m, as only a row of three dashes or more may, and where a row with a
+  steady beat ends in a dash that is off the beat and turns away. Paint under 3 m long that stands by itself is no line
+  either. On the 41 photos this takes out 151 pieces, 416 m, and all were looked at: some 15 of them, 24 m, were lane
+  line, and 8 cannot be told.
+- **With these four there are 50.4 km of lane lines in the 36 towns, for 49.0 km without.** Of 90 places drawn at
+  random on the lines of all 41 photos before the last of the four, and judged without knowing which reading they came
+  from, 82 lie on a lane line, 2 on other paint, 4 on no paint and 2 cannot be told; of 90 on the lines before any of
+  them it was 78, 5, 6 and 1.
 - **What looks like a lane line is checked before it is drawn** (`site/lane_check.py`). From above, the side of
   a tram, a parked car, a roof, a barrier and a kerb can all pass for paint, and two witnesses now have their
   say about every traced line. The county's 1:500 base map (BDOT500, through GUGiK's public view service, which

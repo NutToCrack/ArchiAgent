@@ -318,6 +318,65 @@ def test_a_gap_is_closed_by_the_longer_of_its_lines_if_both_still_reach_it():
         assert left == before
 
 
+def _parted(turn, runs, read, gap=0):
+    """Where a line is parted that turns by so many degrees in the middle of the gap after that run."""
+    corner, a = (runs[gap][1] + runs[gap + 1][0]) / 2, np.radians(turn)
+    on = runs[-1][1] - corner
+    line = shapely.LineString([(0, 0), (corner, 0), (corner + on * np.cos(a), on * np.sin(a))])
+    return lane_trace.broken_course(line, runs, read)
+
+
+def test_a_line_keeps_its_course_over_a_gap():
+    """What it turns off into is the edge of a car, a mast, or the end of another line."""
+    runs = [[0.0, 9.0], [10.0, 13.0]]
+    for solid in (True, False):  # a continuous line, and two dashes that only seem to be one
+        read = [(0, 1, solid)]
+        assert _parted(14.0, runs, read) == _parted(-14.0, runs, read) == pytest.approx(9.5)
+        assert _parted(10.0, runs, read) is None
+        assert _parted(14.0, [[0.0, 9.0], [13.5, 16.0]], read) is None  # over so long a gap it is a wide bend
+        assert _parted(14.0, [[0.0, 9.0], [13.5, 14.0]], read) is None
+        assert _parted(24.0, [[0.0, 9.0], [13.5, 16.0]], read) == pytest.approx(11.25)
+    row = [[0.0, 1.0], [2.0, 3.0], [4.0, 5.0], [6.0, 12.0]]
+    assert _parted(14.0, row[:3], [(0, 2, False)], gap=1) is None  # the dashes that lead a turning lane
+    assert _parted(14.0, row[:3], [(0, 2, True)], gap=1) == pytest.approx(3.5)
+    assert _parted(14.0, row, [(0, 2, False), (3, 3, True)], gap=2) is None  # and the lane's own line after them
+
+
+def test_a_dash_off_the_beat_that_turns_away_is_none_of_the_row():
+    row = [[2.0 * k, 2.0 * k + 1.0] for k in range(4)]
+
+    def last(start, turn=5.0, row=row):
+        runs = [*row, [start, start + 1.5]]
+        found = _parted(turn, runs, [(0, len(row), False)], gap=len(row) - 1)
+        end = runs[-1][1]  # the same row walked from the other end
+        back = _parted(turn, [[end - b, end - a] for a, b in runs[::-1]], [(0, len(row), False)])
+        assert back == (None if found is None else pytest.approx(end - found))
+        return found
+
+    assert last(10.9) == pytest.approx(8.95)  # on the roof of a car
+    assert last(10.2) is None  # the car hides one dash, and this is the next
+    assert last(10.9, turn=1.0) is None  # straight on: the rest is worn
+    assert last(8.6) is not None and last(8.45) is None  # not far on, only cut short
+    assert last(10.9, row=[[0.0, 1.0], [2.0, 3.0], [4.7, 5.7], [6.0, 7.0]]) is None  # the row has no beat
+    assert last(6.9, row=row[:2]) is None and last(8.9, row=row[:3]) is not None  # and two dashes are no row
+    worn = [[0.0, 3.0], [4.0, 7.0], [8.0, 11.0], [14.0, 18.0]]  # a continuous line has no beat to be off
+    assert _parted(5.0, worn, [(0, 3, True)], gap=2) is None
+    assert _parted(5.0, worn, [(0, 3, False)], gap=2) == pytest.approx(12.5)
+
+
+def test_what_a_line_turns_off_into_is_no_part_of_it():
+    def read(*shapes):
+        lines = lane_trace.read_paint(Street().paint(*shapes).look()["photo"], Street().roads(), [])["lines"]
+        return sorted(tuple(sorted(round(x["line"][k][0] - E0) for k in (0, -1))) for x in lines)
+
+    line = box(-12, -0.06, 2, 0.06)
+    turned = lambda *ends: shapely.affinity.rotate(box(ends[0], -0.06, ends[1], 0.06), 17, origin=(2.7, 0))
+    assert read(line, box(3.4, -0.06, 5.8, 0.06)) == [(-12, 6)]
+    assert read(line, turned(3.4, 5.8)) == [(-12, 2)]  # the end of a car
+    assert read(line, turned(3.2, 9.6)) == [(-12, 2), (3, 9)]  # another line
+    assert read(box(0, -0.06, 1.3, 0.06), box(1.6, -0.06, 2.8, 0.06)) == []  # one dash with a nick in it is no line
+
+
 def test_lanes_with_an_arrow_in_each_are_lanes_and_no_zebra():
     marks = [g for n in (-4.5, -1.5) for g in lay(symbols.drawing("P-8a", "short"), -2.5, n)]
     street = Street().paint(*marks, *[box(-2.5, n - 0.06, 2.5, n + 0.06) for n in (-6, -3, 0)])

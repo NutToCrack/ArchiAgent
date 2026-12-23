@@ -147,6 +147,12 @@ ALONG_REACH_M = 12.0  # the roads a stroke may run along: every one within this 
 #                       the nearest way is not the one a short dash follows
 CLOSE_M, CLOSE_DEG, CLOSE_ACROSS_M = 4.0, 15.0, 0.5  # two continuous lines whose ends face each other over this much,
 CLOSE_PAINT = 0.7  # in one course give or take this, are one where this share of the gap between them is painted
+COURSE_M = 2.0  # a line keeps its course over a gap: from this far before the gap to as far after it, it turns by
+COURSE_DEG, COURSE_R_M = 12.0, 22.0  # less than this, or in a bend no tighter than this. Only a row of so many dashes
+COURSE_ROW = 3  # turns more, as the lines that lead a turning lane do; past any other sharp turn lies a car's edge, a
+#                 mast, a kerb, or the end of another line
+OFF_GAP, OFF_EVEN = 1.5, 0.25  # past a gap this many times the usual one, in a row whose steps differ by no more than
+OFF_STEP, OFF_DEG = 0.2, 2.0  # this share, a last dash this share of a step off the beat that turns this much is none
 SIMPLIFY_M = 0.06
 
 
@@ -1260,11 +1266,13 @@ def stretches(size: list[float], cost: list[float], real: list[bool]) -> list[tu
 
 def _lines_of(strokes: list[dict[str, Any]], field: Any, raw: np.ndarray, unseen: np.ndarray, bars_at: Any,
               photo: LD.Photo) -> list[dict[str, Any]]:
-    """The strokes chained into lane lines, each gap bridged along the field's course, smoothed (`smooth`) and cut
-    into its continuous and broken `stretches`: one entry each, as trace gives them, with its "type"."""
+    """The strokes chained into lane lines, each gap bridged along the field's course, smoothed (`smooth`), parted where
+    they do not keep their course (`broken_course`) and cut into their continuous and broken `stretches`: one entry
+    each, as trace gives them, with its "type"."""
     out = []
     value = photo.rgb.max(axis=2)
-    for members in _on_the_road(strokes, chain(strokes, field)):
+    chains = _on_the_road(strokes, chain(strokes, field))
+    for members in chains:  # one that does not keep its course is taken apart, and its parts come up in their turn
         if len(members) < 2 and strokes[members[0][0]]["length_m"] < LINE_MIN_M:
             continue
         pts_all: list[list[float]] = []
@@ -1279,10 +1287,18 @@ def _lines_of(strokes: list[dict[str, Any]], field: Any, raw: np.ndarray, unseen
         dashes = [sorted(ridge.project(shapely.Point(p)) for p in pair) for pair in ends]
         line = LineString(smooth(np.asarray(ridge.coords), dashes))
         runs, cost, real = _paint_under(line, raw, unseen, bars_at, value, photo)
-        if not runs:
+        if not runs or len(runs) == 1 and runs[0][1] - runs[0][0] < LINE_MIN_M:
             continue
         read = stretches([b - a for a, b in runs], cost, real)
         runs = [[a + RUN_END_M, b - RUN_END_M] for a, b in runs]
+        off = broken_course(line, runs, read)
+        if off is not None:
+            after = [line.project(LineString(strokes[k]["pts"]).interpolate(0.5, normalized=True)) > off
+                     for k, _, _ in members]
+            parts = [[m for m, x in zip(members, after) if x == side] for side in (False, True)]
+            if all(parts):
+                chains += _on_the_road(strokes, parts)
+                continue
         width = round(float(np.mean([strokes[k]["width_m"] for k, _, _ in members])), 3)
         for n, (first, last, solid) in enumerate(read):
             # a broken stretch reaches the continuous one beside it: the gap between them is its own
@@ -1296,6 +1312,39 @@ def _lines_of(strokes: list[dict[str, Any]], field: Any, raw: np.ndarray, unseen
                         "gaps_m": [round(q[0] - p[1], 2) for p, q in zip(here, here[1:])],
                         "dashes": [[round(p, 2), round(q, 2)] for p, q in here]})
     return out
+
+
+def broken_course(line: LineString, runs: list[list[float]], read: list[tuple[int, int, bool]]) -> float | None:
+    """Where along the line, in the middle of a gap between two of its painted `runs`, it goes on in something that is
+    not its own, or None: past a turn too sharp for it (COURSE_DEG, COURSE_R_M), which only a row of dashes may make, or
+    at either end in a dash off the beat of the row before it (OFF_GAP). `read`: what `stretches` makes of the runs."""
+    def turn(k: int) -> tuple[float, float]:  # over the gap after the k-th run: by how much, and the radius that makes
+        (a, b), (c, d) = runs[k], runs[k + 1]
+        a, d = max(b - COURSE_M, runs[0][0]), min(c + COURSE_M, runs[-1][1])
+        p = shapely.get_coordinates(shapely.line_interpolate_point(line, [a, b, c, d]))
+        u, v = p[1] - p[0], p[3] - p[2]
+        by = abs(float(np.arctan2(u[0] * v[1] - u[1] * v[0], u @ v)))
+        return float(np.degrees(by)), (d + c - b - a) / 2 / max(by, 1e-9)
+
+    middle = lambda k: (runs[k][1] + runs[k + 1][0]) / 2
+    for first, last, solid in read:
+        for k in range(first, last) if solid or last - first + 1 < COURSE_ROW else ():
+            by, radius = turn(k)
+            if by >= COURSE_DEG and radius < COURSE_R_M:
+                return middle(k)
+    for (first, last, solid), at_end in ((read[0], False), (read[-1], True)):
+        if solid or last - first < COURSE_ROW:
+            continue
+        row = np.array(runs[first:last + 1])
+        if not at_end:  # counted from the other end, so that the dash in question comes last
+            row = -row[::-1, ::-1]
+        steps, gaps = np.diff(row[:, 0]), row[1:, 0] - row[:-1, 1]
+        step = float(np.median(steps[:-1]))
+        beats, k = steps[-1] / step, last - 1 if at_end else first
+        if gaps[-1] > OFF_GAP * np.median(gaps[:-1]) and np.abs(steps[:-1] - step).max() <= OFF_EVEN * step \
+                and abs(beats - round(beats)) >= OFF_STEP and turn(k)[0] >= OFF_DEG:
+            return middle(k)
+    return None
 
 
 def painted_gaps(lines: list[dict[str, Any]], raw: np.ndarray, closed: Any, photo: LD.Photo) -> list[list[list[float]]]:
