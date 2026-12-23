@@ -507,7 +507,7 @@ def detect(path: Any, info: dict[str, Any], roads: list[dict[str, Any]], buildin
         from . import lane_trace, parking
 
         read = lane_trace.read_paint(photo, roads, buildings, land, crossings or [])
-        report["parking"] = parking.read(photo, roads, buildings, mapped or [], land, read["arrows"])
+        report["parking"] = parking.read(photo, roads, buildings, mapped or [], land, read["arrows"], read["hatching"])
         traced = parking.clear(read["lines"], report["parking"], mapped, roads)  # the side of a bay is no lane line
         lane_trace.attach(traced, roads)
         report["traced"] = traced

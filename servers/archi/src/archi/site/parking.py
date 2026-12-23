@@ -55,6 +55,8 @@ LANES = 0.15  # a row there is lane lines where this share of it lies on a carri
 FOOTPATH = 0.6  # and the slabs of a pavement where a mapped footpath follows it over this share of its length
 ROOF_M = 0.3
 ARROW_M = 0.15  # an arrow across the end of an aisle lies as far off the last bay as the next line would
+HATCHED_M = 0.25  # what lies further than this inside a hatched area is no line of a bay or a strip, though its stripes
+#                   may stand as evenly; its border may bound the last bay
 BACK_M = 0.25  # the line two rows share is read this close to itself from both
 MARK_AREA, MARK_BESIDE = 0.5, 1.0  # the least mark (bays.mark) of a row in a mapped car park, and beside a street
 
@@ -206,10 +208,12 @@ def _lines(parts: list[tuple[np.ndarray, str, bool]], frame: Any) -> list[dict[s
     return out
 
 
-def _row_entry(row: bays.Row, where: str | None, frame: Any) -> dict[str, Any] | None:
-    """A row of bays as an entry of lanes.json. Left out are the lines that would stand on plainly bare ground, and any
-    that is alone between two of those: one line bounds no bay."""
-    x, y, known = row.x, row.y(row.x), [s != "open" for s in row.state]
+def _row_entry(row: bays.Row, where: str | None, frame: Any, hatched: Any = Polygon()) -> dict[str, Any] | None:
+    """A row of bays as an entry of lanes.json. Left out are the lines that would stand on plainly bare ground, or
+    for the most part in a hatched area, and any that is alone between two of those: one line bounds no bay."""
+    x, y = row.x, row.y(row.x)
+    known = [state != "open" and LineString(line).intersection(hatched).length <= row.length / 2
+             for state, line in zip(row.state, row.lines())]
     runs: list[list[int]] = []  # of lines with a bay between each and the next: first and last
     for k in range(len(x) - 1):
         if known[k] and known[k + 1]:
@@ -233,7 +237,7 @@ def _row_entry(row: bays.Row, where: str | None, frame: Any) -> dict[str, Any] |
     parts += [(world(x[[a, b]], y[[a, b]] + t), "along", False) for t in row.along for a, b in runs]
     for k, lo, hi in row.crossed:
         parts += [(world(x[[k, k + 1]], y[[k, k + 1]] + np.array(e)), "cross", False) for e in ((lo, hi), (hi, lo))]
-    lines = _lines(parts, frame)
+    lines = _lines(parts, frame.difference(hatched))
     if not lines or max((b - a for a, b in runs), default=0) < BAYS_MIN:
         return None
     middle = row.lines().reshape(-1, 2).mean(axis=0)
@@ -261,14 +265,22 @@ def _once_along(rows: list[dict[str, Any]]) -> None:
         row["lines"] = kept
 
 
-def _strip_entry(edge: dict[str, Any], frame: Any) -> dict[str, Any]:
-    """The edge of a parking strip as an entry: its dashes the photo shows, and those it hides."""
-    line = LineString(edge["line"])
-    pts, half = np.round(np.asarray(edge["line"]), 3).tolist(), strips.DASH_M / 2
+def _strip_entry(edge: dict[str, Any], hatched: Any = Polygon()) -> dict[str, Any] | None:
+    """The edge of a parking strip as an entry: its dashes the photo shows, and those it hides. Of the dashes in a
+    hatched area nothing is left, nor of an edge that has too few others."""
+    line, half = LineString(edge["line"]), strips.DASH_M / 2
+    dashes = [(w, seen) for w, seen in edge["dashes"] if not hatched.contains(line.interpolate(w))]
+    if sum(seen for _, seen in dashes) < strips.DASHES:
+        return None
+    if len(dashes) < len(edge["dashes"]):
+        start = max(0.0, dashes[0][0] - half)
+        line = substring(line, start, min(line.length, dashes[-1][0] + half))
+        dashes = [(w - start, seen) for w, seen in dashes]
+    pts = np.round(np.asarray(line.coords), 3).tolist()
     lines = []
     for shown in (True, False):
         runs = [[round(max(0.0, w - half), 2), round(min(line.length, w + half), 2)]
-                for w, seen in edge["dashes"] if seen == shown]
+                for w, seen in dashes if seen == shown]
         if runs:
             lines.append({"line": pts, "part": "edge", "guessed": not shown, "dashes": runs})
     middle = line.interpolate(0.5, normalized=True)
@@ -355,9 +367,11 @@ def from_map(mapped: list[dict[str, Any]], frame: Any, rows: Any = Polygon(), ed
 
 
 def read(photo: Any, roads: list[dict[str, Any]], buildings: list[dict[str, Any]], mapped: list[dict[str, Any]],
-         land: dict[str, Any] | None = None, painted: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+         land: dict[str, Any] | None = None, painted: list[dict[str, Any]] | None = None,
+         hatching: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """The parking of a site, as entries of lanes.json. `mapped` is areas_of's list, `land` the job's
-    street_land.json, `painted` the arrows read before (arrows.find), which are no lines of bays."""
+    street_land.json, `painted` the arrows and `hatching` the hatched areas read before (arrows.find, hatched.find),
+    which are no lines of bays."""
     frame = box(photo.e0, photo.n0, photo.e1, photo.n1)
     roofs = shapely.union_all([_shape(b["footprint"]).buffer(ROOF_M) for b in buildings if len(b["footprint"]) >= 3])
     marks = [MultiPoint(a["outline"]).convex_hull.buffer(ARROW_M) for a in painted or [] if a.get("outline")]
@@ -383,14 +397,16 @@ def read(photo: Any, roads: list[dict[str, Any]], buildings: list[dict[str, Any]
         rows = [r for got in pool.map(read_rows, jobs) for r in got]
         edges = strips.find(photo, roads, roofs, frame, pool.map)
     rows = bays.once(rows, lambda r: r.worth)
+    hatched = shapely.union_all([Polygon(rings[0], rings[1:]).buffer(-HATCHED_M) for a in hatching or []
+                                 for rings in a["outline"]])
     out = []
     for r in rows:
         middle = Point(r.lines().reshape(-1, 2).mean(axis=0))
-        entry = _row_entry(r, next((w for w, s in places if s.intersects(middle)), None), frame)
+        entry = _row_entry(r, next((w for w, s in places if s.intersects(middle)), None), frame, hatched)
         if entry is not None:
             out.append(entry)
     _once_along(out)
-    out += [_strip_entry(e, frame) for e in edges]
+    out += [s for s in (_strip_entry(e, hatched) for e in edges) if s is not None]
     out += from_map(mapped, frame, shapely.union_all([r.hull() for r in rows]),
                     shapely.union_all([LineString(e["line"]) for e in edges]))
     return out

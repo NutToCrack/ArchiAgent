@@ -81,8 +81,9 @@ def _ring(x0, y0, x1, y1):
     return [[E0 + x, N0 + y] for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0))]
 
 
-def _read(tmp_path, mapped=(), painted=(), **how):
-    return parking.read(lane_detect.Photo(*_photo(tmp_path, **how)), [STREET], [], list(mapped), painted=list(painted))
+def _read(tmp_path, mapped=(), painted=(), hatching=(), **how):
+    return parking.read(lane_detect.Photo(*_photo(tmp_path, **how)), [STREET], [], list(mapped), painted=list(painted),
+                        hatching=[{"outline": [[_ring(*area)]]} for area in hatching])
 
 
 CAR_PARK = {"id": "way-7", "kind": "car_park", "ring": _ring(*YARD)}
@@ -219,6 +220,29 @@ def test_the_dashed_edge_of_a_strip_is_read_with_the_dashes_under_a_van_guessed(
         assert inside.any() == x["guessed"] and (x["guessed"] or len(at) > 25)
 
 
+def test_rows_and_strips_end_at_a_hatched_area(tmp_path):
+    """Its stripes may stand as evenly as the lines of bays and the dashes of a strip."""
+    behind, corner = (BAYS_X[-4], BAYS_Y[0] - 1.0, 62.0, BACK_Y), (57.0, 36.0, 62.0, 39.0)
+    before, after = (18.0, 12.0, 24.8, 14.0), (45.2, 12.0, 62.0, 14.0)  # along the strip
+    found = _read(tmp_path, [CAR_PARK], hatching=[behind, corner, before, after])
+    south, north = sorted(_of(found, "P-18"), key=lambda p: min(_local(x)[:, 1].min() for x in p["lines"]))
+    assert (south["bays"], north["bays"]) == (13, 16)  # the last bay before the area has its line, on the area's border
+    areas = [Polygon(_ring(*a)).buffer(-0.35) for a in (behind, corner)]
+    lines = [LineString(x["line"]) for p in (south, north) for x in p["lines"]]
+    assert not any(line.intersects(a) for line in lines for a in areas)
+    last = [_local(x) for x in north["lines"] if x["part"] == "side" and abs(_local(x)[:, 0].mean() - BAYS_X[-1]) < 0.1]
+    assert last and abs(max(s[:, 1].max() for s in last) - 36.25) < 0.1  # cut short, not left out
+    strip, = _of(found, "P-19")
+    line, runs = LineString(_local(strip["lines"][0])), [r for x in strip["lines"] for r in x["dashes"]]
+    at = sorted(line.interpolate((a + b) / 2).x for a, b in runs)
+    assert np.allclose(at, np.arange(25.25, 45.5), atol=0.15)  # those painted between the two areas, each in its place
+    assert abs(strip["length_m"] - 20.5) < 0.2
+
+
+def test_no_strip_is_left_of_one_that_lies_in_a_hatched_area(tmp_path):
+    assert _read(tmp_path, bays=False, hatching=[(25.2, 12.0, 62.0, 14.0)]) == []
+
+
 def test_lane_lines_and_bare_ground_are_no_parking(tmp_path):
     assert _read(tmp_path, [CAR_PARK], bays=False, strip=False) == []
     assert _read(tmp_path, bays=False, strip=False) == []
@@ -327,6 +351,16 @@ def test_a_fetch_writes_the_parking_beside_the_lanes(fetched, monkeypatch):
     monkeypatch.setattr(lanes, "fetch", offline)
     again, _, _ = fetch()
     assert again["parking"] == data["parking"] and again["car_parks"] == data["car_parks"]
+
+
+def test_the_hatched_areas_of_the_photo_reach_the_reader_of_bays(tmp_path, monkeypatch):
+    from archi.site import lane_trace
+
+    first, area = lane_trace.read_paint, {"outline": [[_ring(BAYS_X[-4], BAYS_Y[0], 62.0, BAYS_Y[1])]]}
+    monkeypatch.setattr(lane_trace, "read_paint", lambda *a: {**first(*a), "hatching": [area]})
+    path, info = _photo(tmp_path, strip=False)
+    report = lane_detect.detect(path, info, [STREET], [], mapped=[CAR_PARK])
+    assert sum(p["bays"] for p in _of(report["parking"], "P-18")) == 26
 
 
 def test_a_photo_too_coarse_for_paint_leaves_the_bays_of_the_map(fetched):
