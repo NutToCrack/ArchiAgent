@@ -488,7 +488,7 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
     from it does as well, and a photo fine enough to show the paint needs none."""
     from shapely.geometry import box
 
-    from . import hatched, lane_check, lane_detect, lanes, parking
+    from . import hatched, lane_check, lane_detect, lane_trace, lanes, parking
 
     path = gis / LANES_FILE
     old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
@@ -526,6 +526,7 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
             parked, areas = report.get("parking"), report.get("hatching", [])
             if report.get("traced"):
                 checked = lane_check.check(gis / ORTHOPHOTO_FILE, info, report["traced"], roads, dl)
+                lane_trace.close_gaps(checked["lines"], report["gaps"])
                 report.update(traced=checked.pop("lines"), checked=checked)
             lines, crossings, seen = lane_detect.combine(report, roads, lines, crossings)
         except (OSError, ValueError) as exc:  # a photo that cannot be read leaves the calculated lines

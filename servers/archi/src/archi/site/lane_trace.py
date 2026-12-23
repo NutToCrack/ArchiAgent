@@ -145,6 +145,8 @@ CORNER_DEG, CORNER_M = 40.0, 0.4  # a stroke is cut where it turns by more than 
 OUTLINE_M = 4.0  # and where no piece of it is this long it was the outline of a car, a tree or a sign, not lines
 ALONG_REACH_M = 12.0  # the roads a stroke may run along: every one within this of its middle, since in a junction
 #                       the nearest way is not the one a short dash follows
+CLOSE_M, CLOSE_DEG, CLOSE_ACROSS_M = 4.0, 15.0, 0.5  # two continuous lines whose ends face each other over this much,
+CLOSE_PAINT = 0.7  # in one course give or take this, are one where this share of the gap between them is painted
 SIMPLIFY_M = 0.06
 
 
@@ -898,7 +900,8 @@ def trace(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[str
 def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[str, Any]],
                land: dict[str, Any] | None = None, crossings: Any = ()) -> dict[str, Any]:
     """Everything one reading of the paint gives: {"lines": the lane lines as trace gives them, each with "flow"
-    (what travels on its sides, flow.sides_of_line), its type and its sign (sign_of); "arrows": arrows.find's;
+    (what travels on its sides, flow.sides_of_line), its type and its sign (sign_of); "gaps": painted_gaps' between
+    them, for close_gaps; "arrows": arrows.find's;
     "field": the direction field (flow.Field) or None; "zebras": zebras.Look.find's; "look": that look, which also
     says where there is none; "cycle_crossings" and "stop_lines": rows.find's, the second with bars.find's;
     "hatching": hatched.find's; "symbols": pictograms.find's, words.find's and limits.find's; "classifier": what
@@ -907,7 +910,7 @@ def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
     paint, looked, ground, raw, unseen, contrast, surface, bright, road = \
         paint_mask(photo, roads, buildings, land, with_raw=True)
     if not paint.any():
-        return {"lines": [], "arrows": [], "field": None, "zebras": [], "look": None, "cycle_crossings": [],
+        return {"lines": [], "gaps": [], "arrows": [], "field": None, "zebras": [], "look": None, "cycle_crossings": [],
                 "stop_lines": [], "hatching": [], "classifier": None, "symbols": []}
     every = _strokes_of(paint, ground, photo, roads)
     strokes, striped = _apart(every)
@@ -950,10 +953,12 @@ def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
     strokes += _continued(strokes, striped + [s for s, a, b in zip(every, in_area, in_sign)
                                               if not (s["along"] or a or b)], field)
     # a lane line is not painted on a crossing, a stop line or a hatched area, whose own paint would read as its piece
-    bars_at = [shapely.MultiPoint(np.vstack(z["stripes"])).convex_hull.buffer(BAR_CLEAR_M) for z in crossed]
-    bars_at += [LineString(s["line"]).buffer(max(s["width_m"], markings.STOP_LINE_M) / 2 + BAR_CLEAR_M) for s in stops]
-    bars_at += [g.buffer(AREA_CLEAR_M) for g in grounds]
+    closed = [shapely.MultiPoint(np.vstack(z["stripes"])).convex_hull.buffer(BAR_CLEAR_M) for z in crossed]
+    closed += [g.buffer(AREA_CLEAR_M) for g in grounds]
+    bars_at = closed + [LineString(s["line"]).buffer(max(s["width_m"], markings.STOP_LINE_M) / 2 + BAR_CLEAR_M)
+                        for s in stops]
     lines = _lines_of(strokes, field, raw, unseen, shapely.unary_union(bars_at) if bars_at else None, photo)
+    gaps = painted_gaps(lines, raw, shapely.unary_union(closed) if closed else None, photo)
     for x in lines:
         x["flow"] = flow.sides_of_line(field, np.asarray(x["line"]))
         x.update(sign_of(x))
@@ -966,7 +971,7 @@ def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
         x.update(sign_of(x, wide_from))
     doubles(lines)
     signs = pictograms.find(contrast, surface, road, _beside(looked, MARKS_NEAR_M, photo), photo, shapes + grounds)
-    return {"lines": lines, "arrows": found_arrows, "field": field, "zebras": found_zebras, "look": look,
+    return {"lines": lines, "gaps": gaps, "arrows": found_arrows, "field": field, "zebras": found_zebras, "look": look,
             "cycle_crossings": cycle_crossings, "stop_lines": stops, "hatching": areas, "classifier": read["summary"],
             "symbols": signs + lettering}
 
@@ -1185,6 +1190,13 @@ def beat(line: LineString, value: np.ndarray, photo: LD.Photo) -> tuple[np.ndarr
     return (height >= BEAT * top) & (line.length >= BEAT_WINDOW_M), c < mean
 
 
+def _painted_at(q: np.ndarray, raw: np.ndarray, photo: LD.Photo) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The points' pixels, their rows and columns, and which of them are paint or have paint beside them."""
+    i = np.clip(((photo.n1 - q[:, 1]) / photo.px_n).astype(int), 1, photo.h - 2)
+    j = np.clip(((q[:, 0] - photo.e0) / photo.px_e).astype(int), 1, photo.w - 2)
+    return i, j, raw[i, j] | raw[i - 1, j] | raw[i + 1, j] | raw[i, j - 1] | raw[i, j + 1]
+
+
 def _paint_under(line: LineString, raw: np.ndarray, unseen: np.ndarray, bars_at: Any, value: np.ndarray,
                  photo: LD.Photo) -> tuple[list[list[float]], list[float], list[bool]]:
     """The painted runs under the line, [from, to] in metres along it, nicks closed and specks left out; and for
@@ -1193,9 +1205,7 @@ def _paint_under(line: LineString, raw: np.ndarray, unseen: np.ndarray, bars_at:
     anywhere on the photo, thick paint too, since a line at the edge of a hatched area or half of a double line
     is thick there; but not the paint of the zebras and stop lines (`bars_at`) the line runs across."""
     q = shapely.get_coordinates(shapely.line_interpolate_point(line, np.arange(0.0, line.length, UNDER_STEP_M)))
-    i = np.clip(((photo.n1 - q[:, 1]) / photo.px_n).astype(int), 1, photo.h - 2)
-    j = np.clip(((q[:, 0] - photo.e0) / photo.px_e).astype(int), 1, photo.w - 2)
-    on = raw[i, j] | raw[i - 1, j] | raw[i + 1, j] | raw[i, j - 1] | raw[i, j + 1]
+    i, j, on = _painted_at(q, raw, photo)
     if bars_at is not None:
         on &= ~shapely.contains_xy(bars_at, q[:, 0], q[:, 1])
     rhythm, bare = beat(line, value, photo)
@@ -1286,6 +1296,57 @@ def _lines_of(strokes: list[dict[str, Any]], field: Any, raw: np.ndarray, unseen
                         "gaps_m": [round(q[0] - p[1], 2) for p, q in zip(here, here[1:])],
                         "dashes": [[round(p, 2), round(q, 2)] for p, q in here]})
     return out
+
+
+def painted_gaps(lines: list[dict[str, Any]], raw: np.ndarray, closed: Any, photo: LD.Photo) -> list[list[list[float]]]:
+    """Where one continuous line goes on in another: [the end of the one, the end of the other] of every two that point
+    at each other (CLOSE_M, CLOSE_DEG, CLOSE_ACROSS_M) with paint between them (CLOSE_PAINT). Where a line forks or
+    another one crosses it the chaining links each end once, and the others stay open. Not across `closed`, the
+    crossings and hatched areas: that paint is their own."""
+    ends = []  # (line, the point, the direction out of the line there)
+    for n, x in enumerate(lines):
+        if x["type"] == "continuous":
+            pts = np.asarray(x["line"])
+            ends += [(n, pts[-1 if at else 0], _tangent(pts, at, TANGENT_M)) for at in (False, True)]
+    if not ends:
+        return []
+    pairs = []
+    for a, b in cKDTree([p for _, p, _ in ends]).query_pairs(CLOSE_M):
+        (na, pa, ta), (nb, pb, tb) = ends[a], ends[b]
+        v = pb - pa
+        across = max(abs(float(t[0] * v[1] - t[1] * v[0])) for t in (ta, tb))
+        if na != nb and across <= CLOSE_ACROSS_M and min(float(ta @ v), float(tb @ -v)) > 0 \
+                and float(ta @ -tb) >= np.cos(np.radians(CLOSE_DEG)):
+            pairs.append((float(np.hypot(*v)), a, b))
+    out, done = [], set()
+    for gap, a, b in sorted(pairs):
+        between = LineString([ends[a][1], ends[b][1]])
+        q = shapely.get_coordinates(shapely.line_interpolate_point(between, np.arange(0.0, gap, UNDER_STEP_M)))
+        if done & {a, b} or _painted_at(q, raw, photo)[2].mean() < CLOSE_PAINT \
+                or closed is not None and closed.intersects(between):
+            continue
+        done |= {a, b}
+        out.append([ends[a][1].tolist(), ends[b][1].tolist()])
+    return out
+
+
+def close_gaps(lines: list[dict[str, Any]], gaps: list[list[list[float]]]) -> None:
+    """Draws the longer of two lines on to the other over each of the `gaps` (painted_gaps) both still reach. This comes
+    after lane_check, which judges a line by its whole length and may have left one of them out, or cut it short."""
+    at = {tuple(x["line"][k]): (x, k) for x in lines if x["type"] == "continuous" for k in (0, -1)}
+    for ends in gaps:
+        if not all(tuple(p) in at for p in ends):
+            continue
+        (x, k), to = max(((at[tuple(p)], q) for p, q in (ends, ends[::-1])), key=lambda e: e[0][0]["length_m"])
+        gap = float(np.hypot(*np.subtract(*ends)))
+        x["line"] = [*x["line"], to] if k else [to, *x["line"]]
+        x["length_m"], x["painted_m"] = round(x["length_m"] + gap, 2), round(x["painted_m"] + gap, 2)
+        shift = 0.0 if k else gap
+        x["dashes"] = [[round(p + shift, 2), round(q + shift, 2)] for p, q in x["dashes"]]
+        if k:
+            x["dashes"][-1][1] = x["length_m"]
+        else:
+            x["dashes"][0][0] = 0.0
 
 
 def sign_of(x: dict[str, Any], wide_from: float = WIDE_MIN_M) -> dict[str, Any]:

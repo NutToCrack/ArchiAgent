@@ -522,6 +522,30 @@ def test_fetch_reads_the_photo_and_keeps_edits(tmp_path, monkeypatch):
     assert [x for x in again["lines"] if x["id"] == edited["id"]] == [edited]
 
 
+def test_fetch_draws_a_solid_line_the_chaining_left_in_two_in_one(tmp_path, monkeypatch):
+    from shapely.geometry import LineString
+    from shapely.ops import substring, unary_union
+
+    from archi.site import lane_trace
+
+    chained = lane_trace._lines_of
+
+    def part(x, a, b):
+        line = [[round(v, 3) for v in p] for p in substring(LineString(x["line"]), a, b).coords]
+        return {**x, "line": line, "length_m": b - a, "painted_m": b - a, "dashes": [[0.0, b - a]]}
+
+    def in_two(*given):
+        return [y for x in chained(*given) for y in ([part(x, 0.0, 30.0), part(x, 32.0, x["length_m"])]
+                                                     if x["type"] == "continuous" and x["length_m"] > 60.0 else [x])]
+
+    monkeypatch.setattr(lane_trace, "_lines_of", in_two)
+    data, _, _ = _fetched(tmp_path, monkeypatch)[1]()
+    centre = [LineString(x["line"]) for x in data["lines"] if abs(_offsets(x["line"]) - CENTRE_OFF) < 0.1]
+    assert len(centre) == 3  # two before the zebra, one behind it
+    whole = LineString([(E0 - 58.0, N0 + CENTRE_OFF), (E0 + 18.0, N0 + CENTRE_OFF)])
+    assert whole.difference(unary_union(centre).buffer(0.1)).length < 0.1
+
+
 def test_fetch_writes_the_hatched_areas_and_keeps_one_a_person_corrected(tmp_path, monkeypatch):
     import json
 

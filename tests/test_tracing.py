@@ -267,6 +267,57 @@ def test_the_line_of_a_turning_lane_is_followed_through_the_junction():
     assert drawn.intersection(lines.buffer(0.25)).length > 0.95 * drawn.length
 
 
+def _solid(*points, kind="continuous"):
+    """A line from point to point as the tracer gives it, in metres from the photo's south-west corner."""
+    line = [[_Photo.e0 + x, _Photo.n1 - 50.0 + y] for x, y in points]
+    long = round(float(shapely.LineString(line).length), 2)
+    return {"type": kind, "line": line, "length_m": long, "painted_m": long, "dashes": [[0.0, long]]}
+
+
+def _gaps(lines, *painted, closed=None):
+    raw = np.full((_Photo.h, _Photo.w), not painted)  # paint everywhere, or
+    for x0, x1 in painted:  # in a strip about y = 10
+        raw[round(39.8 / PIXEL):round(40.1 / PIXEL), round(x0 / PIXEL):round(x1 / PIXEL)] = True
+    return lane_trace.painted_gaps(lines, raw, closed, _Photo)
+
+
+WEST, EAST = ((5.0, 10.0), (20.0, 10.0)), ((22.5, 10.1), (40.0, 10.1))
+
+
+def test_a_solid_line_goes_on_in_the_next_where_the_paint_does():
+    """The chaining has given the end of one of them to a line that crosses there."""
+    west, east = _solid(*WEST), _solid(*EAST)
+    (gap,) = _gaps([west, east], (5.0, 40.0))
+    assert sorted(gap) == [west["line"][-1], east["line"][0]]
+    assert _gaps([west, east], (5.0, 20.5), (22.0, 40.0)) == []  # bare between them
+    assert _gaps([_solid(*WEST, kind="dashed"), east], (5.0, 40.0)) == []  # a broken line has gaps of its own
+    crossing = shapely.box(_Photo.e0 + 21.0, _Photo.n1 - 45.0, _Photo.e0 + 21.5, _Photo.n1 - 35.0)
+    assert _gaps([west, east], (5.0, 40.0), closed=crossing) == []  # the paint of a zebra
+    for other in ([(22.5, 10.7), (40.0, 10.7)], [(21.0, 10.0), (30.0, 13.3)], [(24.5, 10.0), (40.0, 10.0)],
+                  [(19.0, 10.1), (40.0, 10.1)]):  # beside it, off another way, too far on, and side by side with it
+        assert _gaps([west, _solid(*other)]) == [], other
+    near = _solid((21.0, 9.9), (30.0, 9.9))  # of two it could go on in it takes the nearer
+    assert [sorted(g) for g in _gaps([west, east, near], (5.0, 40.0))] == [[west["line"][-1], near["line"][0]]]
+
+
+def test_a_gap_is_closed_by_the_longer_of_its_lines_if_both_still_reach_it():
+    """The check comes between the two: it may have left one of them out, or cut its end off."""
+    gaps = _gaps([_solid(*WEST), _solid(*EAST)], (5.0, 40.0))
+    west, east = _solid(*WEST), _solid(*EAST)
+    east["dashes"] = [[0.0, 8.0], [9.0, 17.5]]
+    lane_trace.close_gaps([west, east], gaps)
+    assert west == _solid(*WEST) and east["line"] == [west["line"][-1], *_solid(*EAST)["line"]]
+    assert east["length_m"] == east["painted_m"] == 20.0 and east["dashes"] == [[0.0, 10.5], [11.5, 20.0]]
+    longer = _solid((1.0, 10.0), WEST[1])
+    lane_trace.close_gaps([longer, _solid(*EAST)], gaps)
+    assert longer["line"][-1] == _solid(*EAST)["line"][0]
+    assert longer["length_m"] == 21.5 and longer["dashes"] == [[0.0, 21.5]]
+    for left in ([_solid(*EAST)], [_solid((5.0, 10.0), (19.0, 10.0)), _solid(*EAST)]):
+        before = [dict(x) for x in left]
+        lane_trace.close_gaps(left, gaps)
+        assert left == before
+
+
 def test_lanes_with_an_arrow_in_each_are_lanes_and_no_zebra():
     marks = [g for n in (-4.5, -1.5) for g in lay(symbols.drawing("P-8a", "short"), -2.5, n)]
     street = Street().paint(*marks, *[box(-2.5, n - 0.06, 2.5, n + 0.06) for n in (-6, -3, 0)])

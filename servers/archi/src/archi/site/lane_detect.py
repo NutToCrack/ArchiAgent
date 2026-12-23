@@ -510,7 +510,7 @@ def detect(path: Any, info: dict[str, Any], roads: list[dict[str, Any]], buildin
         report["parking"] = parking.read(photo, roads, buildings, mapped or [], land, read["arrows"], read["hatching"])
         traced = parking.clear(read["lines"], report["parking"], mapped, roads)  # the side of a bay is no lane line
         lane_trace.attach(traced, roads)
-        report["traced"] = traced
+        report["traced"], report["gaps"] = traced, read["gaps"]  # the gaps are closed after the check (close_gaps)
         report["arrows"] = read["arrows"]
         report["field"] = read["field"]  # the direction field (flow.Field), for lanes.json's summary
         report["traced_crossings"] = read["zebras"] + read["cycle_crossings"]  # stripes and squares (zebras, rows)

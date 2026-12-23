@@ -221,8 +221,9 @@ Road markings as painted surfaces, and lane lines that stop where the paint stop
   lines that meet at their ends, were one crooked stroke, and are cut apart at the corner. The thinning wiped out lines
   two pixels wide that ran at 45 degrees, as every turning lane does somewhere, and is replaced by one that does not.
   In the even shade of a building paint counts from 1.4 times the brightness of its ground, for twice in the sun, and
-  what only the blue sky lights is no coloured ground. A turning line can still end where it crosses another one right
-  on a dash.
+  what only the blue sky lights is no coloured ground. A solid line that was left in two where another one crosses it
+  is drawn in one again: across up to 4 m, where the photo shows the paint between the halves and both have passed the
+  check. A turning line can still end where it crosses another one right on a dash.
 - **A broken edge line beside a bay or an entrance paved otherwise is known by its beat** of one metre of paint and one
   of road (P-7a, P-7c): it has asphalt on one side only, as a kerb has, and went with the kerbs. That gives back 271 m
   in 8 of the 36 towns, all of it looked at and real.
