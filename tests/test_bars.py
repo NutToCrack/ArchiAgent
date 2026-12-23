@@ -52,6 +52,15 @@ def test_a_worn_line_half_in_the_shade_with_lane_lines_that_meet_it():
     assert blocked == [] and LineString(x["line"]).length == pytest.approx(7.0, abs=0.3)
 
 
+def test_in_open_shade_white_paint_is_blue():
+    """As much as this only there: the sky lights it. In the sun it is something else."""
+    street = Street().paint(box(-0.25, -7.4, 0.25, -0.4)).shade(box(-9, -9, 9, 9), light=0.5, tint=(0.7, 0.95, 1.2))
+    (x,), _, _ = _read(street)
+    assert LineString(x["line"]).length == pytest.approx(7.0, abs=0.3)
+    solid, _, reasons = _read(Street().paint(box(-0.25, -7.4, 0.25, -0.4), colour=(180, 196, 212)))
+    assert solid == [] and reasons == [["colour"]]
+
+
 def test_at_the_mouth_of_a_side_street_it_lies_along_the_main_road():
     """The nearest road is the main one, which the line does not cross: the side street's does."""
     street = Street(half=5.0).paint(box(-2.8, -5.0, 2.8, -4.5))
@@ -75,7 +84,8 @@ def test_blocks_are_blocks_and_the_line_beside_them_is_solid():
 
 
 @pytest.mark.parametrize("what", ["a wide line", "a double line", "a kerb", "a van's front", "between two shadows",
-                                  "a parapet", "pink slabs", "a zebra's last stripe", "stripes side by side", "an arrow"])
+                                  "between thin shadows", "a parapet", "pink slabs", "a zebra's last stripe",
+                                  "stripes side by side", "an arrow"])
 def test_what_is_no_stop_line(what):
     street, arrows, roads = Street(), [], []
     if what == "a wide line":  # P-7b, drawn across the lanes
@@ -88,6 +98,8 @@ def test_what_is_no_stop_line(what):
         street.paint(box(-0.25, -5, 0.25, -3.2))
     elif what == "between two shadows":  # the sun on bare asphalt
         street.shade(box(-9, -8, -0.25, 8), light=0.22).shade(box(0.25, -8, 9, 8), light=0.22)
+    elif what == "between thin shadows":  # no brighter than paint would be, but warmer than its ground
+        street.shade(box(-9, -8, -0.25, 8), light=0.6).shade(box(0.25, -8, 9, 8), light=0.6)
     elif what == "a parapet":  # which goes on, narrower, past both ends of the piece half a metre wide
         street.paint(box(-0.25, -4, 0.25, 3)).paint(box(-0.12, -9, 0.12, 8))
     elif what == "pink slabs":

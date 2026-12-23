@@ -130,7 +130,8 @@ LAYERS_3D = {"terrain": (8, None), "roads": (250, None), "tracks": (8, None), "c
              "bridge_railings": (7, None), "piers": (253, None), "pylons": (254, None), "cables": (7, None),
              "superstructure": (252, None), "marking_continuous": (7, 0.13), "marking_dashed": (7, 0.13),
              "marking_stop_line": (7, 0.13), "marking_crossing": (7, 0.13), "marking_symbol": (7, 0.13),
-             "marking_parking": (7, 0.13), "plot": (1, 0.50), "parcels": (8, 0.13), "study_area": (8, 0.13),
+             "marking_parking": (7, 0.13), "marking_hatching": (7, 0.13), "marking_red": (1, 0.13), "plot": (1, 0.50),
+             "parcels": (8, 0.13), "study_area": (8, 0.13),
              "project": (30, None), "assets": (14, None)}
 LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.35), "tracks": (7, 0.35),
              "kerbs": (7, 0.25), "bridges": (7, 0.25), "sidewalk_edges": (8, 0.18), "squares": (8, 0.18),
@@ -140,7 +141,8 @@ LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.
              "contours": (32, 0.13), "slopes": (33, 0.13), "waterways": (5, 0.13), "trails": (8, 0.13),
              "spot_heights": (7, 0.13), "parcel_numbers": (8, 0.13), "study_area": (8, 0.13),
              "marking_continuous": (7, 0.13), "marking_dashed": (7, 0.13), "marking_stop_line": (7, 0.13),
-             "marking_crossing": (7, 0.13), "marking_symbol": (7, 0.13), "marking_parking": (7, 0.13)}
+             "marking_crossing": (7, 0.13), "marking_symbol": (7, 0.13), "marking_parking": (7, 0.13),
+             "marking_hatching": (7, 0.13), "marking_red": (1, 0.13)}
 DASHED = ("trails", "study_area")
 
 
@@ -422,7 +424,7 @@ class SiteGeometry:
         self.plan = self._plan(site, roads, local)
         self.markings = self._markings(site, roads)
         for kind in road_markings.KINDS:
-            self.plan[kind] = [m["ring"][:, :2] for m in self.markings[kind]]
+            self.plan[kind] = self._marking_rings(kind)
         # parcel numbers stand on the ground in the IFC
         self.parcel_number_z = [float(self.ground([[at[1], at[0]]])[0]) + 0.05 for at, _ in self.plan["parcel_numbers"]]
         self.texture, self.texture_name = texture, ORTHOPHOTO_NAME
@@ -484,6 +486,7 @@ class SiteGeometry:
         for items in self.markings.values():
             for m in items:
                 m["vertices"], m["ring"] = xy(m["vertices"]), xy(m["ring"])
+                m["holes"] = [xy(h) for h in m["holes"]]
         self.land_lines = [xy(line) for line in self.land_lines]
         self.study_area = xy(self.study_area)
         self.spot_heights = [(xy(p), z) for p, z in self.spot_heights]
@@ -499,7 +502,7 @@ class SiteGeometry:
             elif kind == "parcel_numbers":
                 plan[kind] = [(tuple(xy(np.asarray(at))), text) for at, text in plan[kind]]
             elif kind in road_markings.KINDS:  # taken from the rings, which this pass has already moved
-                plan[kind] = [m["ring"][:, :2] for m in self.markings[kind]]
+                plan[kind] = self._marking_rings(kind)
             else:
                 plan[kind] = [xy(line) for line in plan[kind]]
         plan["hatch"] = [[xy(ring) for ring in poly] for poly in plan["hatch"]]
@@ -658,13 +661,19 @@ class SiteGeometry:
                 z[over] = np.fmax(z[over], top(pts[over]))
         return np.column_stack([pts, z + PAINT_LIFT_M])
 
+    def _marking_rings(self, kind: str) -> list[np.ndarray]:
+        """The outlines of a layer's paint, those of its holes too: the ground between the stripes of a hatched area,
+        the inside of a letter."""
+        return [ring[:, :2] for m in self.markings[kind] for ring in (m["ring"], *m["holes"])]
+
     def _markings(self, site: SiteInput, roads: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
         """Road markings from lanes.json as painted surfaces, by layer (see markings.py).
 
         Each is cut to the area, laid on the ground or on the bridge deck it is painted on, and widened to the width
         that marking really has, so a lane line is 12 cm of paint rather than a hairline. A broken line becomes its
         separate dashes, and what is painted as a shape (arrows, symbols, the blocks of a stop or give-way line, the
-        squares of a cycle crossing) keeps that shape.
+        squares of a cycle crossing, hatched areas) keeps that shape. Each: {"vertices", "faces", "ring": its outline,
+        "holes": theirs}.
         """
         data = site.lanes or {}
         by_road = {r["id"]: r for r in roads}
@@ -674,7 +683,7 @@ class SiteGeometry:
             built = road_markings.ribbon(centre, width)
             ring = road_markings.outline(centre, width)
             if built is not None and ring is not None:
-                out[kind].append({"vertices": built[0], "faces": built[1], "ring": ring})
+                out[kind].append({"vertices": built[0], "faces": built[1], "ring": ring, "holes": []})
 
         def add_shape(kind: str, rings: list[Any], road: str = "") -> None:
             if not rings or len(rings[0]) < 4:
@@ -689,8 +698,9 @@ class SiteGeometry:
                     continue
                 built = road_markings.surface(g)
                 if built is not None:
-                    out[kind].append({"vertices": self._lay(built[0], decks), "faces": built[1],
-                                      "ring": self._lay(np.asarray(g.exterior.coords)[:, :2], decks)})
+                    ring, *holes = (self._lay(np.asarray(r.coords)[:, :2], decks) for r in (g.exterior, *g.interiors))
+                    out[kind].append({"vertices": self._lay(built[0], decks), "faces": built[1], "ring": ring,
+                                      "holes": holes})
 
         for x in data.get("lines", []):
             for rings in x.get("shape", []):  # a line made of blocks
@@ -738,6 +748,9 @@ class SiteGeometry:
                         road_markings.dash_runs_at(centre, x["dashes"], whole.project(Point(g.coords[0])))
                     for run in runs:
                         add("marking_parking", run, width)
+        for h in data.get("hatching", []):
+            for rings in h.get("shape", []):
+                add_shape("marking_hatching", rings)
         for c in data.get("crossings", []):
             for ring in c.get("stripes", []):
                 if c.get("kind") == "cycle":  # squares, not stripes with a course of their own
@@ -751,9 +764,11 @@ class SiteGeometry:
                     seen = Polygon(pts) if c.get("source") == "orthophoto" else None
                     decks = self._painted_on(seen, str(c.get("road", "")))
                     add("marking_crossing", self._lay(self._drape(axis[0])[:, :2], decks), axis[1])
-        for s in (data.get("orthophoto") or {}).get("symbols", []):  # arrows and symbols: the standard's drawings
+        for s in (data.get("orthophoto") or {}).get("symbols", []):  # arrows, symbols, words: the standard's drawings
             for rings in s.get("shape", []):
                 add_shape("marking_symbol", rings)
+            for rings in s.get("red", []):
+                add_shape("marking_red", rings)
         return out
 
     def _plot_shape(self, site: SiteInput) -> Any:
@@ -1488,7 +1503,8 @@ OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks":
                "buildings": "0.92 0.91 0.88", "buildings_estimated": "0.94 0.84 0.69", "landmarks": "0.86 0.74 0.55", "plot_buildings": "0.95 0.86 0.78", "plot": "0.85 0.20 0.20",
                "marking_continuous": "0.93 0.93 0.90", "marking_dashed": "0.93 0.93 0.90",
                "marking_stop_line": "0.93 0.93 0.90", "marking_crossing": "0.95 0.95 0.93", "marking_symbol": "0.93 0.93 0.90",
-               "marking_parking": "0.93 0.93 0.90",
+               "marking_parking": "0.93 0.93 0.90", "marking_hatching": "0.93 0.93 0.90",
+               "marking_red": "0.72 0.16 0.14",
                "parcels": "0.45 0.45 0.45", "study_area": "0.45 0.45 0.45",
                "project": "0.90 0.55 0.30", "assets": "0.55 0.60 0.52"}
 

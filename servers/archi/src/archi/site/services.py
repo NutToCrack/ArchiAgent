@@ -70,9 +70,9 @@ SOURCES = {
     "orthophoto": {"source": "GUGiK orthophoto (WMS): the newest photo of 10 cm or finer over the area, or the newest of "
                              "any pixel size where the last years have none that fine", "url": ORTHO_WMS,
                    "licence": "Free for any use (Polish open geodata)"},
-    "lanes_orthophoto": {"source": "Lane lines, zebra crossings and parking bays detected on the GUGiK orthophoto, "
-                                   "where it is fine enough "
-                                   "(finer than 10 cm for lines, 25 cm for crossings)",
+    "lanes_orthophoto": {"source": "Road markings (lane lines, crossings, stop lines, arrows, words, hatched areas, "
+                                   "parking bays) read from the GUGiK orthophoto, where it is fine enough "
+                                   "(finer than 10 cm; 25 cm for crossings)",
                          "url": ORTHO_WMS, "licence": "Free for any use (Polish open geodata)"},
     "lanes_check": {"source": "County base maps 1:500 (BDOT500) through GUGiK's national view service, asked only whether "
                               "a traced line lies on a carriageway and off its kerbs (nothing of the map is kept), and "

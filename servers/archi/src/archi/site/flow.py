@@ -23,6 +23,7 @@ undefined.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -95,6 +96,20 @@ class Field:
     def coherence_at(self, pts: np.ndarray) -> np.ndarray:
         ii, jj, ok = self.cells_of(pts)
         return np.where(ok, self.coherence[ii, jj], 0.0)
+
+    def course_at(self, e: float, n: float, like: Any) -> tuple[float, float, float]:
+        """(east, north, coherence) at one point: orientation_at and coherence_at without their arrays, for what
+        follows a course and asks a step at a time."""
+        i, j = math.floor((self.n1 - n) / self.cell_n), math.floor((e - self.e0) / self.cell_e)
+        if not (0 <= i < self.shape[0] and 0 <= j < self.shape[1]):
+            return 0.0, 0.0, 0.0
+        x, y = self.o2[0, i, j], self.o2[1, i, j]
+        coherence = float(self.coherence[i, j])
+        if abs(x) + abs(y) < 1e-9:
+            return 0.0, 0.0, coherence
+        a = math.atan2(y, x) / 2
+        x, y = math.cos(a), math.sin(a)
+        return (-x, -y, coherence) if x * like[0] + y * like[1] < 0 else (x, y, coherence)
 
     def travel_at(self, pts: np.ndarray) -> np.ndarray:
         """The direction of travel at the points as signed unit vectors (east, north) along the orientation, zero
@@ -218,7 +233,8 @@ def _cast(field: Field, centre: np.ndarray, direction: np.ndarray) -> None:
     for ahead in (1.0, -1.0):
         p, d, gone = centre.copy(), direction * ahead, 0.0
         while gone <= CAST_M:
-            v = field.orientation_at(p[None, :], like=d)[0]
+            *v, coherence = field.course_at(p[0], p[1], d)
+            v = np.array(v)
             if not v.any():
                 break
             across = np.array([-v[1], v[0]])
@@ -228,7 +244,7 @@ def _cast(field: Field, centre: np.ndarray, direction: np.ndarray) -> None:
             if not len(keep):
                 break
             _mark(field, field.centres(keep[:, 0], keep[:, 1]), d * ahead, CAST_SIGN)
-            if float(field.coherence_at(p[None, :])[0]) < CAST_COHERENCE or float(v @ d) < cos_turn:
+            if coherence < CAST_COHERENCE or float(v @ d) < cos_turn:
                 break
             d = v
             p = p + d * CAST_STEP_M

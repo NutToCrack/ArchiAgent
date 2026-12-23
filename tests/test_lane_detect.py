@@ -522,6 +522,25 @@ def test_fetch_reads_the_photo_and_keeps_edits(tmp_path, monkeypatch):
     assert [x for x in again["lines"] if x["id"] == edited["id"]] == [edited]
 
 
+def test_fetch_writes_the_hatched_areas_and_keeps_one_a_person_corrected(tmp_path, monkeypatch):
+    import json
+
+    from archi.site import hatched
+
+    def area(name, e):
+        ring = [[E0 + e, N0], [E0 + e + 6, N0 - 1], [E0 + e + 6, N0 + 1], [E0 + e, N0]]
+        return {"id": name, "type": "hatching", "sign": "P-21a", "outline": [[ring]], "shape": [[ring]], "stripes": 5}
+
+    monkeypatch.setattr(hatched, "find", lambda *a, **k: [area("hatching-0", 20.0), area("hatching-1", 40.0)])
+    gis, fetch = _fetched(tmp_path, monkeypatch)
+    data, _, _ = fetch()
+    assert data["hatching"] == [area("hatching-0", 20.0), area("hatching-1", 40.0)]
+    data["hatching"][0].update(stripes=9, edited=True)
+    (gis / "lanes.json").write_text(json.dumps(data), encoding="utf-8")
+    again, _, _ = fetch()
+    assert [(h["id"], h["stripes"]) for h in again["hatching"]] == [("hatching-0", 9), ("hatching-1", 5)]
+
+
 def test_fetch_goes_on_without_overpass(tmp_path, monkeypatch):
     """The paint on the photo needs no lane tags; a road the photo hides has its lines from the tags of an earlier
     fetch, or none. Without a photo that shows paint there is nothing to go on."""

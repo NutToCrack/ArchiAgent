@@ -15,12 +15,15 @@ then laid back on the paint: the painted runs and gaps under it say where the li
 continuous (`stretches`), and it is cut where one turns into the other, as before most junctions.
 
 What is deliberately left out: anything thicker than a lane line (zebra stripes, stop lines, arrows, cars) is
-cut away before thinning, so the strokes are lines only. Each line's sign (`sign_of`, `doubles`) comes from its
-own dashes and gaps, its width and what the direction field found beside it.
+cut away before thinning, so the strokes are lines only. A stroke along no road, or in the midst of parallel ones, is
+seldom a lane line; it is one where it carries a sure line on, as the lines of a turning lane do across a junction
+(`_continued`). The ground of the hatched areas (hatched.find) is theirs: their border is drawn with them. Each line's
+sign (`sign_of`, `doubles`) comes from its own dashes and gaps, its width and what the direction field found beside it.
 """
 
 from __future__ import annotations
 
+from heapq import heappop, heappush
 from typing import Any
 
 import numpy as np
@@ -32,7 +35,8 @@ from shapely.geometry import LineString, Polygon
 from shapely.ops import substring
 
 from . import lane_detect as LD
-from . import arrows, bars, flow, lane_class, markings, road_surface, rows, symbols, zebras
+from . import (arrows, bars, flow, hatched, lane_class, limits, markings, masks, pictograms, road_surface, rows,
+               symbols, words, zebras)
 
 MARGIN_M = 0.5  # the carriageway widened by this: the kerb line is the carriageway's own edge
 GROW_MAX_M = 12.0  # and grown into contiguous asphalt up to this far beyond that (a lane the way's width misses, a
@@ -40,8 +44,6 @@ CELL_M = 1.0  # junction box), cell by cell: a cell is asphalt when ASPHALT_SHAR
 ASPHALT_SHARE = 0.7  # road's own colour (off_tint, up to ASPHALT_TINT) and lie within ASPHALT_BELOW_V / ASPHALT_ABOVE_V
 ASPHALT_TINT = 12  # of the seed's surface brightness: pavers are paler and warmer, and a zebra is paint and asphalt
 ASPHALT_BELOW_V, ASPHALT_ABOVE_V = 35, 12
-TINT_V = 16  # the road's colour is read for every so many levels of surface brightness, a shadow being bluer than the
-TINT_SHARE = 0.05  # sun, from the levels this share of the seed lies at: what is rarer in it is a kerb or a car
 ASPHALT_SHARES = (0.25, 0.6)  # the seed's brightness is taken at these quantiles per block (shadow and sun),
 SEED_BLOCK_SHARE = 0.25  # from the blocks the seed covers by this share at least
 SHADOW_V = 70  # a surface darker than this is in shadow, where any dark ground up to ASPHALT_TINT_SHADOW off the
@@ -53,14 +55,21 @@ SIDE_MIN = 0.5  # edge or a roof edge has pavement on one: a line with under thi
 EDGE_ABOVE_V = 40  # unless it is an edge line (P-7) beside the kerb: paint brighter than that side by this, with
 EDGE_NEAR_M = 0.2  # asphalt still at this offset (the strip between the line and the kerb), where a kerb has its
 # pavement. Judged per line, not per stroke: a parked car is beside one dash of a broken line, not beside the line
+EDGE_STEP_M = (1.9, 2.15)  # a broken edge line (P-7a, P-7c: 1 m of paint and 1 m bare) runs where a bus bay or an
+EDGE_STEPS, EDGE_DASHES = 0.08, 0.2  # entrance is paved otherwise. Dashes this far from one to the next, the steps
+EDGE_DASH_M, EDGE_ROW = 1.3, 5  # and the lengths spread by no more than these shares, no longer than this on the
+# average, are one from so many in a row on with asphalt on one side, and from one fewer with asphalt on both
 OPEN_M = 0.8  # the road surface beside a pixel: a grey opening this wide, wider than a zebra stripe, so that it
 #               holds every line and stripe above it, and still follows the edge of a shadow or a kerb exactly
 SUNLIT_V = 105  # an asphalt surface this bright (as the opening sees it) is in full sun, where paint must reach
-SHADOW_FLOOR_V = 70  # lane_detect.PAINT_MIN_V; darker surfaces lower that floor in proportion, never below this
+SHADOW_FLOOR_V = 70  # lane_detect.PAINT_MIN_V; darker surfaces lower that floor in proportion, never below this,
+SHADE_V = 80  # and a surface up to this dark a little more: in the shade of a building fresh paint is this many times
+SHADE_RATIO = 1.4  # as bright as the asphalt beside it, where in the sun it is twice as bright; but that holds only
+EVEN_M, EVEN_SHARE = 4.0, 0.25  # where no more than this share of the ground around is so bright: the flecks of sun
+#                                 under a tree would drown the dashes among them
 SHADOW_ABOVE = 0.7  # and the margin above the surface shrinks in shadow to this share, since contrast shrinks too
 WEAK = 0.6  # hysteresis in shadow (SHADOW_V): a pixel at this share of the margin (and WEAK_FLOOR_V under the floor)
 WEAK_FLOOR_V = 15  # is paint when it touches paint that passes in full, so a dim dash keeps its whole length
-DEEP_DARK_V = 25  # a pixel darker than this shows nothing (tree shade on the road, a black roof)
 MEND_PX = 3  # the paint closed by this many pixels: a worn or shadowed line reads as a chain of specks otherwise
 CONTRAST_MAX = 120  # paint further above the surface than this is white all the same
 HOLE_PX = 60  # and holes in it up to this many pixels filled: a hole makes the thinning draw a ring, not a line
@@ -68,8 +77,10 @@ HATCH_M = 2.2  # a stroke with parallel strokes (HATCH_DEG) beside it within thi
 HATCH_DEG = 20.0  # is a stripe of a hatched area (P-21), not a lane line; lanes are wider apart
 HATCH_NEAR_M = 0.3  # closer than this is a double line's other half, or the same line's continuation
 HATCH_ALONG_DEG = 15.0  # a hatched stroke within this of the field's course, where the field is this sure
-HATCH_ALONG_COHERENCE = 0.8  # (every source agrees), is a lane line between two others, not a stripe
+HATCH_ALONG_COHERENCE = 0.8  # (every source agrees), is a lane line between two others, not a stripe;
+HATCH_LONG_M = 8.0  # and so is one this long wherever the field is sure at all: no stripe is
 SURFACE_M = 10.0  # the road surface's brightness is taken per block this big (longer than any marking)
+DEPTH_M = 1.0  # how deep in the paint a pixel lies is worked out no further than this
 THICK_M = 0.26  # paint wider than twice this (zebra stripes and stop lines at 0.5 m, which blur to 0.6; arrows, cars)
 THICK_CLEAR_M = 0.20  # is not a lane line, and the lane lines are kept clear of it by this much; a dash in shadow blurs to 0.4
 WIDTH_MIN_M, WIDTH_MAX_M = 0.06, 0.50  # a stroke's mean width: a 0.12 m line blurs to about 0.2 m at 5 cm pixels
@@ -121,6 +132,17 @@ ALONG_DEG = 30.0  # a stroke runs along its road when it is within this of the r
 ALONG_LONG_DEG = 60.0  # strokes and a stop line do not. A long stroke (ALONG_LONG_M) may lean further: a guide
 ALONG_LONG_M = 8.0  # line through a junction can be 40 degrees off the OpenStreetMap way it is nearest to
 BAR_CLEAR_M = 0.1  # the paint of a zebra or a stop line reaches this far beyond its rectangle
+MARKS_NEAR_M = 6.0  # a cycle path or a car park beside the road has bicycles, wheelchairs and hatched areas too, this
+#                     far from it. The marks hatched areas are looked for in are the thin paint there: what
+MARKS_THICK_M, MARKS_CLEAR_M = 0.42, 0.55  # is wider than twice this goes, with what lies this near its core; and
+MARKS_SPUR_M, MARKS_MIN_M = 0.3, 0.2  # side branches and marks shorter than these
+AREA_CLEAR_M = 0.25  # the border of a hatched area as the photo shows it lies within this of where it is drawn
+ON_GAP_M, ON_SURE_M = 4.5, 4.0  # a doubtful stroke carries a line on that is this near and this long without it,
+ROW_STROKES, ROW_SURE = 4, 2  # or belongs to a row of so many dashes, so many of them sure,
+ROW_DASH_M, ROW_EVEN = 4.8, 0.4  # none longer than this, their lengths spread by no more than this share and each a
+ROW_STEP = 0.25  # step from the last, or two where one is hidden, give or take this share of a step
+CORNER_DEG, CORNER_M = 40.0, 0.4  # a stroke is cut where it turns by more than this over so much on each side
+OUTLINE_M = 4.0  # and where no piece of it is this long it was the outline of a car, a tree or a sign, not lines
 ALONG_REACH_M = 12.0  # the roads a stroke may run along: every one within this of its middle, since in a junction
 #                       the nearest way is not the one a short dash follows
 SIMPLIFY_M = 0.06
@@ -227,44 +249,35 @@ def surface_of(value: np.ndarray, pixel: float) -> np.ndarray:
     return ndimage.grey_opening(value.astype(np.uint8), size=(px, px)).astype(np.int16)
 
 
-def paint_of(value: np.ndarray, surface: np.ndarray) -> np.ndarray:
-    """Pixels above the surface beside them by lane_detect's margin, shrunk to SHADOW_ABOVE of it in shadow,
-    and above a floor that is PAINT_MIN_V in full sun (SUNLIT_V) and sinks with the surface to SHADOW_FLOOR_V;
-    with hysteresis in shadow, where the pixels at WEAK of that around them count too (in the sun that would
-    only widen every line towards the thick-paint cut)."""
+def paint_of(value: np.ndarray, surface: np.ndarray, pixel: float) -> np.ndarray:
+    """Pixels above the surface beside them by lane_detect's margin, shrunk to SHADOW_ABOVE of it in shadow, and above
+    a floor that is PAINT_MIN_V in full sun (SUNLIT_V) and sinks with the surface to SHADOW_FLOOR_V; in even shade
+    (SHADE_V, EVEN_SHARE) only SHADE_RATIO of the surface is asked for. With hysteresis in shadow, where the pixels at
+    WEAK of that around them count too (in the sun that would only widen every line towards the thick-paint cut)."""
     s = surface.astype(np.float32)
     above = LD.PAINT_ABOVE_ROAD * np.clip((255 - s) / (255 - LD.ROAD_DARK_V), 0.0, 1.0) \
         * np.clip(s / LD.ROAD_DARK_V, SHADOW_ABOVE, 1.0)
-    floor = np.clip(LD.PAINT_MIN_V * s / SUNLIT_V, SHADOW_FLOOR_V, LD.PAINT_MIN_V)
-    strong = (value >= s + above) & (value >= floor)
-    weak = strong | ((s <= SHADOW_V) & (value >= s + WEAK * above) & (value >= floor - WEAK_FLOOR_V))
-    return ndimage.binary_propagation(strong, mask=weak)
 
+    def reading(times: Any, dark: float) -> np.ndarray:
+        floor = np.clip(times * s, SHADOW_FLOOR_V, LD.PAINT_MIN_V)
+        strong = (value >= s + above) & (value >= floor)
+        weak = strong | ((s <= dark) & (value >= s + WEAK * above) & (value >= floor - WEAK_FLOOR_V))
+        return ndimage.binary_propagation(strong, mask=weak)
 
-def value_of(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(value, unseen) of a photo: each pixel's brightest channel, and whether it shows nothing of a road (greenery,
-    deep shade, anything coloured)."""
-    c = rgb.astype(np.int16)
-    mx, mn = c.max(axis=2), c.min(axis=2)
-    green = (c[:, :, 1] > c[:, :, 0] + 8) & (c[:, :, 1] > c[:, :, 2] + 8)
-    return mx, green | (mx < DEEP_DARK_V) | (mx - mn > LD.PAINT_MAX_SAT)
+    full = LD.PAINT_MIN_V / SUNLIT_V
+    low = reading(np.interp(s, (SHADE_V, SUNLIT_V), (SHADE_RATIO, full)), SHADE_V)
+    even = ndimage.uniform_filter(low.astype(np.float32), int(EVEN_M / pixel) | 1) <= EVEN_SHARE
+    return np.where(even, low, reading(full, SHADOW_V))
 
 
 def off_tint(rgb: np.ndarray, surface: np.ndarray, road: np.ndarray) -> np.ndarray:
     """How far each pixel's colour lies from the road's own: how far apart its channels are once the colour of the
-    bare road (`road`: its pixels, the median of them) at the same surface brightness is taken away. Asphalt is grey
-    underfoot and not in a photo, which has a cast of its own and is bluer in the shade than in the sun."""
+    bare `road` at the same surface brightness is taken away (road_surface.tint_of)."""
     c = rgb.astype(np.int16)
     red, blue = c[:, :, 0] - c[:, :, 1], c[:, :, 2] - c[:, :, 1]
-    level = surface // TINT_V
-    every = np.arange(256 // TINT_V)
-    there = level[road]
-    known = [k for k in every if np.count_nonzero(there == k) > TINT_SHARE * there.size]
-    if known:
-        for channel in (red, blue):
-            bare = channel[road]
-            own = np.interp(every, known, [np.median(bare[there == k]) for k in known])
-            channel -= np.rint(own).astype(np.int16)[level]
+    for channel in (red, blue):
+        own = road_surface.tint_of(channel, surface, road)
+        channel -= np.rint(own).astype(np.int16)[surface // road_surface.TINT_V]
     return np.maximum(np.maximum(red, blue), 0) - np.minimum(np.minimum(red, blue), 0)
 
 
@@ -288,12 +301,13 @@ def paint_mask(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
         return (*(empty.copy() for _ in range(5)), dark, dark.copy(), dark.copy(), empty.copy()) if with_raw \
             else (empty, empty.copy(), empty.copy())
     seed = LD._mask(shapes, (0, 0, w, h), photo.to_px)
-    mx, unseen = value_of(photo.rgb)
+    mx = photo.rgb.max(axis=2).astype(np.int16)
+    surface = surface_of(mx, photo.pixel)
+    unseen = LD.hides(photo.rgb, surface)
     footprints = [Polygon(b["footprint"]).buffer(FOOTPRINT_M) for b in buildings if len(b.get("footprint", [])) >= 3]
     if footprints or photo.coarse:
         unseen |= LD._mask(footprints + photo.coarse, (0, 0, w, h), photo.to_px)
-    surface = surface_of(mx, photo.pixel)
-    paint = paint_of(mx, surface)
+    paint = paint_of(mx, surface, photo.pixel)
     tint = off_tint(photo.rgb, surface, seed & ~unseen & ~paint)
     looked, asphalt, ground = grow(seed, mx, tint, unseen, paint, surface, photo.pixel)
     found = road_surface.surface(photo, roads, buildings, land)
@@ -333,40 +347,35 @@ def _fill_small_holes(mask: np.ndarray, max_px: int) -> np.ndarray:
 
 
 def lines_only(paint: np.ndarray, pixel: float) -> tuple[np.ndarray, np.ndarray]:
-    """The paint without its thick parts (stripes, stop lines, arrows, cars), and the distance transform of the
-    paint, which gives every ridge pixel half the line's width."""
-    dt = ndimage.distance_transform_edt(paint)
+    """The paint without its thick parts (stripes, stop lines, arrows, cars), and how deep in the paint each pixel lies
+    (masks.depth), which gives every ridge pixel half the line's width."""
+    dt = masks.depth(paint, DEPTH_M / pixel)
     core = dt > THICK_M / pixel
     if core.any():
-        near_core = ndimage.distance_transform_edt(~core) <= (THICK_M + THICK_CLEAR_M) / pixel
-        paint = paint & ~near_core
+        paint = paint & ~masks.within(core, (THICK_M + THICK_CLEAR_M) / pixel)
     return paint, dt
 
 
 def thin(mask: np.ndarray) -> np.ndarray:
-    """Zhang-Suen thinning: the mask reduced to its one-pixel ridges (8-connected)."""
+    """The mask reduced to its one-pixel ridges (8-connected), after Guo and Hall (1989). The better known way of Zhang
+    and Suen wipes a line two pixels wide out where it runs at 45 degrees, as every turning lane somewhere does."""
     img = np.pad(mask, 1).astype(bool)
+    flat, w = img.ravel(), img.shape[1]
+    at = np.flatnonzero(flat)  # only the pixels still set are looked at: paint is a few in a hundred of a photo
+    around = (-w, -w + 1, 1, w + 1, w, w - 1, -1, -w - 1)  # from the pixel above, clockwise
     while True:
         changed = False
         for first in (True, False):
-            p2 = img[:-2, 1:-1]
-            p3 = img[:-2, 2:]
-            p4 = img[1:-1, 2:]
-            p5 = img[2:, 2:]
-            p6 = img[2:, 1:-1]
-            p7 = img[2:, :-2]
-            p8 = img[1:-1, :-2]
-            p9 = img[:-2, :-2]
-            ring = (p2, p3, p4, p5, p6, p7, p8, p9, p2)
-            b = sum(p.astype(np.uint8) for p in ring[:-1])
-            a = sum((~ring[k] & ring[k + 1]).astype(np.uint8) for k in range(8))
-            if first:
-                cond = ~(p2 & p4 & p6) & ~(p4 & p6 & p8)
-            else:
-                cond = ~(p2 & p4 & p8) & ~(p2 & p6 & p8)
-            kill = img[1:-1, 1:-1] & (b >= 2) & (b <= 6) & (a == 1) & cond
+            p = np.stack([flat[at + d] for d in around])
+            one, two = p | np.roll(p, 1, axis=0), p | np.roll(p, -1, axis=0)  # each with the one before it, the next
+            groups = (~p[::2] & two[1::2]).sum(axis=0, dtype=np.uint8)
+            beside = np.minimum(one[::2].sum(axis=0, dtype=np.uint8), two[::2].sum(axis=0, dtype=np.uint8))
+            a = 0 if first else 4  # the right side's edge in one turn, the left side's in the other
+            free = ~((p[a] | p[a + 1] | ~p[(a + 3) % 8]) & p[a + 2])
+            kill = (groups == 1) & (beside >= 2) & (beside <= 3) & free
             if kill.any():
-                img[1:-1, 1:-1][kill] = False
+                flat[at[kill]] = False
+                at = at[~kill]
                 changed = True
         if not changed:
             break
@@ -388,26 +397,33 @@ def _ring_groups() -> np.ndarray:
 
 
 def _unclutter(skel: np.ndarray) -> np.ndarray:
-    """Zhang-Suen leaves two-pixel-thick runs on diagonals and extra pixels at corners, which split a stroke
-    for no reason: a pixel with three or more neighbours that stay one connected group without it is removed,
-    one at a time, until only true junctions have three."""
+    """Thinning leaves two-pixel-thick runs on diagonals and extra pixels at corners, which split a stroke for no
+    reason: a pixel whose neighbours, two or more, stay one connected group without it is removed, one at a time,
+    until only true junctions have three."""
     groups = _ring_groups()
     skel = np.pad(skel, 1).copy()
-    at = [(-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1)]
+    flat, w = skel.ravel(), skel.shape[1]
+    around = (-w, -w + 1, 1, w + 1, w, w - 1, -1, -w - 1)  # from the pixel above, clockwise, as in _ring_groups
     while True:
-        deg = _degree(skel)
-        cand = np.argwhere(skel & (deg >= 3))
-        removed = 0
-        for i, j in cand:
-            code = 0
-            b = 0
-            for k, (di, dj) in enumerate(at):
-                if skel[i + di, j + dj]:
-                    code |= 1 << k
-                    b += 1
-            if b >= 3 and groups[code] == 1:
-                skel[i, j] = False
-                removed += 1
+        at = np.flatnonzero(flat)
+        ring = np.stack([flat[at + d] for d in around])
+        many = ring.sum(axis=0, dtype=np.uint8) >= 2
+        crowded = set(at[many].tolist())
+        # one at a time, from the top: those free to go now, and the crowded ones a removal beside them may free
+        todo = at[many][groups[(1 << np.arange(8)) @ ring[:, many]] == 1].tolist()
+        removed, last = False, -1
+        while todo:
+            k = heappop(todo)
+            if k == last:
+                continue
+            last = k
+            beside = [flat[k + d] for d in around]
+            if sum(beside) >= 2 and groups[sum(1 << b for b, on in enumerate(beside) if on)] == 1:
+                flat[k] = False
+                removed = True
+                for d in around:
+                    if d > 0 and k + d in crowded:
+                        heappush(todo, k + d)
         if not removed:
             break
     return skel[1:-1, 1:-1]
@@ -587,8 +603,11 @@ def chain(strokes: list[dict[str, Any]], field: Any = None) -> list[list[tuple[i
     stroke's end the lanes are followed through the field (`_follow`), and where the other end lies that far
     beside the followed course the bridge is that course, which bends with the lane where a straight chord
     would not. Otherwise the chord is the course, as without a field, except for an end that runs across a
-    course every source agrees on (OBLIQUE), which links to nothing. The best links (shortest gap, straightest)
-    are taken first, each end once."""
+    course every source agrees on (OBLIQUE), which links to nothing. A "doubtful" stroke (_continued) is no lane of
+    the field's, and its course is always the chord. The best links (shortest gap, straightest) are taken first, each
+    end once."""
+    if not strokes:  # a street with nothing on it but a crossing
+        return []
     ends = []  # (stroke, at_end, point, outward tangent)
     for k, s in enumerate(strokes):
         pts = s["pts"]
@@ -601,7 +620,8 @@ def chain(strokes: list[dict[str, Any]], field: Any = None) -> list[list[tuple[i
     tree = cKDTree(P)
     paths = [None] * len(ends)
     if field is not None:
-        paths = [_follow(field, p, t, GAP_MAX_M * FOLLOW_SLACK + 1.0) for _, _, p, t in ends]
+        paths = [None if strokes[k].get("doubtful") else _follow(field, p, t, GAP_MAX_M * FOLLOW_SLACK + 1.0)
+                 for k, _, p, t in ends]
     for a, (ka, ea, pa, ta) in enumerate(ends):
         if paths[a] is OBLIQUE:
             continue
@@ -691,22 +711,22 @@ def _follow(field: Any, p: np.ndarray, t: np.ndarray, length: float) -> np.ndarr
     course by more than BEND_DEG; OBLIQUE where it leaves a course every source agrees on (OBLIQUE_COHERENCE) by
     more than OBLIQUE_DEG: a hatching bar, a stop line's piece, not the end of a lane line, and it links to nothing."""
     cos_bend, cos_oblique = np.cos(np.radians(BEND_DEG)), np.cos(np.radians(OBLIQUE_DEG))
-    v = field.orientation_at(p[None, :], like=t)[0]
-    coherence = float(field.coherence_at(p[None, :])[0])
-    if not v.any() or coherence < FOLLOW_COHERENCE:
+    e, n = float(p[0]), float(p[1])
+    de, dn, coherence = field.course_at(e, n, t)
+    if not (de or dn) or coherence < FOLLOW_COHERENCE:
         return None
-    if float(v @ t) < cos_bend:
-        return OBLIQUE if coherence >= OBLIQUE_COHERENCE and float(v @ t) < cos_oblique else None
-    pts = [p]
-    d = v
+    along = de * t[0] + dn * t[1]
+    if along < cos_bend:
+        return OBLIQUE if coherence >= OBLIQUE_COHERENCE and along < cos_oblique else None
+    pts = [(e, n)]
     gone = 0.0
     while gone < length:
-        q = pts[-1] + d * FOLLOW_STEP_M
-        v = field.orientation_at(q[None, :], like=d)[0]
-        if not v.any() or float(field.coherence_at(q[None, :])[0]) < FOLLOW_COHERENCE:
+        e, n = e + de * FOLLOW_STEP_M, n + dn * FOLLOW_STEP_M
+        ve, vn, coherence = field.course_at(e, n, (de, dn))
+        if not (ve or vn) or coherence < FOLLOW_COHERENCE:
             break
-        pts.append(q)
-        d = v
+        pts.append((e, n))
+        de, dn = ve, vn
         gone += FOLLOW_STEP_M
     return np.asarray(pts) if len(pts) > 1 else None
 
@@ -735,10 +755,9 @@ def sides_of(pts: np.ndarray, ground: np.ndarray, value: np.ndarray, photo: LD.P
     g = LineString(pts)
     n = max(2, int(g.length / 0.5) + 1)
     at = np.linspace(0.0, g.length, n)
-    mids = np.array([g.interpolate(a).coords[0] for a in at])
-    ahead = np.array([g.interpolate(min(g.length, a + 0.25)).coords[0] for a in at])
-    back = np.array([g.interpolate(max(0.0, a - 0.25)).coords[0] for a in at])
-    t = ahead - back
+    place = lambda s: shapely.get_coordinates(shapely.line_interpolate_point(g, s))
+    mids = place(at)
+    t = place(np.minimum(at + 0.25, g.length)) - place(np.maximum(at - 0.25, 0.0))
     t /= np.maximum(np.linalg.norm(t, axis=1), 1e-9)[:, None]
     normal = np.column_stack([-t[:, 1], t[:, 0]])
 
@@ -797,6 +816,42 @@ def asphalt_beside(sides: dict[str, Any]) -> bool:
     return True
 
 
+def _on_the_road(strokes: list[dict[str, Any]], chains: list[list[Any]]) -> list[list[Any]]:
+    """The chains with asphalt beside them (asphalt_beside), and of the others the rows of dashes in them that only a
+    broken edge line has: the ground beside that is often no asphalt, and a kerb or a car may go on from its end."""
+    out = []
+    for members in chains:
+        turned = [(k, rev) for k, rev, _ in members]
+        if asphalt_beside(_sides_of_chain(strokes, turned)):
+            out.append(members)
+            continue
+        for a, b in _edge_rows([strokes[k] for k, _ in turned]):
+            sides = _sides_of_chain(strokes, turned[a:b])
+            most = max(hits / max(total, 1) for hits, total in zip(sides["hits"], sides["total"]))
+            if asphalt_beside(sides) or (b - a >= EDGE_ROW and most >= SIDE_MIN):
+                out.append(members[a:b])
+    return out
+
+
+def _edge_rows(line: list[dict[str, Any]]) -> list[tuple[int, int]]:
+    """The stretches of a chain's strokes that have the beat of a broken edge line, the longest first found."""
+    mids = np.array([(s["pts"][0] + s["pts"][-1]) / 2 for s in line])
+    long, steps = np.array([s["length_m"] for s in line]), np.hypot(*np.diff(mids, axis=0).T)
+
+    def beats(a: int, b: int) -> bool:
+        step, dash = steps[a:b - 1], long[a:b]
+        return bool(EDGE_STEP_M[0] <= step.mean() <= EDGE_STEP_M[1] and step.std() <= EDGE_STEPS * step.mean()
+                    and dash.mean() <= EDGE_DASH_M and dash.std() <= EDGE_DASHES * dash.mean())
+
+    out, a = [], 0
+    while a + EDGE_ROW - 1 <= len(line):
+        b = next((b for b in range(len(line), a + EDGE_ROW - 2, -1) if beats(a, b)), None)
+        if b is not None:
+            out.append((a, b))
+        a = b if b is not None else a + 1
+    return out
+
+
 def hatching(strokes: list[dict[str, Any]]) -> list[bool]:
     """Which strokes are stripes of a hatched area: for each, the parallel strokes (within HATCH_DEG) that lie
     beside it, overlapping it along its course, between HATCH_NEAR_M and HATCH_M across. One on each side, or two
@@ -846,38 +901,58 @@ def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
     (what travels on its sides, flow.sides_of_line), its type and its sign (sign_of); "arrows": arrows.find's;
     "field": the direction field (flow.Field) or None; "zebras": zebras.Look.find's; "look": that look, which also
     says where there is none; "cycle_crossings" and "stop_lines": rows.find's, the second with bars.find's;
-    "classifier": what lane_class dropped before the chaining}.
+    "hatching": hatched.find's; "symbols": pictograms.find's, words.find's and limits.find's; "classifier": what
+    lane_class dropped before the chaining}.
     `crossings` is where OpenStreetMap has a crossing: [[e, n], ...]."""
     paint, looked, ground, raw, unseen, contrast, surface, bright, road = \
         paint_mask(photo, roads, buildings, land, with_raw=True)
     if not paint.any():
         return {"lines": [], "arrows": [], "field": None, "zebras": [], "look": None, "cycle_crossings": [],
-                "stop_lines": [], "classifier": None, "symbols": []}
-    strokes, hatched = _strokes_of(paint, ground, photo, roads, with_hatched=True)
+                "stop_lines": [], "hatching": [], "classifier": None, "symbols": []}
+    every = _strokes_of(paint, ground, photo, roads)
+    strokes, striped = _apart(every)
     # an arrow lies along its lane, whose course the lines and the ways give; then it says which way the lane runs
-    found_arrows = arrows.find(contrast, surface, looked, photo, roads, flow.build(photo, looked, strokes, [], roads))
+    found_arrows = arrows.find(contrast, surface, looked, photo, roads,
+                               flow.build(photo, looked, strokes, [], roads), ground)
     field = flow.build(photo, looked, strokes, found_arrows, roads)
-    # the hatching rule takes three lane lines close together (about a tram track, a bus lane) for stripes: a
-    # hatched stroke that runs along a course the field is sure of is a lane line after all
-    along = ~lane_class.off_course(hatched, field, HATCH_ALONG_DEG) & \
-        (field.coherence_at(np.array([s["pts"][len(s["pts"]) // 2] for s in hatched])) >= HATCH_ALONG_COHERENCE
-         if hatched else np.zeros(0, dtype=bool))
-    if along.any():
-        strokes += [s for s, a in zip(hatched, along) if a]
-        hatched = [s for s, a in zip(hatched, along) if not a]
+    strokes, had = _along_after_all(strokes, striped, field)[0], len(strokes)
+    if len(strokes) > had:
         field = flow.build(photo, looked, strokes, found_arrows, roads)
-    look = zebras.Look(bright, road, unseen, photo, roads, crossings)
+    look = zebras.Look(bright, road, unseen, photo, roads, crossings,
+                       [symbols.shape_of(a["shape"]) for a in found_arrows])
     found_zebras = look.find()
+    had, found_arrows = len(found_arrows), arrows.off_crossings(found_arrows, found_zebras)
+    if len(found_arrows) < had:  # one that is none has pointed the traffic somewhere
+        field = flow.build(photo, looked, strokes, found_arrows, roads)
     bands = bars.bands(paint, looked, bright, road, found_zebras, look.lines, photo)
     cycle_crossings, block_lines = rows.find(look, road, found_zebras, photo, roads, bands)
     crossed = found_zebras + cycle_crossings
     stops = block_lines + bars.find(bands, crossed, block_lines, lane_class.symbol_shapes(found_arrows, []), look.lines)
     shapes = lane_class.symbol_shapes(found_arrows, crossed, block_lines)
-    read = lane_class.classify(strokes, hatched, field, chain(strokes, field), shapes)
+    areas = hatched.find(contrast, unseen, road, _marks(raw, looked, photo), shapes, photo)
+    grounds = [Polygon(rings[0], rings[1:]) for a in areas for rings in a["outline"]]
+    lettering: list[dict[str, Any]] = []
+    for reader in (words, limits):
+        found = reader.find(contrast, raw, looked, photo, roads, field, shapes + grounds)
+        lettering += found
+        shapes += [shapely.MultiPoint(np.vstack([rings[0] for rings in s["shape"] + s.get("red", [])])).convex_hull
+                   for s in found]
+    # sorted again now that the signs' own paint is known: beside a hatched area, a word or a crossing a lane line has
+    # parallel strokes enough to look like a stripe itself
+    in_area, in_sign = lane_class.inside(every, grounds), lane_class.inside(every, shapes)
+    strokes, striped = _apart([s for s, a, b in zip(every, in_area, in_sign) if not (a or b)])
+    strokes, striped = _along_after_all(strokes, striped, field)
+    signs_own = [s for s, a, b in zip(every, in_area, in_sign) if s["along"] and b and not a]
+    read = lane_class.classify(strokes + signs_own,
+                               striped + _apart([s for s, a in zip(every, in_area) if a])[1], field,
+                               chain(strokes, field), shapes)
     strokes = [s for s, keep in zip(strokes, read["keep"]) if keep]
-    # a lane line is not painted on a crossing or a stop line, whose own paint would read as a piece of it
+    strokes += _continued(strokes, striped + [s for s, a, b in zip(every, in_area, in_sign)
+                                              if not (s["along"] or a or b)], field)
+    # a lane line is not painted on a crossing, a stop line or a hatched area, whose own paint would read as its piece
     bars_at = [shapely.MultiPoint(np.vstack(z["stripes"])).convex_hull.buffer(BAR_CLEAR_M) for z in crossed]
     bars_at += [LineString(s["line"]).buffer(max(s["width_m"], markings.STOP_LINE_M) / 2 + BAR_CLEAR_M) for s in stops]
+    bars_at += [g.buffer(AREA_CLEAR_M) for g in grounds]
     lines = _lines_of(strokes, field, raw, unseen, shapely.unary_union(bars_at) if bars_at else None, photo)
     for x in lines:
         x["flow"] = flow.sides_of_line(field, np.asarray(x["line"]))
@@ -890,39 +965,159 @@ def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
     for x in lines:
         x.update(sign_of(x, wide_from))
     doubles(lines)
-    signs = symbols.find(paint, looked, photo, field, shapes)
+    signs = pictograms.find(contrast, surface, road, _beside(looked, MARKS_NEAR_M, photo), photo, shapes + grounds)
     return {"lines": lines, "arrows": found_arrows, "field": field, "zebras": found_zebras, "look": look,
-            "cycle_crossings": cycle_crossings, "stop_lines": stops, "classifier": read["summary"], "symbols": signs}
+            "cycle_crossings": cycle_crossings, "stop_lines": stops, "hatching": areas, "classifier": read["summary"],
+            "symbols": signs + lettering}
 
 
-def _strokes_of(paint: np.ndarray, ground: np.ndarray, photo: LD.Photo, roads: list[dict[str, Any]],
-                with_hatched: bool = False) -> Any:
-    """The strokes of the lane lines: the thin paint thinned, pruned and walked, each stroke in the world with its
-    width, length and sides; those not along any road and the stripes of hatched areas left out. With
-    `with_hatched`, (the strokes, the hatched ones) instead, for the classifier's symbol examples."""
+def _apart(strokes: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(the strokes that run along a road, those of them left out that look like stripes (`hatching`))."""
+    along = [s for s in strokes if s["along"]]
+    flags = hatching(along)
+    return [s for s, f in zip(along, flags) if not f], [s for s, f in zip(along, flags) if f]
+
+
+def _along_after_all(strokes: list[dict[str, Any]], striped: list[dict[str, Any]], field: Any
+                     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The two lists of `_apart`, set right by the field: three lane lines close together (about a tram track, a bus
+    lane) look like stripes too, and a stroke that runs along a course the field is sure of is a lane line. So is one of
+    HATCH_LONG_M along the field's course however sure it is: no stripe is that long."""
+    if not striped or field is None:
+        return strokes, striped
+    mids = np.array([s["pts"][len(s["pts"]) // 2] for s in striped])
+    known = (field.coherence_at(mids) >= HATCH_ALONG_COHERENCE) | \
+        (np.array([s["length_m"] for s in striped]) >= HATCH_LONG_M)
+    along = ~lane_class.off_course(striped, field, HATCH_ALONG_DEG) & known
+    return strokes + [s for s, a in zip(striped, along) if a], [s for s, a in zip(striped, along) if not a]
+
+
+def _continued(sure: list[dict[str, Any]], others: list[dict[str, Any]], field: Any) -> list[dict[str, Any]]:
+    """Those of the `others` (strokes along no road, or that look like stripes) that are lane lines after all, marked
+    "doubtful": a run of them that carries on a line of ON_SURE_M beyond doubt, not further than ON_GAP_M from it, or
+    that belongs to one regular row of dashes with sure ones. Whatever only lies in a row by itself is no lane line: the
+    arms of a signal's mast do, and the edges of cars. A piece of an outline has to be one of a row: a car stands on the
+    line behind it."""
+    strokes = sure + [dict(s, doubtful=True) for s in others]
+    out = []
+    for members in chain(strokes, field) if others else ():
+        line = [strokes[k] for k, _, _ in members]
+        doubt = np.array([k >= len(sure) for k, _, _ in members])
+        if doubt.all() or not doubt.any():
+            continue
+        ends = np.array([(s["pts"][-1], s["pts"][0]) if back else (s["pts"][0], s["pts"][-1])
+                         for s, (_, back, _) in zip(line, members)])
+        gaps = np.hypot(*(ends[1:, 0] - ends[:-1, 1]).T)
+        long = np.array([s["length_m"] for s in line])
+        given = doubt.copy()
+        for a, b in _dash_rows(ends.mean(axis=1), long, gaps):
+            if (~doubt[a:b]).sum() >= ROW_SURE:
+                doubt[a:b] = False
+
+        def on(k: int, step: int) -> bool:  # is there a sure line from the k-th stroke on, that way?
+            total = 0.0
+            while 0 <= k < len(line) and not doubt[k]:
+                total += long[k]
+                k += step
+            return total >= ON_SURE_M
+
+        for a, b in LD._runs(doubt.copy()):
+            if any(s.get("outline") for s in line[a:b]):
+                continue
+            if a > 0 and gaps[a - 1] <= ON_GAP_M and on(a - 1, -1) \
+                    or b < len(line) and gaps[b - 1] <= ON_GAP_M and on(b, 1):
+                doubt[a:b] = False
+        out += [s for s, was, is_ in zip(line, given, doubt) if was and not is_]
+    return out
+
+
+def _dash_rows(mids: np.ndarray, long: np.ndarray, gaps: np.ndarray) -> list[tuple[int, int]]:
+    """The stretches of a chain that are one regular row of ROW_STROKES dashes or more: about as long, and in step."""
+    steps = np.hypot(*np.diff(mids, axis=0).T)
+
+    def regular(a: int, b: int) -> bool:
+        if long[a:b].max() > ROW_DASH_M or gaps[a:b - 1].max() > ON_GAP_M \
+                or long[a:b].std() > ROW_EVEN * long[a:b].mean():
+            return False
+        step = float(np.median(steps[a:b - 1]))
+        many = np.clip(np.round(steps[a:b - 1] / step), 1, 2)
+        return bool((np.abs(steps[a:b - 1] / many - step) <= ROW_STEP * step).all())
+
+    out, a = [], 0
+    while a + ROW_STROKES <= len(long):
+        b = next((b for b in range(len(long), a + ROW_STROKES - 1, -1) if regular(a, b)), None)
+        if b is not None:
+            out.append((a, b))
+        a = b if b is not None else a + 1
+    return out
+
+
+def _marks(raw: np.ndarray, looked: np.ndarray, photo: LD.Photo) -> list[np.ndarray]:
+    """The thin paint of the road and MARKS_NEAR_M around it (a car park beside it), as lines of points in the world:
+    what hatched areas are looked for in."""
+    paint = raw & _beside(looked, MARKS_NEAR_M, photo)
+    depth = masks.depth(paint, MARKS_CLEAR_M / photo.pixel)
+    core = depth > MARKS_THICK_M / photo.pixel
+    if core.any():
+        paint &= ~masks.within(core, MARKS_CLEAR_M / photo.pixel)
+    skel = _prune(thin(paint), max(2, int(round(MARKS_SPUR_M / photo.pixel))))
+    lines = [_world(photo, s["px"]) for s in strokes_of(skel, depth, photo.pixel)]
+    return [p for p in lines if len(p) * photo.pixel >= MARKS_MIN_M]
+
+
+def _beside(looked: np.ndarray, reach: float, photo: LD.Photo) -> np.ndarray:
+    """The road the photo shows and the ground within `reach` metres of it."""
+    h, w = looked.shape
+    cell = 8  # near enough, and quick
+    near = np.zeros((-(-h // cell) * cell, -(-w // cell) * cell), dtype=bool)
+    near[:h, :w] = looked
+    near = near.reshape(near.shape[0] // cell, cell, -1, cell).any(axis=(1, 3))
+    near = ndimage.distance_transform_edt(~near) * cell * photo.pixel <= reach
+    return np.repeat(np.repeat(near, cell, axis=0), cell, axis=1)[:h, :w]
+
+
+def _strokes_of(paint: np.ndarray, ground: np.ndarray, photo: LD.Photo, roads: list[dict[str, Any]]
+                ) -> list[dict[str, Any]]:
+    """The strokes of the thin paint, thinned, pruned, walked and cut at their corners, each in the world: {"pts",
+    "width_m", "length_m", "sides" (sides_of), "along": does it run along a road (along_road), "outline": is it a piece
+    of a crooked stroke with no piece of OUTLINE_M, which is along nothing until it shows to be a dash (_continued)}."""
     value = photo.rgb.max(axis=2).astype(np.int16)
     paint, dt = lines_only(paint, photo.pixel)
     skel = thin(paint)
     skel = _prune(skel, max(2, int(round(SPUR_M / photo.pixel))))
-    raw = strokes_of(skel, dt, photo.pixel)
     geoms, tree = _roads_index(roads)
     strokes = []
-    for s in raw:
-        if not (WIDTH_MIN_M <= s["width_m"] <= WIDTH_MAX_M):
+    pieces = []
+    for s in strokes_of(skel, dt, photo.pixel):
+        parts = _cut_at_corners(s["px"], photo.pixel)
+        reach = max(float(np.hypot(*(p[-1] - p[0]))) for p in parts) * photo.pixel
+        pieces += [(p, len(parts) > 1 and reach < OUTLINE_M) for p in parts]
+    for px, outline in pieces:
+        width = 2 * float(dt[px[:, 0], px[:, 1]].mean()) * photo.pixel
+        if not (WIDTH_MIN_M <= width <= WIDTH_MAX_M):
             continue
-        g = LineString(_world(photo, s["px"])).simplify(SIMPLIFY_M)
+        g = LineString(_world(photo, px)).simplify(SIMPLIFY_M)
         if g.length < STROKE_MIN_M:
             continue
         pts = np.asarray(g.coords)
-        if not along_road(pts, float(g.length), geoms, tree):
-            continue
-        strokes.append({"pts": pts, "width_m": s["width_m"], "length_m": float(g.length),
-                        "sides": sides_of(pts, ground, value, photo)})
-    flags = hatching(strokes)
-    kept = [s for s, hatched in zip(strokes, flags) if not hatched]
-    if with_hatched:
-        return kept, [s for s, hatched in zip(strokes, flags) if hatched]
-    return kept
+        strokes.append({"pts": pts, "width_m": width, "length_m": float(g.length),
+                        "sides": sides_of(pts, ground, value, photo), "outline": outline,
+                        "along": not outline and along_road(pts, float(g.length), geoms, tree)})
+    return strokes
+
+
+def _cut_at_corners(px: np.ndarray, pixel: float) -> list[np.ndarray]:
+    """A stroke's pixels cut where it turns by more than CORNER_DEG: no lane line does, but a dash that runs into the
+    side of a car, or two lines that meet at their ends, are one stroke to the thinning."""
+    k = max(2, int(round(CORNER_M / pixel)))
+    if len(px) <= 2 * k + 1:
+        return [px]
+    before, after = px[k:-k] - px[:-2 * k], px[2 * k:] - px[k:-k]
+    turn = np.abs(np.arctan2(before[:, 0] * after[:, 1] - before[:, 1] * after[:, 0], (before * after).sum(axis=1)))
+    at = int(turn.argmax())
+    if turn[at] <= np.radians(CORNER_DEG):
+        return [px]
+    return [q for part in (px[:at + k + 1], px[at + k:]) for q in _cut_at_corners(part, pixel)]
 
 
 def smooth(line: np.ndarray, dashes: list[list[float]]) -> np.ndarray:
@@ -1059,9 +1254,7 @@ def _lines_of(strokes: list[dict[str, Any]], field: Any, raw: np.ndarray, unseen
     into its continuous and broken `stretches`: one entry each, as trace gives them, with its "type"."""
     out = []
     value = photo.rgb.max(axis=2)
-    for members in chain(strokes, field):
-        if not asphalt_beside(_sides_of_chain(strokes, [(k, rev) for k, rev, _ in members])):
-            continue
+    for members in _on_the_road(strokes, chain(strokes, field)):
         if len(members) < 2 and strokes[members[0][0]]["length_m"] < LINE_MIN_M:
             continue
         pts_all: list[list[float]] = []

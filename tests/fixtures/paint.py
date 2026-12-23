@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import shapely.affinity
 from PIL import Image, ImageDraw
 from scipy import ndimage
 from shapely.geometry import Polygon
@@ -37,11 +38,12 @@ def box(e0: float, n0: float, e1: float, n1: float) -> Polygon:
 class Street:
     """`half` is the carriageway's half width; what lies beyond it is a pavement of about the same brightness."""
 
-    def __init__(self, width: float = 32.0, height: float = 20.0, half: float = 8.0, turned: float = 0.0):
+    def __init__(self, width: float = 32.0, height: float = 20.0, half: float = 8.0, turned: float = 0.0,
+                 asphalt: Any = ASPHALT):
         self.w, self.h = round(width / PIXEL), round(height / PIXEL)
         self.half, self.turned = half, np.radians(turned)
         self.rgb = np.empty((self.h, self.w, 3), dtype=np.float32)
-        self.rgb[:] = ASPHALT
+        self.rgb[:] = asphalt
         self.rails: list[dict[str, Any]] = []
         self.paved: list[Polygon] = []
         self.hidden: list[Polygon] = []
@@ -56,9 +58,9 @@ class Street:
         img = Image.new("L", (self.w * FINER, self.h * FINER))
         d = ImageDraw.Draw(img)
         for g in shapes:
-            xy = self.at(g.exterior.coords)
-            d.polygon([(((e - E0) / PIXEL + self.w / 2) * FINER, (self.h / 2 - (n - N0) / PIXEL) * FINER)
-                       for e, n in xy], fill=255)
+            for ring, fill in [(g.exterior, 255), *((r, 0) for r in g.interiors)]:
+                d.polygon([(((e - E0) / PIXEL + self.w / 2) * FINER, (self.h / 2 - (n - N0) / PIXEL) * FINER)
+                           for e, n in self.at(ring.coords)], fill=fill)
         small = np.asarray(img.resize((self.w, self.h), Image.BOX), dtype=np.float32) / 255
         return ndimage.gaussian_filter(small, 1.2)[..., None]
 
@@ -103,6 +105,13 @@ class Street:
         road &= self.share(*self.paved)[..., 0] <= 0.5
         return {"photo": Photo(rgb), "bright": rgb.max(axis=2), "road": road,
                 "unseen": self.share(*self.hidden)[..., 0] > 0.5, "roads": self.roads()}
+
+
+def lay(drawing: Any, e: float = 0.0, n: float = 0.0, deg: float = 0.0) -> list[Polygon]:
+    """A sign's drawing (x across, y the way of travel) laid on the street with its middle at (e, n), to be read by who
+    drives along `deg` from east."""
+    g = shapely.affinity.translate(shapely.affinity.rotate(drawing, deg - 90.0, origin=(0, 0)), e, n)
+    return list(getattr(g, "geoms", [g]))
 
 
 def zebra(first: float = -7.5, n: int = 16, e0: float = -2.0, e1: float = 2.0, skew: float = 0.0) -> list[Polygon]:

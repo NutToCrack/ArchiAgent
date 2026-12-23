@@ -44,6 +44,10 @@ ROAD_DARK_V = 110  # proportionally less on a pale one, where the photo has less
 ROAD_V_SHARE = 0.5  # on pale concrete is still paint while the concrete is not. The surface is the median
 SURFACE_M = 10.0  # brightness of a SURFACE_M stretch, longer than any marking, so that inside a zebra it is still road.
 PAINT_MAX_SAT = 45  # max(rgb) - min(rgb)
+DEEP_DARK_V = 25  # a pixel darker than this shows nothing (tree shade on the road, a black roof)
+SHADE_V = 130  # on a surface up to this bright a blue pixel may be grey ground or white paint in open shade, which only
+SHADE_RED = 0.28  # the sky lights: red is the weakest channel then, but no less than this share of the blue. A blue
+#                   sign and the turquoise bays of the disabled have less red, or lie in the sun
 DARK_V = 55
 LINE_FILL = 0.30  # share of a window's pixels that is paint where a line stands
 # A broken line holds only a fraction of the road's length - P-1 at 3 m painted and 9 m bare holds a quarter -
@@ -151,6 +155,17 @@ def _classify(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     green = (c[:, :, 1] > c[:, :, 0] + 8) & (c[:, :, 1] > c[:, :, 2] + 8)
     unseen = green | (mx < DARK_V)
     return bright & ~unseen, unseen, mx
+
+
+def hides(rgb: np.ndarray, surface: np.ndarray) -> np.ndarray:
+    """The pixels that show nothing of a road: greenery, deep shade, and anything coloured but what open shade makes
+    blue. `surface`: the brightness of the ground beside every pixel (lane_trace.surface_of)."""
+    c = rgb.astype(np.int16)
+    red, grn, blue = c[:, :, 0], c[:, :, 1], c[:, :, 2]
+    mx = c.max(axis=2)
+    green = (grn > red + 8) & (grn > blue + 8)
+    shade = (surface <= SHADE_V) & (blue >= grn) & (grn >= red) & (red >= SHADE_RED * blue)
+    return green | (mx < DEEP_DARK_V) | ((mx - c.min(axis=2) > PAINT_MAX_SAT) & ~shade)
 
 
 def _surface(v: np.ndarray, cell: np.ndarray, n: int) -> np.ndarray:
@@ -500,8 +515,9 @@ def detect(path: Any, info: dict[str, Any], roads: list[dict[str, Any]], buildin
         report["field"] = read["field"]  # the direction field (flow.Field), for lanes.json's summary
         report["traced_crossings"] = read["zebras"] + read["cycle_crossings"]  # stripes and squares (zebras, rows)
         report["look"] = read["look"]  # and what says where the photo shows none (zebras.Look)
-        report["symbols"] = read.get("symbols", [])  # the bicycle and wheelchair symbols (symbols.find)
+        report["symbols"] = read.get("symbols", [])  # bicycles, wheelchairs, words and painted limits
         report["traced_stops"] = read["stop_lines"]
+        report["hatching"] = read["hatching"]  # the hatched areas (hatched.find)
         report["classifier"] = read["classifier"]  # what lane_class dropped before the chaining
     tall = list(photo.coarse)
     for b in buildings:
@@ -571,8 +587,8 @@ def combine(report: dict[str, Any], roads: list[dict[str, Any]], lines: list[dic
     out_cross = [c for c in crossings if c.get("source") != "orthophoto"]  # not what an older photo showed
     summary: dict[str, Any] = {"mode": report["mode"], "pixel_m": report["pixel_m"], "year": report["year"], "roads": {}}
     if "arrows" in report:
-        # the directional arrows the paint shows (arrows.find), each with the standard's drawing laid on it, and
-        # the other symbols matched against their drawings (symbols.find)
+        # the directional arrows the paint shows (arrows.find), each with the standard's drawing laid on it, the
+        # bicycles and wheelchairs (pictograms.find), the words (words.find) and the painted speed limits (limits.find)
         summary["symbols"] = report["arrows"] + list(report.get("symbols", []))
     if report.get("field") is not None:
         summary["flow"] = report["field"].summary()  # how much of the carriageway the direction field knows

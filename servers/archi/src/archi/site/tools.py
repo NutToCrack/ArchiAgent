@@ -483,12 +483,12 @@ LANES_FILE = "lanes.json"
 def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, Any]],
                  buildings: list[dict[str, Any]], gis: Path, dl: Deadline, sources: dict[str, Any],
                  warnings: list[str], now: str) -> None:
-    """Lane lines, zebra crossings and parking bays from OpenStreetMap's tags and the orthophoto into
+    """Lane lines, zebra crossings, hatched areas and parking bays from OpenStreetMap's tags and the orthophoto into
     00-gis/lanes.json, keeping the entries a person edited. Where Overpass does not answer, what the last fetch had
     from it does as well, and a photo fine enough to show the paint needs none."""
     from shapely.geometry import box
 
-    from . import lane_check, lane_detect, lanes, parking
+    from . import hatched, lane_check, lane_detect, lanes, parking
 
     path = gis / LANES_FILE
     old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
@@ -514,7 +514,7 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
             warnings.append(tr("site.lanes_old_tags", error=str(exc)))
         else:
             warnings.append(tr("site.lanes_photo_only", error=str(exc)))
-    seen, parked = None, None
+    seen, parked, areas = None, None, []
     sources.pop("lanes_check", None)
     if info is not None:
         land: dict[str, Any] = {}
@@ -523,7 +523,7 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
                 land.update(json.loads((gis / name).read_text(encoding="utf-8")))
         try:
             report = lane_detect.detect(gis / ORTHOPHOTO_FILE, info, roads, buildings, land, mapped, points)
-            parked = report.get("parking")
+            parked, areas = report.get("parking"), report.get("hatching", [])
             if report.get("traced"):
                 checked = lane_check.check(gis / ORTHOPHOTO_FILE, info, report["traced"], roads, dl)
                 report.update(traced=checked.pop("lines"), checked=checked)
@@ -545,24 +545,27 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
     lines = lanes.trim(lines, crossings, roads)  # no paint in the junction box, across a zebra, past a stop line
     lines, crossings = lanes.merge(old, lines, crossings)
     parked = parking.merge(old, parking.from_map(mapped, box(*area)) if parked is None else parked)
+    areas = hatched.merge(old, areas)
     guessed = sum(p.get("bays", 0) for p in parked if p.get("source") == "osm")
     if guessed:
         warnings.append(tr("site.parking_mapped", n=guessed))
     path.write_text(json.dumps({
-        "note": "Lane lines, crossings, stop lines and parking bays. Generated from OpenStreetMap (source osm, guessed "
-                "true) and, after detect_lanes, from the orthophoto. Edit freely: an entry with \"edited\": true is "
-                "kept by a new fetch and used by every rebuild. What looked like a line on the photo and was not "
-                "believed is under orthophoto.checked.left_out, with the reason: \"survey\" (on a kerb or off the "
-                "carriageway in the county's base map) or \"edge\" (by its looks the edge of a vehicle, a roof or a "
-                "kerb, or the arm of a mast over the lanes, and no paint on the photos of other years either). To put "
-                "one back, move its entry to \"lines\" and add \"edited\": true. A crossing of kind \"cycle\" has its "
-                "squares (P-11) under \"stripes\"; a stop or give-way line made of blocks (P-14, P-13) has them under "
-                "\"shape\"; arrows are under orthophoto.symbols. \"parking\" has the rows of bays (P-18, their lines "
-                "one by one, \"guessed\" where a car hides them) and the edges of parking strips (P-19); an entry of "
-                "source osm is mapped there and not seen on the photo. \"car_parks\" is where OpenStreetMap has them, "
-                "\"crossing_points\" where it has a crossing; orthophoto.no_zebra lists the crossings it has where the "
-                "photo shows plain ground.",
-        "ways": ways, "lines": lines, "crossings": crossings, "parking": parked, "car_parks": mapped,
+        "note": "Lane lines, crossings, stop lines, hatched areas and parking bays. Generated from OpenStreetMap "
+                "(source osm, guessed true) and, after detect_lanes, from the orthophoto. Edit freely: an entry with "
+                "\"edited\": true is kept by a new fetch and used by every rebuild. What looked like a line on the "
+                "photo and was not believed is under orthophoto.checked.left_out, with the reason: \"survey\" (on a "
+                "kerb or off the carriageway in the county's base map) or \"edge\" (by its looks the edge of a "
+                "vehicle, a roof or a kerb, or the arm of a mast over the lanes, and no paint on the photos of other "
+                "years either). To put one back, move its entry to \"lines\" and add \"edited\": true. A crossing of "
+                "kind \"cycle\" has its squares (P-11) under \"stripes\"; a stop or give-way line made of blocks "
+                "(P-14, P-13) has them under \"shape\"; arrows, bicycles, wheelchairs, words (\"text\") and painted "
+                "speed limits (\"red\" is their ring, \"text\" is empty where the number cannot be read) are under "
+                "orthophoto.symbols. \"hatching\" has the hatched areas (P-21): \"outline\" is their edge, \"shape\" "
+                "what is painted. \"parking\" has the rows of bays (P-18, their lines one by one, \"guessed\" where a "
+                "car hides them) and the edges of parking strips (P-19); an entry of source osm is mapped there and "
+                "not seen on the photo. \"car_parks\" is where OpenStreetMap has them, \"crossing_points\" where it "
+                "has a crossing; orthophoto.no_zebra lists the crossings it has where the photo shows plain ground.",
+        "ways": ways, "lines": lines, "crossings": crossings, "hatching": areas, "parking": parked, "car_parks": mapped,
         "crossing_points": points,
         **({"orthophoto": seen} if seen else {})}, indent=1, ensure_ascii=False), encoding="utf-8")
     if dated is None:

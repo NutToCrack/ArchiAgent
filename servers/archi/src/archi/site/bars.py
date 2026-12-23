@@ -27,6 +27,7 @@ import shapely
 from scipy import ndimage
 from shapely.geometry import LineString
 
+from . import masks
 from .markings import STOP_LINE_M
 from .rows import BLUR_M, LIGHT, PAINT_V
 
@@ -56,7 +57,9 @@ GAP_MAX = 0.4  # with more of the paint gone than this at one place in every met
 GROUND_M = 1.3  # seen against the usual ground of this much of it: one half may lie in the shade
 SIDES_MIN = 0.85  # the ground on its two sides is as bright within this
 ROAD_MIN = 0.9  # and is carriageway
-TINT_MAX = 15.0  # paint is white: it stands out of the ground alike in red, green and blue
+TINT_MAX = 15.0  # paint is white: it stands out of the ground alike in red, green and blue.
+SHADE_V = 100.0  # But ground darker than this has only the sky's light, in which white is blue, by COLD_MAX at the
+COLD_MAX, WARM_MAX = 40.0, 10.0  # most, and what is warmer than its ground by WARM_MAX is a strip of sun
 LENGTH_M = (2.1, 20.0)  # across the lanes that stop, one or several; a van's front is 2 m
 ACROSS_MIN = 0.4  # the share of it on a carriageway that it lies across
 EDGE_MIN = 0.55  # at the mouth of a side street it lies along the main road, this far out from the middle to the edge
@@ -84,13 +87,12 @@ def _fit(pts: np.ndarray) -> dict[str, Any]:
 def patches(paint: np.ndarray, looked: np.ndarray, photo: Any) -> list[dict[str, Any]]:
     """Every patch of thick paint on the carriageway with the rectangle of its core, in EPSG:2180."""
     px = photo.pixel
-    core = ndimage.distance_transform_edt(paint) > CORE_M / px
+    core = masks.depth(paint, CORE_M / px) > CORE_M / px
     if not core.any():
         return []
     # a lane line that touches or crosses the bar is no core, so it neither joins two stripes nor widens one
     cores, _ = ndimage.label(core, structure=np.ones((3, 3), dtype=int))
-    dist, (ni, nj) = ndimage.distance_transform_edt(~core, return_indices=True)
-    labels = np.where(paint & (dist <= GROW_M / px), cores[ni, nj], 0)
+    labels = np.where(paint, masks.spread(cores, GROW_M / px), 0)
     pieces = []
     for k, sl in enumerate(ndimage.find_objects(labels), 1):
         if sl is None:
@@ -275,7 +277,7 @@ def _band(patch: dict[str, Any], bright: np.ndarray, road: np.ndarray, photo: An
             "other": max(fits.values()), "own": float(np.median(x["own"][s])), "solid": float(on[s].mean()),
             "height": height, "base": float(np.median(x["high"][s])), "past": float(min(past)),
             "gap": _gap(x["level"][s] - ndimage.median_filter(x["high"][s], int(GROUND_M / STEP_M))),
-            "tint": float(np.ptp(apart)),
+            "tint": float(np.ptp(apart)), "warm": float(apart[0] - apart[2]),
             "sides": float(np.median(x["low"][s] / np.maximum(x["high"][s], 1.0))),
             "road": float(min(road[i, j][:, left].mean(), road[i, j][:, right].mean()))}
 
@@ -295,7 +297,8 @@ def against(z: dict[str, Any], hulls: list[tuple[Any, dict[str, Any]]] = ()) -> 
         out.append("edge")
     if z["road"] < ROAD_MIN:
         out.append("off the road")
-    if z["tint"] > TINT_MAX:
+    shade = z["base"] <= SHADE_V
+    if z["tint"] > (COLD_MAX if shade and z["warm"] < 0 else TINT_MAX) or shade and z["warm"] > WARM_MAX:
         out.append("colour")
     if z["height"] < min(max(PAINT_V[0] * z["base"], PAINT_V[1]), PAINT_V[2]):
         out.append("pale")

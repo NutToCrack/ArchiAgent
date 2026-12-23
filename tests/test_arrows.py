@@ -7,7 +7,8 @@ import pytest
 from PIL import Image, ImageDraw
 from scipy import ndimage
 
-from archi.site import arrows, lane_detect, symbols
+from archi.site import arrows, lane_detect, lane_trace, symbols
+from fixtures.paint import Street, box, lay
 
 E0, N0, SIDE = 637000.0, 487000.0, 40.0
 PIXEL = 0.05
@@ -35,9 +36,9 @@ def _laid(code, e, n, way=(0.0, 1.0), size="short"):
     return symbols.to_world(symbols.drawing(code, size), np.array([E0 + e, N0 + n]), np.array(way))
 
 
-def _read(tmp_path, paint, field=None, wear=None, roads=(), noise=3.0):
+def _read(tmp_path, paint, field=None, wear=None, roads=(), noise=3.0, ground=None):
     """What the reader finds of `paint`, [(polygon, strength 0..1), ...], on asphalt. `wear` maps the painted share of
-    every pixel to what is left of it, given its place too."""
+    every pixel to what is left of it, given its place too; `ground` says where there is asphalt, by the place."""
     side = int(SIDE / PIXEL)
     left = np.zeros((side, side), dtype=np.float32)
     for g, strength in paint:
@@ -57,8 +58,11 @@ def _read(tmp_path, paint, field=None, wear=None, roads=(), noise=3.0):
     Image.fromarray(np.repeat(np.clip(value, 0, 255).astype(np.uint8)[:, :, None], 3, axis=2)).save(path)
     photo = lane_detect.Photo(path, {"bbox": [E0, N0, E0 + SIDE, N0 + SIDE], "pixel_m": PIXEL, "year": 2025})
     contrast = value - ASPHALT
+    if ground is not None:
+        i, j = np.mgrid[0:side, 0:side]
+        ground = ground((j + 0.5) * PIXEL, SIDE - (i + 0.5) * PIXEL)
     return arrows.find(contrast, np.full_like(value, ASPHALT), np.ones(value.shape, dtype=bool), photo, list(roads),
-                       field or _Field())
+                       field or _Field(), ground)
 
 
 def test_every_arrow_is_read_as_the_one_it_is_and_the_way_it_points(tmp_path):
@@ -97,8 +101,6 @@ def test_a_worn_straight_or_right_arrow_is_not_read_as_a_straight_one_pointing_b
 
 
 def test_what_is_painted_in_a_lane_and_is_no_arrow_is_not_read_as_one(tmp_path):
-    from shapely.geometry import box
-
     def at(e0, n0, e1, n1):
         return box(E0 + e0, N0 + n0, E0 + e1, N0 + n1)
 
@@ -132,3 +134,107 @@ def test_the_road_gives_the_course_where_the_field_does_not_know_it(tmp_path):
     found = _read(tmp_path, paint, _Field(sure=0.0), roads=[road])
     assert [a["type"] for a in found] == ["right"] and found[0]["road"] == "osm-7" and found[0]["forward"] is True
     assert found[0]["bearing_deg"] == pytest.approx(53.13, abs=2.0)
+
+
+def test_an_arrow_with_no_other_beside_it_lies_on_asphalt(tmp_path):
+    """A kerb, the cobbles of a median and the gap between two parked cars are as long and as pale as an arrow."""
+    paint = [(_laid("P-8a", 20.0, 14.0), 0.8)]
+    paved = lambda e, n: e < 17.5  # the arrow is on the pavement east of it
+    assert _read(tmp_path, paint, ground=paved) == []
+    assert len(_read(tmp_path, paint, ground=lambda e, n: e < 22.0)) == 1
+    # one more in the next lane, on the asphalt: then it is an arrow whatever the ground is taken for
+    assert len(_read(tmp_path, [*paint, (_laid("P-8a", 16.0, 14.0), 1.0)], ground=paved)) == 2
+
+
+def test_a_head_without_most_of_its_shaft_is_an_arrow_only_beside_others(tmp_path):
+    def covered(left, e, n):  # by a car that stands on the shaft
+        return np.where((abs(e - 20.0) < 1.0) & (n < 15.8), 0.0, left)
+
+    head = [(_laid("P-8a", 20.0, 14.0), 0.9)]
+    assert _read(tmp_path, head, wear=covered) == []
+    found = _read(tmp_path, [*head, (_laid("P-8a", 16.5, 14.0), 0.9)], wear=covered)
+    assert [a["type"] for a in found] == ["straight", "straight"]
+    assert all(abs((a["bearing_deg"] + 180) % 360 - 180) < 3.0 for a in found)
+
+
+def test_a_worn_arrow_is_read_whatever_the_course_is_off_by(tmp_path):
+    """What the lines beside a lane make of its course turns by a degree with every dash that is read or not."""
+    def worn(left, e, n):
+        return left * np.where(np.sin(9 * e) + np.sin(7 * n) > 0.9, 0.35, 1.0)
+
+    paint = [(_laid("P-8f", 20.0, 6.0), 0.55), (_laid("P-8a", 16.5, 6.0), 0.55), (_laid("P-8b", 13.0, 6.0), 0.55)]
+    for deg in (86.0, 88.5, 90.0, 91.2, 92.4, 94.0):
+        a = np.radians(deg)
+        found = _read(tmp_path, paint, _Field((np.cos(a), np.sin(a))), wear=worn)
+        assert [x["type"] for x in found] == ["left", "straight", "straight_right"], deg
+
+
+def _find(fit, head, shaft, beside, corners, level, surface, sign="P-8a", **more):
+    return {"sign": sign, "size": "short", "fit": fit, "head": head, "shaft": shaft, "beside": beside,
+            "corners": corners, "level": level, "surface": surface, "against": False, "ground": 1.0, **more}
+
+
+def test_what_real_photos_showed_beside_a_certain_arrow():
+    """Straight arrows that only a neighbour speaks for, looked at one by one in 41 places."""
+    arrow = [_find(0.59, 0.88, 0.21, 0.021, 0.71, 55, 117), _find(0.76, 0.93, 0.66, 0.065, 0.95, 50, 83),
+             _find(0.61, 1.0, 0.11, 0.031, 0.99, 84, 135)]
+    none = [_find(0.62, 0.82, 0.58, 0.104, 0.66, 45, 79),  # light between leaves
+            _find(0.67, 0.89, 0.58, 0.092, 0.69, 76, 79),  # a hedge
+            _find(0.58, 0.91, 0.30, 0.088, 0.70, 71, 79),  # cars
+            _find(0.72, 0.90, 0.71, 0.100, 0.75, 64, 133)]  # two dashes
+    assert all(arrows.certain(a, True) and not arrows.certain(a) for a in arrow)
+    assert not any(arrows.certain(a, True) for a in none)
+
+
+@pytest.mark.parametrize("light, left", [(None, 1.0), (0.4, 1.0), (0.3, 0.6)])
+def test_a_lane_end_arrow_is_read_whole_in_the_sun_and_in_the_shade(light, left):
+    """Its head is so broad that what tells paint from the road's own brightness takes the middle of it for road."""
+    street = Street().paint(*lay(symbols.drawing("P-9a"), -8.0, 3.0, 0.0), left=left)
+    street.paint(*lay(symbols.drawing("P-9b"), 4.0, -3.0, 180.0), left=left)
+    if light:
+        street.shade(box(-16, -9, 16, 9), light)
+    photo, roads = street.look()["photo"], street.roads()
+    _, looked, ground, _, _, contrast, surface, *_ = lane_trace.paint_mask(photo, roads, [], None, with_raw=True)
+    found = arrows.find(contrast, surface, looked, photo, roads, _Field((1.0, 0.0)), ground)
+    assert [(a["sign"], round(a["bearing_deg"])) for a in found] == [("P-9a", 90), ("P-9b", 270)]
+    assert all(a["fit"] > 0.95 for a in found)
+
+
+def test_no_arrow_is_painted_on_a_zebra():
+    """A stripe half in the shade looks like one: a thin dark shaft and a bright head."""
+    on, touching, off = ({"id": n, "shape": symbols.rings_of(_laid("P-8a", e, 0.0))} for n, e in
+                         (("on", 10.0), ("touching", 10.45), ("off", 14.0)))
+    stripe = [[E0 + 9.75, N0 + 1], [E0 + 10.25, N0 + 1], [E0 + 10.25, N0 + 5], [E0 + 9.75, N0 + 5], [E0 + 9.75, N0 + 1]]
+    assert arrows.off_crossings([on, touching, off], [{"stripes": [stripe]}]) == [touching, off]
+    assert arrows.off_crossings([on], []) == [on] and arrows.off_crossings([], [{"stripes": [stripe]}]) == []
+
+
+def test_a_lane_end_arrow_beside_another_may_fit_a_little_less():
+    worn = _find(0.76, 0.8, 0.8, 0.12, 0.8, 40, 110, sign="P-9b")
+    assert arrows.certain(worn, True) and not arrows.certain(worn)
+    assert not arrows.certain({**worn, "beside": 0.14}, True) and not arrows.certain({**worn, "fit": 0.75}, True)
+
+
+def test_the_clearest_of_the_places_that_fit_as_well_speaks_for_an_arrow(monkeypatch):
+    """The drawing fits as well a finger's breadth aside, where the worse corner of its head is seen to be painted."""
+    settled = _find(0.80, 0.88, 0.74, 0.0, 0.50, 55, 109)
+    aside = lambda fit, corners: {**settled, "fit": fit, "corners": corners}
+    paint = object.__new__(arrows._Paint)
+
+    def clearest(near, *about, a=settled):
+        monkeypatch.setattr(paint, "about", lambda _: list(about), raising=False)
+        return paint.clearest(a, near)
+
+    settled["fit"] = 0.69  # with corners this bare it is not certain, and with better ones it is
+    assert not arrows.certain(settled, True) and arrows.certain(aside(0.685, 0.75), True)
+    assert clearest(True, aside(0.682, 0.75), aside(0.685, 0.75))["fit"] == 0.685
+    assert clearest(True, aside(0.67, 0.75)) is None  # it fits worse there
+    assert clearest(True, aside(0.69, 0.5)) is None  # and there it looks no better
+    sure = {**settled, "fit": 0.95, "corners": 1.0}
+    assert clearest(False, a=sure) is sure
+    # standing alone it has to fit as well to a hair, and to show its shaft
+    alone = _find(0.747, 0.88, 0.74, 0.03, 0.8, 60, 109)
+    better = {**alone, "fit": 0.7501}
+    assert not arrows.certain(alone) and arrows.certain(better)
+    assert clearest(False, better, a=alone) is better
+    assert clearest(False, better, a={**alone, "shaft": 0.4}) is None

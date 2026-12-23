@@ -6,7 +6,7 @@ import json
 
 import numpy as np
 import pytest
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Point, Polygon
 
 from archi.config import ArchiError, Deadline
 from archi.site import geo, lanes
@@ -363,6 +363,91 @@ def test_blocks_and_squares_are_filled_one_by_one_on_the_map(jobs):
         for g, after in zip(shapes[:-1], shapes[1:]):  # and the road between two of them
             if after.centroid.distance(g.centroid) < 1.1:
                 assert not white((g.centroid.x + after.centroid.x) / 2, (g.bounds[3] + after.bounds[1]) / 2)
+
+
+def _signs_job(jobs, name):
+    """A hatched area, the word BUS and a painted 30 on the street along y = N0 - 10, all of them shapes with holes;
+    (job, {layer: what is painted there})."""
+    import shapely
+    import shapely.affinity
+
+    from archi.site import limits, symbols, words
+    from fixtures.make_site import write_site
+
+    gis = write_site(jobs / name)
+    outline = Polygon([(-6.0, -1.2), (6.0, -1.8), (6.0, 1.8), (-6.0, 1.2)])
+    stripes = [LineString([(x, -3.0), (x + 6.0, 3.0)]).buffer(0.12) for x in np.arange(-9.0, 9.0, 0.9)]
+    area = shapely.union_all(stripes).intersection(outline).union(outline.difference(outline.buffer(-0.24)))
+    white, red = limits.drawing((1.4, 2.5), "30")
+    at = lambda g, e: shapely.affinity.translate(g, E0 + e, N0 - 10.0)  # noqa: E731
+    area, white, red, word = at(area, -25.0), at(white, 0.0), at(red, 0.0), at(words.drawing("BUS"), 12.0)
+    entry = {"guessed": False, "traced": True, "source": "orthophoto"}
+    (gis / "lanes.json").write_text(json.dumps({"lines": [], "crossings": [], "hatching": [
+        {"id": "hatching-0", "type": "hatching", "sign": "P-21a", "outline": symbols.rings_of(at(outline, -25.0)),
+         "shape": symbols.rings_of(area), "stripes": 12, **entry}],
+        "orthophoto": {"symbols": [
+            {"id": "word-0", "type": "word", "text": "BUS", "sign": "P-22", "shape": symbols.rings_of(word), **entry},
+            {"id": "limit-0", "type": "speed_limit", "text": "30", "sign": "B-33", "shape": symbols.rings_of(white),
+             "red": symbols.rings_of(red), **entry}]}}), encoding="utf-8")
+    return name, {"marking_hatching": area, "marking_symbol": word.union(white), "marking_red": red}
+
+
+def test_hatched_areas_words_and_painted_limits_keep_their_holes_in_every_format(jobs):
+    from archi.site.tools import export_site_model
+
+    name, painted = _signs_job(jobs, "site-synthetic-signs-0000")
+    data = export_site_model(name, formats=["dxf", "obj", "ifc", "gltf"]).data
+    folder = jobs / name / "cad"
+    layers = {"MARKING_HATCHING", "MARKING_SYMBOL", "MARKING_RED"}
+    for part in ("model", "plan"):
+        assert {x for x in data["layers"][part] if x.startswith("MARKING_")} == layers
+    holes = {k: sum(len(p.interiors) for p in getattr(g, "geoms", [g])) for k, g in painted.items()}
+    assert holes["marking_hatching"] > 10 and holes["marking_symbol"] == 4 and holes["marking_red"] == 1
+
+    import ifcopenshell
+    import trimesh
+
+    glb = trimesh.load(str(folder / "site.glb"))
+    text = (folder / "site-plan.dxf").read_text(encoding="ascii").splitlines()
+    drawn = [part.splitlines() for part in "\n".join(text[1::2]).split("\nLWPOLYLINE\n")]
+    for kind, g in painted.items():
+        assert glb.geometry[kind].area == pytest.approx(g.area, rel=0.01)  # the ground in the holes stays bare
+        rings = len(getattr(g, "geoms", [g])) + holes[kind]
+        assert sum(kind.upper() in part for part in drawn[1:]) == rings
+    red, white = (glb.geometry[k].visual.material.main_color[:3].astype(int) for k in ("marking_red", "marking_symbol"))
+    assert red[0] > 2 * red[1] and red[0] > 2 * red[2] and white.min() > 200
+    ifc = ifcopenshell.open(str(folder / "site.ifc"))
+    assert {x.Name for x in ifc.by_type("IfcCivilElement") if x.ObjectType == "RoadMarking"} \
+        == {"Hatched areas", "Arrows, symbols and words", "Rings of painted speed limits"}
+    obj = (folder / "site.obj").read_text(encoding="ascii")
+    assert all(obj.count(f"g {kind}\n") == 1 for kind in painted)
+
+
+def test_every_kind_of_marking_has_its_layer_and_its_colour_in_every_format():
+    from archi.site import cad, gltf, markings, rhino
+
+    for known in (cad.LAYERS_3D, cad.LAYERS_2D, cad.OBJ_COLOURS, gltf.ROUGHNESS, rhino.COLOURS, markings.NAMES):
+        assert set(markings.KINDS) <= set(known)
+    names = [cad.layer_name(kind) for kind in markings.KINDS]
+    assert len(set(names)) == len(names) and all(x.startswith("MARKING_") for x in names)
+
+
+def test_a_hatched_area_is_striped_on_the_map(jobs):
+    from archi.site import sitemap
+
+    name, painted = _signs_job(jobs, "site-synthetic-signs-map-0000")
+    d = sitemap.load(jobs / name / "00-gis")
+    sheet = sitemap.choose_sheet(tuple(d.meta["bbox"]), "A3", 500, sitemap._focus(d))
+    img, _, _ = sitemap.plan_page(d, sheet)
+    a, canvas = np.asarray(img).astype(int), sitemap.Canvas(sheet, (0, 0, 0))
+    (area,) = getattr(painted["marking_hatching"], "geoms", [painted["marking_hatching"]])
+    seen = {True: [], False: []}
+    for x in np.arange(-5.4, 5.4, 0.05):
+        spot = Point(E0 - 25 + x, N0 - 10).buffer(0.08)
+        if area.contains(spot) or area.disjoint(spot):  # not on an edge, where the two mix
+            (u, v), = canvas.px([[E0 - 25 + x, N0 - 10]])
+            seen[area.contains(spot)].append(tuple(a[int(v), int(u)]) == sitemap.LANE_WHITE)
+    assert len(seen[True]) > 20 and len(seen[False]) > 20 and all(seen[True]) and not any(seen[False])
 
 
 def test_a_zebra_stripe_ring_becomes_its_axis_and_its_width():

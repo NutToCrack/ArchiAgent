@@ -344,6 +344,8 @@
   "dxf.marking_crossing": "MARKING_CROSSING",
   "dxf.marking_symbol": "MARKING_SYMBOL",
   "dxf.marking_parking": "MARKING_PARKING",
+  "dxf.marking_hatching": "MARKING_HATCHING",
+  "dxf.marking_red": "MARKING_RED",
   "dxf.buildings_estimated": "BUILDINGS_ESTIMATED_HEIGHT",
   "dxf.spot_heights": "SPOT_HEIGHTS",
   "dxf.slopes": "SLOPES",

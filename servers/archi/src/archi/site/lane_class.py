@@ -3,8 +3,8 @@ cycle lane, the remains of an arrow or a zebra, a parking bay's marks, a kerb's 
 whatever strokes lie in a row, so a stroke that is no lane line makes a short false line or bends a real one.
 
 No site has been labelled, so the classifier learns from the pipeline's own confident reads (weak labels):
-- lane: a stroke in a chain of CHAIN_MIN strokes or of CHAIN_LONG_M, running along the direction field where the
-  field is sure of its course (within LANE_DEG, coherence LANE_COHERENCE at least);
+- lane: a stroke in a chain of CHAIN_MIN strokes or of CHAIN_LONG_M, or of LANE_LONG_M by itself, running along the
+  direction field where the field is sure of its course (within LANE_DEG, coherence LANE_COHERENCE at least);
 - symbol: a stroke inside an arrow or a zebra's stripe (within INSIDE_M), a stripe of a hatched area
   that runs across the field (HATCH_OFF_DEG), or a stroke OFF_DEG or more off a course every source agrees on
   (coherence OFF_COHERENCE).
@@ -34,6 +34,7 @@ NEAR_M = 3.0  # the crowd around a stroke: the strokes whose middles lie within 
 CROSS_DEG = 45.0  # a neighbour this far off the stroke's own course crosses it (lettering, a symbol's parts)
 CHAIN_MIN = 3  # a chain of this many strokes, or this long, is a lane line beyond doubt
 CHAIN_LONG_M = 15.0
+LANE_LONG_M = 5.0  # and so is one stroke this long, where the field is sure of its course and it follows that
 LANE_DEG = 12.0  # within this of the field's course, where the field is sure (LANE_COHERENCE): a lane stroke
 LANE_COHERENCE = 0.6
 OFF_DEG = 45.0  # this far off a course every source agrees on (OFF_COHERENCE): no lane stroke
@@ -106,6 +107,7 @@ def weak_labels(strokes: list[dict[str, Any]], field: Any, chains: list[list[tup
     has = np.linalg.norm(course, axis=1) > 0.5
     angle = np.degrees(np.arccos(np.clip(np.abs((dirs * course).sum(axis=1)), 0.0, 1.0)))
     sure = has & (coherence >= LANE_COHERENCE)
+    labels[sure & (angle <= LANE_DEG) & (np.array([s["length_m"] for s in strokes]) >= LANE_LONG_M)] = 1
     for members in chains:
         ks = [k for k, _, _ in members]
         ends = np.vstack([strokes[k]["pts"] for k in ks])
@@ -117,14 +119,21 @@ def weak_labels(strokes: list[dict[str, Any]], field: Any, chains: list[list[tup
                 labels[k] = 1
     off = has & (coherence >= OFF_COHERENCE) & (angle >= OFF_DEG)
     labels[off] = -1
-    if symbols:
-        near = shapely.unary_union([p.buffer(INSIDE_M) for p in symbols])
+    labels[inside(strokes, symbols)] = -1
+    return labels
+
+
+def inside(strokes: list[dict[str, Any]], shapes: list[Polygon]) -> np.ndarray:
+    """Which strokes lie in one of the shapes, or within INSIDE_M of it, for INSIDE_SHARE of their length."""
+    out = np.zeros(len(strokes), dtype=bool)
+    if strokes and shapes:
+        near = shapely.unary_union([p.buffer(INSIDE_M) for p in shapes])
         shapely.prepare(near)
         lines = np.array([LineString(s["pts"]) for s in strokes], dtype=object)
         touching = np.flatnonzero(shapely.intersects(near, lines))
-        inside = shapely.length(shapely.intersection(lines[touching], near))
-        labels[touching[inside >= INSIDE_SHARE * shapely.length(lines[touching])]] = -1
-    return labels
+        within = shapely.length(shapely.intersection(lines[touching], near))
+        out[touching[within >= INSIDE_SHARE * shapely.length(lines[touching])]] = True
+    return out
 
 
 def off_course(strokes: list[dict[str, Any]], field: Any, degrees: float) -> np.ndarray:

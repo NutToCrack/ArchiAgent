@@ -23,7 +23,8 @@ was drawn as a crossing of three. Here the beat is found first and every stripe 
 4. Once more. A start at a crossing's edge sees a part of it, and one that is a few degrees off sees a long crossing
    far too short. So it is read again from its middle, turned the way its stripes turned out to run.
 5. Choice. `against` says what speaks against a reading: a pitch that is no zebra's, ends that do not line up, stripes
-   across the road's course, too few or too weak. A crossing OpenStreetMap knows of within KNOWN_M needs less.
+   across the road's course, too few or too weak, arrows for stripes, a car. A crossing OpenStreetMap knows of within
+   KNOWN_M needs less.
 
 What is deliberately left out: crossings of cycle roads and pavements away from any carriageway or tram track which
 OpenStreetMap does not have; the squares of a cycle crossing (P-11) beside a zebra.
@@ -94,6 +95,10 @@ TRIES = 2  # a place whose readings failed this often is left
 LEAN_DEG = 3.0  # a reading that failed is tried again when its stripes run this much off the way it was read
 KNOWN_M = 5.0  # OpenStreetMap's crossing is this one when it lies within this of its stripes
 STRENGTH, STRENGTH_KNOWN = 2.4, 1.5  # clear, well-ended stripes there must be: a crossing nobody mapped needs more
+ARROW_ON = 0.2  # a stripe with this much of an arrow on it is the arrow,
+ARROWS_MAX = 1  # and more of them than this make a comb with the lane lines between them
+FAINT = 0.4  # stripes that stand out less than this may be a car and its shade: the ground's brightness between them
+SWINGS_MAX = 1.0  # goes up and down there, by more than this in all (as a logarithm)
 
 
 def _standing(bright: np.ndarray, pixel: float) -> tuple[np.ndarray, np.ndarray]:
@@ -775,7 +780,14 @@ class _Reading:
                 "level": float(np.median([z["level"] for z in painted])), "weakest": min(z["level"] for z in painted),
                 "width": float(np.median([z["width"] for z in painted])),
                 "hidden": float(np.median([z["hidden"] for z in painted])),
-                "road": float(np.mean([z["road"] for z in places]))}
+                "road": float(np.mean([z["road"] for z in places])), "swings": self._swings(painted)}
+
+    def _swings(self, painted: list[dict[str, Any]]) -> float:
+        """How much the ground between the stripes goes up and down in brightness, as a logarithm: nothing for one light
+        all over, or for a crossing that runs from the sun into the shade."""
+        light = np.log([max(float(self._colour_at((a["x"] + b["x"]) / 2).max()), 1.0)
+                        for a, b in zip(painted[:-1], painted[1:])])
+        return float(np.abs(np.diff(light)).sum() - abs(light[-1] - light[0]))
 
 
 def _explained(z: dict[str, Any] | None, of: str = "painted") -> float:
@@ -791,8 +803,8 @@ def strength(z: dict[str, Any]) -> float:
 
 def against(z: dict[str, Any]) -> list[str]:
     """What speaks against a reading being a zebra; nothing for a crossing. `z` is a reading with "rail" (on a tram
-    track), "turned" (degrees off the course of the nearest roads, None without one near), "known" (OpenStreetMap has a
-    crossing there) and "beside" (it continues an accepted one)."""
+    track), "turned" (degrees off the course of the nearest roads, None without one near), "arrows" (how many of its
+    stripes are arrows), "known" (OpenStreetMap has a crossing there) and "beside" (it continues an accepted one)."""
     n, gone, length, beside = z["painted"], z["gone"], z["length"], z.get("beside", False)
     known = z["known"] or beside
     usual, places = (0.88 if known else 0.93) <= z["pitch"] <= 1.17, len(z["rings"])
@@ -802,9 +814,11 @@ def against(z: dict[str, Any]) -> list[str]:
         clear = (n >= 5 and z["off"] <= 0.15 and z["ends"] >= 0.7) \
             or (n >= least and z["off"] <= 0.1 and z["ends"] >= 0.9 and z["level"] >= level)
         if not (1.3 <= z["pitch"] <= 1.75 and 3 <= length <= longest and z["level"] >= 0.5
-                and z["side_by_side"] >= 0.7 and clear):
+                and z["side_by_side"] >= 0.7 and clear and z["arrows"] <= ARROWS_MAX):
             out.append("pitch")
-    good = z["level"] >= 0.4 and z["ends"] >= 0.6
+    if not known and z["level"] < FAINT and z["swings"] > SWINGS_MAX:
+        out.append("light")
+    good = z["level"] >= FAINT and z["ends"] >= 0.6
     enough = n - gone >= (2 if known else 3) if good else n - 1.5 * gone >= 2.5
     if n == 3 and not known:  # nothing else speaks for so few, so each has to be clear: a kerb in the shade is not
         enough = enough and z["weakest"] >= 0.4
@@ -948,11 +962,12 @@ def _in_line(z: dict[str, Any], o: dict[str, Any]) -> bool:
 class Look:
     """One look at the photo for zebras: `bright` is its brightness, `road` the carriageways (what it shows of them,
     and by the map where shade or a car hides them), `unseen` what it does not show the ground of
-    (lane_trace.paint_mask), `known` where OpenStreetMap has a crossing: [[e, n], ...]. `value` is that brightness
-    with red counted half, `base` the ground's beside each pixel, for the readers of other blocks of paint."""
+    (lane_trace.paint_mask), `known` where OpenStreetMap has a crossing: [[e, n], ...], `arrows` the paint of the
+    arrows already read, as shapes. `value` is that brightness with red counted half, `base` the ground's beside each
+    pixel, for the readers of other blocks of paint."""
 
     def __init__(self, bright: np.ndarray, road: np.ndarray, unseen: np.ndarray, photo: Any,
-                 roads: list[dict[str, Any]], known: Any = ()):
+                 roads: list[dict[str, Any]], known: Any = (), arrows: Any = ()):
         cool = np.maximum(photo.rgb[..., 1], photo.rgb[..., 2]).astype(np.float32)
         self.value = np.minimum(bright, cool + RED_FREE_V + RED_SHARE * np.maximum(bright - cool, 0))
         stands, self.base = _standing(self.value, photo.pixel)
@@ -972,12 +987,14 @@ class Look:
                  if r.get("level") == "rail" and len(r.get("line", [])) >= 2]
         self.tracks = shapely.unary_union(rails) if rails else None
         self.points = shapely.points(np.asarray(known, dtype=np.float64).reshape(-1, 2))
+        self.arrows = shapely.union_all(list(arrows))
 
     def _told(self, z: dict[str, Any]) -> dict[str, Any]:
         """The reading with what the site says of its place, and what speaks against it."""
         centre, near = z["shape"].centroid, self.lines.about(z["shape"], 6.0)
         rail = self.tracks is not None and z["shape"].intersection(self.tracks).area >= 0.3 * z["shape"].area
-        z.update(rail=rail,
+        stripes = [Polygon(r) for r in z["rings"]]
+        z.update(rail=rail, arrows=sum(s.intersection(self.arrows).area >= ARROW_ON * s.area for s in stripes),
                  turned=min((self.lines.turned(m, centre, z["axis"]) for m in near), default=None),
                  known=bool(len(self.points)) and float(shapely.distance(self.points, z["shape"]).min()) <= KNOWN_M,
                  road_id=self.lines.owner(centre, z["axis"]) if rail or z["road"] >= 0.25 else None)

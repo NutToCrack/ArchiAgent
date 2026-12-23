@@ -9,8 +9,8 @@ import shapely
 from shapely import affinity
 from shapely.geometry import Polygon
 
-from archi.site import zebras
-from fixtures.paint import ASPHALT, E0, N0, PAINT, Street, box, zebra
+from archi.site import symbols, zebras
+from fixtures.paint import ASPHALT, E0, N0, PAINT, Street, box, lay, zebra
 
 PAVEMENT = (150, 142, 128)
 BLUE = (0.7, 1.0, 1.45)  # the light in the shade on some photos
@@ -326,6 +326,29 @@ def test_other_marks_side_by_side_are_no_zebra(what):
     else:
         street.paint(*[box(-2, y - 0.08, 2, y + 0.08) for y in (-5, -2, 1, 4)])
     assert _read(street) == []
+
+
+def test_arrows_and_the_lane_lines_between_them_are_no_zebra():
+    """Two lanes side by side, each with its arrow: a line or a shaft every metre and a half, all of one length."""
+    arrows = [g for n in (-1.5, 1.5) for g in lay(symbols.drawing("P-8a", "short"), -2.5, n)]
+    lanes = Street().paint(*arrows, *[box(-2.5, n - 0.06, 2.5, n + 0.06) for n in (-3, 0, 3)])
+
+    def read(street):
+        seen, painted = street.look(), [affinity.translate(g, E0, N0) for g in arrows]
+        return zebras.Look(seen["bright"], seen["road"], seen["unseen"], seen["photo"], seen["roads"],
+                           arrows=painted).find()
+
+    assert len(_read(lanes)) == 1 and read(lanes) == []  # nothing but the arrows says so
+    assert len(read(Street().paint(*zebra()))) == 1  # and an arrow read on a zebra by mistake does not undo it
+
+
+def test_faint_stripes_on_ground_that_is_dark_and_bright_by_turns_are_a_car():
+    by_turns = Street().paint(*zebra(first=-2.25, n=5)).shade(box(-16, -2, 16, -1), 0.5).shade(box(-16, 0, 16, 1), 0.5)
+    from_sun_to_shade = Street().paint(*zebra(first=-2.25, n=5)).shade(box(-16, -10, 16, -0.5), 0.5)
+    for street, said in ((by_turns, ["light"]), (from_sun_to_shade, [])):
+        (z,) = [z for z in _look(street).readings() if not z["against"]]  # as clear as these they are a zebra anyway
+        assert zebras.against({**z, "level": 0.35}) == said
+        assert zebras.against({**z, "level": 0.35, "known": True}) == []
 
 
 def test_many_stripes_may_be_short_and_a_few_only_where_openstreetmap_has_a_crossing():

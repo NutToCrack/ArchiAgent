@@ -11,13 +11,16 @@ a signal mast: all of them bright, straight and beside asphalt. Two other source
   and the photo agree;
 - the photos of other years, about a stroke that looks like an edge: paint has the same ground on both sides, a roof,
   a vehicle and a kerb have not. Where a car stood beside a line, or a tree's shade ended on it, another year shows
-  it as paint; an edge is one in all of them, or gone. They are also asked about a stroke that runs steeply over the
-  lane lines, as the arm of a signal mast does: it hangs above the road, so a photo taken from elsewhere shows it
-  elsewhere. Not every photo is taken from elsewhere, though, so an unbroken line over the lane lines of a street is
-  not believed whatever they show. A stroke that does look like paint needs no other photo, and would not always have
-  it: streets are rebuilt and painted anew, and in many a photo one lies in the shade of its houses or behind their
-  roofs. Nor does one with the very brightness, colour and width of the photo's paint: on pale concrete that is hardly
-  brighter than its ground, and between two tracks of worn asphalt the ground is not the same.
+  it as paint; an edge is one in all of them, or gone. They are also asked about a line with little paint that is
+  duller or broader than the paint of its photo, or of another colour, as the side of a car, a branch and a strip of
+  sun are: with even ground on both sides these look like paint, but not at one place in two years. And they are asked
+  about a stroke that runs steeply over the lane lines, as the arm of a signal mast does: it hangs above the road, so
+  a photo taken from elsewhere shows it elsewhere. Not every photo is taken from elsewhere, though, so an unbroken
+  line over the lane lines of a street is not believed whatever they show. A stroke that does look like paint needs no
+  other photo, and would not always have it: streets are rebuilt and painted anew, and in many a photo one lies in the
+  shade of its houses or behind their roofs. Nor does one with the very brightness, colour and width of the photo's
+  paint: on pale concrete that is hardly brighter than its ground, and between two tracks of worn asphalt the ground
+  is not the same.
 
 A line is judged by its bits (a dash, or BIT_M of a continuous line), and the bits of a line vote along it, so that
 one dash with a car beside it does not cut it in two. The survey is not believed where the streets
@@ -44,7 +47,7 @@ from shapely.ops import substring
 
 from ..config import ArchiError, Deadline
 from . import lane_trace, services
-from .lane_detect import Photo
+from .lane_detect import Photo, hides
 
 BIT_M = 4.0  # a continuous line is judged in bits about this long, a broken one dash by dash
 SAMPLE_M = 0.25  # and a bit by points this far apart along it
@@ -65,6 +68,8 @@ NEAR_TINT = 5  # one of a colour this near is paint with less: on the same groun
 FAINT = 0.08  # where the survey tells the kerbs, on ground that differs by up to UNEVEN of its height, when it stands
 UNEVEN = 0.45  # out as paint does; but only in a line with this much paint: the ridges of a pale roof, the bar of a
 DOUBT_M = 6.0  # gate and the letters on a bus lane are shorter
+ODD_V, ODD_TINT = 0.8, 15  # a stroke that has less than this share of that brightness, or is further than this from
+ODD_M = 15.0  # that colour, is an odd one: in a line with less paint than this another year has to show it as paint too
 
 OVER_M = 2.0  # a stroke at least this long lies over another line when it crosses it OVER_END_M or more from its own
 OVER_END_M = 0.4  # ends and OVER_PAST_M from the other line's, at no less than OVER_DEG,
@@ -183,13 +188,14 @@ def on_even_ground(bits: Bits, rgb: np.ndarray, bbox: Box) -> Look:
     return Look(even, apart, above, colour, width)
 
 
-def like_the_paint(look: Look, sure: np.ndarray, tints: float) -> np.ndarray:
-    """The bits as narrow as a line, as bright as the paint of their photo and within `tints` of its colour, which is
-    that of the bits that are `sure`ly paint. A kerb is broader, duller or yellower, a barrier bluer."""
+def like_the_paint(look: Look, sure: np.ndarray, tints: float, share: float = LIKE_V) -> np.ndarray:
+    """The bits as narrow as a line, with at least that share of the brightness of their photo's paint and within
+    `tints` of its colour, which is that of the bits that are `sure`ly paint. A kerb is broader, duller or yellower, a
+    barrier bluer."""
     if not sure.any():
         return sure
     value, tint = look.colour.mean(axis=1), look.colour[:, 0] - look.colour[:, 2]
-    return ((look.width <= LIKE_M + 1e-6) & (value >= LIKE_V * np.median(value[sure]))
+    return ((look.width <= LIKE_M + 1e-6) & (value >= share * np.median(value[sure]))
             & (np.abs(tint - np.median(tint[sure])) <= tints))
 
 
@@ -449,7 +455,7 @@ def _read_tile(bits: Bits, corner: tuple[float, float], year: int, pixel: float)
     side = TILE_M + 2 * TILE_MARGIN_M
     bbox = (e0, n0, e0 + side, n0 + side)
     rgb = services.orthophoto_part(bbox, pixel, year)
-    unseen = lane_trace.value_of(rgb)[1]
+    unseen = hides(rgb, lane_trace.surface_of(rgb.max(axis=2), pixel))
     unseen |= ndimage.binary_opening((rgb >= BLANK_V).all(axis=2), iterations=max(1, int(round(BLANK_M / pixel))))
     shown = np.array([unseen[_cells(b["pts"], bbox, unseen.shape)].mean() < HIDDEN_SHARE for b in bits])
     return shown & on_even_ground(bits, rgb, bbox).even, shown
@@ -545,7 +551,9 @@ def check(path: Any, info: dict[str, Any], lines: list[dict[str, Any]], roads: l
     sure = surveyed & (row | look.even)
     over, arm = (q & ~row for q in across(lines, bits, sure, roads))
     known = in_doubt(lines, bits, look, how is not None) & like_the_paint(look, sure, NEAR_TINT)
-    paint = row | ((look.even | known) & ~over)
+    little = np.array([lines[b["line"]]["painted_m"] < ODD_M for b in bits])
+    odd = little & ~like_the_paint(look, sure, ODD_TINT, ODD_V)
+    paint = row | ((look.even | known) & ~over & ~odd)
     years: list[int] | None = None
     doubt = surveyed & ~paint & ~arm
     if doubt.any():

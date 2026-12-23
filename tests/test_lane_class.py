@@ -58,6 +58,12 @@ def test_a_stroke_in_a_strong_chain_along_the_field_is_a_lane_example_and_one_ac
     assert labels[5] == 0  # a lone short dash: the vote's to read
 
 
+def test_a_long_stroke_that_follows_a_sure_course_is_a_lane_example_by_itself():
+    strokes = [_stroke(0.0, 0.0, 5.5), _stroke(0.0, 5.0, 4.0), _stroke(0.0, 10.0, 5.5, angle_deg=20.0)]
+    assert lane_class.weak_labels(strokes, _Field(0.7), _chains_of(strokes), []).tolist() == [1, 0, 0]
+    assert lane_class.weak_labels(strokes, _Field(0.4), _chains_of(strokes), []).tolist() == [0, 0, 0]
+
+
 def test_a_stroke_inside_an_arrow_or_a_zebra_stripe_is_dropped_by_rule():
     from shapely.geometry import Polygon
     strokes = _dashed_line(0.0, 3) + [_stroke(100.5, 10.2, 1.0)]

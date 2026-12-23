@@ -48,11 +48,22 @@ PAINT_SHARE = 0.4  # a cell this much paint (or car) is not a positive, though i
 GROW_MAX_M = 12.0  # how far the carriageway may reach beyond the seed
 HOLE_M2 = 400.0  # a hole in the carriageway up to this big is carriageway: a tram crossing's slabs, a bus
 EDGE_M = 1.0  # a hole that touches the photo's edge is not a hole
+TINT_V = 16  # the road's colour is read for every so many levels of surface brightness, a shadow being bluer than the
+TINT_SHARE = 0.05  # sun, from the levels this share of the road lies at: what is rarer in it is a kerb or a car
 
 
 def _opened(value: np.ndarray, pixel: float) -> np.ndarray:
     n = max(3, int(round(OPEN_M / pixel)) | 1)
     return ndimage.grey_opening(value, size=(n, n))
+
+
+def tint_of(channel: np.ndarray, surface: np.ndarray, road: np.ndarray) -> np.ndarray:
+    """What the bare road has in a colour channel (or in the difference of two), its median over the pixels `road`, for
+    each level of the surface's brightness (surface // TINT_V): asphalt is grey underfoot and not in a photo, which has
+    a cast of its own and is bluer in the shade than in the sun."""
+    every, bare, there = np.arange(256 // TINT_V), channel[road], surface[road] // TINT_V
+    known = [k for k in every if np.count_nonzero(there == k) > TINT_SHARE * there.size]
+    return np.interp(every, known, [np.median(bare[there == k]) for k in known]) if known else np.zeros(len(every))
 
 
 def _cells(a: np.ndarray, cell: int, how: str = "mean") -> np.ndarray:
@@ -102,10 +113,10 @@ def features(photo: LD.Photo, cell: int) -> tuple[np.ndarray, np.ndarray, np.nda
     mx, mn = c.max(axis=2), c.min(axis=2)
     sat = mx - mn
     green = (c[:, :, 1] > c[:, :, 0] + 8) & (c[:, :, 1] > c[:, :, 2] + 8)
-    unseen = green | (mx < 25) | (sat > LD.PAINT_MAX_SAT)
+    opened = _opened(mx, photo.pixel)
+    unseen = LD.hides(photo.rgb, opened)
     if photo.coarse:  # blurred ground would teach the vote what this photo's asphalt does not look like
         unseen |= LD._mask(photo.coarse, (0, 0, photo.w, photo.h), photo.to_px)
-    opened = _opened(mx, photo.pixel)
     above = mx - opened
     sx = ndimage.sobel(mx.astype(np.float32), axis=1)
     sy = ndimage.sobel(mx.astype(np.float32), axis=0)

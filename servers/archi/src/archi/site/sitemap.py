@@ -646,6 +646,9 @@ def plan_page(d: SiteData, sheet: Sheet, style: Style = PLAN
             for cr in d.lanes.get("crossings", []):
                 for stripe in cr.get("stripes", []):
                     c.fill([stripe], LANE_WHITE)
+            for area in d.lanes.get("hatching", []):
+                for rings in area.get("shape", []):
+                    c.fill(rings, LANE_WHITE)
             for x in d.lanes.get("lines", []):  # stop and give-way lines made of blocks
                 for block in x.get("shape", []):
                     c.fill(block, LANE_WHITE)

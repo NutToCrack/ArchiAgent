@@ -293,6 +293,22 @@ def test_paint_is_not_asked_about(world):
     assert found["years"] is None and _ids(found) == ["0", "1", "2"] and not {2023, 2021} & set(w.asked)
 
 
+@pytest.mark.parametrize("more, painted, stays", [
+    ({"colour": (190, 205, 230)}, (), False),  # the side of a pale blue tram
+    ({"colour": (150, 150, 150)}, (), False),  # the edge of a dark car, a branch
+    ({"width_m": 0.45}, (), False),  # the side of a van
+    ({"colour": (200, 200, 200)}, (), True),  # worn paint
+    ({"colour": (242, 236, 230)}, (), True),  # paint with a yellow cast
+    ({"colour": (150, 150, 150)}, (2021,), True),  # paint in the shade: an older photo has it
+    ({"colour": (150, 150, 150), "b": 6.0}, (), True)])  # 16 m of it: no car and no branch is that long
+def test_a_short_line_that_is_unlike_the_paint_has_to_be_in_another_year_too(world, more, painted, stays):
+    """It has the same ground on both sides and stands out from it, as paint does."""
+    x = _line(2.5, **{"a": -10.0, "b": -2.0, **more})
+    w = world(photos={y: [x] if y in painted else [] for y in (2023, 2021)})
+    found = w.check([LANE, _line(-3.0), x])
+    assert _ids(found) == (["0", "1", "2"] if stays else ["0", "1"])
+
+
 def test_a_line_a_car_stands_beside_is_known_from_another_year(world):
     """The same line looks like the car's edge now and like paint in 2023: it stays, and the older photo is not read."""
     x, car = _edge(0.0, -20.0, 2.0)
