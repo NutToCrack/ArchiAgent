@@ -29,6 +29,7 @@ COLOURS = {"terrain": (184, 188, 158), "roads": (90, 90, 95), "sidewalks": (200,
            "marking_continuous": (237, 237, 230), "marking_dashed": (237, 237, 230),
            "marking_stop_line": (237, 237, 230), "marking_crossing": (242, 242, 237), "marking_symbol": (237, 237, 230),
            "marking_parking": (237, 237, 230), "marking_hatching": (237, 237, 230), "marking_red": (184, 41, 36),
+           "marking_cycleway": (168, 69, 56), "marking_disabled": (38, 92, 168),
            "abutments": (128, 128, 133), "bridge_sidewalks": (178, 178, 180), "bridge_railings": (77, 77, 82),
            "piers": (140, 140, 146), "pylons": (204, 204, 209), "cables": (51, 51, 56),
            "superstructure": (153, 153, 158), "project": (230, 140, 77), "assets": (140, 153, 133)}

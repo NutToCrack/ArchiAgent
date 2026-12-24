@@ -1,6 +1,6 @@
 [project]
 name = "archi-compliance"
-version = "0.9.12"
+version = "0.9.13"
 description = "MCP server that checks a building model against Polish building regulations and says what it could not check"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

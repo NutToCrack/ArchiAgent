@@ -71,7 +71,8 @@ SOURCES = {
                              "any pixel size where the last years have none that fine", "url": ORTHO_WMS,
                    "licence": "Free for any use (Polish open geodata)"},
     "lanes_orthophoto": {"source": "Road markings (lane lines, crossings, stop lines, arrows, words, hatched areas, "
-                                   "parking bays) read from the GUGiK orthophoto, where it is fine enough "
+                                   "parking bays, red cycle lanes and blue bays for the disabled) read from the GUGiK "
+                                   "orthophoto, where it is fine enough "
                                    "(finer than 10 cm; 25 cm for crossings)",
                          "url": ORTHO_WMS, "licence": "Free for any use (Polish open geodata)"},
     "lanes_check": {"source": "County base maps 1:500 (BDOT500) through GUGiK's national view service, asked only whether "

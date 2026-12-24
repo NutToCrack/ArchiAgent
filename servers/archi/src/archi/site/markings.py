@@ -21,8 +21,8 @@ widened to 0.24 m on a motorway, an expressway or a trunk road.
 What is painted as a shape and not as a line is a polygon in lanes.json already, and is triangulated as it is
 (`surface`): the arrows, symbols and words, the squares of a cycle crossing (P-11), the rectangles and triangles that
 the conditional stop line (P-14) and the give-way line (P-13) are made of, and the hatched areas (P-21), whose stripes
-and border are one shape with holes. The ring of a painted speed limit (B-33) is the one thing here that is not white,
-so it has a layer of its own.
+and border are one shape with holes. The ring of a painted speed limit (B-33) is not white, so it has a layer of its
+own. So has each colour the ground is painted with as a whole: red for bicycles, blue on the bays for the disabled.
 
 A broken line is cut into real dashes. A line traced from the orthophoto carries the dashes the photo saw
 (`dashes`, along the line) and is cut there; a calculated line is cut to its sign's pattern, matching the
@@ -39,9 +39,11 @@ from typing import Any
 import numpy as np
 import shapely
 
-# The layers markings go on, widest paint last so a stop line wins where it meets a lane line.
-KINDS = ("marking_parking", "marking_hatching", "marking_continuous", "marking_dashed", "marking_stop_line",
-         "marking_crossing", "marking_symbol", "marking_red")
+# The layers markings go on, widest paint last so a stop line wins where it meets a lane line. The ground painted as a
+# whole lies under all of them.
+GROUND_KINDS = {"red": "marking_cycleway", "blue": "marking_disabled"}  # by the "colour" of a lanes.json entry
+KINDS = ("marking_cycleway", "marking_disabled", "marking_parking", "marking_hatching", "marking_continuous",
+         "marking_dashed", "marking_stop_line", "marking_crossing", "marking_symbol", "marking_red")
 
 LINE_M = 0.12           # P-1, P-2 on an ordinary road
 WIDE_LINE_M = 0.24      # P-1, P-2 where traffic is fast
@@ -65,7 +67,9 @@ PARKING_M = {"P-18": 0.12, "P-19": 0.24}  # the paint's width around parking bay
 NAMES = {"marking_continuous": "Continuous lane lines", "marking_dashed": "Broken lane lines",
          "marking_stop_line": "Stop and give-way lines", "marking_crossing": "Zebra and cycle crossings",
          "marking_symbol": "Arrows, symbols and words", "marking_parking": "Parking bays",
-         "marking_hatching": "Hatched areas", "marking_red": "Rings of painted speed limits"}
+         "marking_hatching": "Hatched areas", "marking_red": "Rings of painted speed limits",
+         "marking_cycleway": "Red ground of cycle lanes and crossings",
+         "marking_disabled": "Blue ground of bays for the disabled"}
 
 
 def kind_of(entry: dict[str, Any]) -> str:

@@ -1295,9 +1295,10 @@ def against(z: dict[str, Any]) -> list[str]:
     return out
 
 
-def merge(old: dict[str, Any] | None, found: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The areas found, less those on the ground of one a person edited ("edited": true), which stays."""
-    kept = [h for h in (old or {}).get("hatching", []) if h.get("edited")]
+def merge(old: dict[str, Any] | None, found: list[dict[str, Any]], key: str = "hatching") -> list[dict[str, Any]]:
+    """The areas found, less those on the ground of one a person edited ("edited": true), which stays. `key` is where
+    lanes.json has them: the "coloured" ground is kept in the same way."""
+    kept = [h for h in (old or {}).get(key, []) if h.get("edited")]
     ground = shapely.union_all([_shape_of(h["outline"]) for h in kept]) if kept else Polygon()
     ids = {h["id"] for h in kept}
     new = [h for h in found if h["id"] not in ids and _shape_of(h["outline"]).intersection(ground).area

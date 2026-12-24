@@ -7,6 +7,8 @@ data. So the maps say where to look, and the photo says what is painted there:
 
 - **Rows of bays** (bays.py) are read in the mapped car parks and, asking for more, on the ground beside the streets,
   where the maps often have none.
+- **Bays with a blue ground** (blue_bays.py), the ones kept for the disabled, are read by that ground, beside the
+  streets as well as in the car parks.
 - **The edges of parking strips** (strips.py) are read along the streets.
 - **A bay OpenStreetMap maps by itself** is drawn as mapped, and marked guessed, where no row was read: people map them
   to about 0.3 m, and most of the bays the photo cannot show (cars on them, pavers darker than the ground) are theirs.
@@ -197,7 +199,7 @@ def _not_bays(row: bays.Row, roads: list[dict[str, Any]], lines: list[LineString
 # --------------------------------------------------------------------------------------------- what was read
 
 
-def _lines(parts: list[tuple[np.ndarray, str, bool]], frame: Any) -> list[dict[str, Any]]:
+def lines_in(parts: list[tuple[np.ndarray, str, bool]], frame: Any) -> list[dict[str, Any]]:
     """Lines for an entry, cut off where the photo ends."""
     out = []
     for pts, part, guessed in parts:
@@ -208,9 +210,11 @@ def _lines(parts: list[tuple[np.ndarray, str, bool]], frame: Any) -> list[dict[s
     return out
 
 
-def _row_entry(row: bays.Row, where: str | None, frame: Any, hatched: Any = Polygon()) -> dict[str, Any] | None:
+def _row_entry(row: bays.Row, where: str | None, frame: Any, hatched: Any = Polygon(), blue: Any = Polygon()
+               ) -> dict[str, Any] | None:
     """A row of bays as an entry of lanes.json. Left out are the lines that would stand on plainly bare ground, or
-    for the most part in a hatched area, and any that is alone between two of those: one line bounds no bay."""
+    for the most part in a hatched area, and any that is alone between two of those: one line bounds no bay. So is what
+    it has within the `blue` bays: they are read by themselves (blue_bays.py), and are seldom as wide as the others."""
     x, y = row.x, row.y(row.x)
     known = [state != "open" and LineString(line).intersection(hatched).length <= row.length / 2
              for state, line in zip(row.state, row.lines())]
@@ -222,8 +226,15 @@ def _row_entry(row: bays.Row, where: str | None, frame: Any, hatched: Any = Poly
             else:
                 runs.append([k, k + 1])
     world = row.frame.world
+    mids = world((x[1:] + x[:-1]) / 2, (y[1:] + y[:-1] + row.a + row.b) / 2)
+    theirs = shapely.contains_xy(blue, mids[:, 0], mids[:, 1])
+    count = sum(not theirs[k] for a, b in runs for k in range(a, b))
+    if max((b - a for a, b in runs), default=0) < BAYS_MIN or not count:
+        return None
     parts: list[tuple[np.ndarray, str, bool]] = []
     for k in [k for a, b in runs for k in range(a, b + 1)]:
+        if LineString(row.lines()[k]).intersection(blue).length > row.length / 2:
+            continue
         state = row.state[k]
         ends = y[k] + np.array([row.a - row.low, row.a, row.b, row.b + row.high])
         at = world(np.full(4, x[k]), ends)
@@ -235,16 +246,17 @@ def _row_entry(row: bays.Row, where: str | None, frame: Any, hatched: Any = Poly
             s = np.array([-bays.TICK_M, bays.TICK_M]) / np.hypot(1.0, row.slope)
             parts.append((world(x[k] + s, y[k] + row.slope * s + t), "tick", state == "hidden"))
     parts += [(world(x[[a, b]], y[[a, b]] + t), "along", False) for t in row.along for a, b in runs]
-    for k, lo, hi in row.crossed:
+    crossed = [c for c in row.crossed if not theirs[c[0]]]
+    for k, lo, hi in crossed:
         parts += [(world(x[[k, k + 1]], y[[k, k + 1]] + np.array(e)), "cross", False) for e in ((lo, hi), (hi, lo))]
-    lines = _lines(parts, frame.difference(hatched))
-    if not lines or max((b - a for a, b in runs), default=0) < BAYS_MIN:
+    lines = lines_in(parts, frame.difference(hatched))
+    if not lines:
         return None
     middle = row.lines().reshape(-1, 2).mean(axis=0)
     return {"id": f"bays-{middle[0]:.0f}-{middle[1]:.0f}", "sign": "P-18", "source": "orthophoto", "guessed": False,
-            "bays": sum(b - a for a, b in runs), "apart_m": round(row.apart, 2),
+            "bays": count, "apart_m": round(row.apart, 2),
             "length_m": round(row.length + row.low + row.high, 2),
-            **({"reserved": len(row.crossed)} if row.crossed else {}), **({"car_park": where} if where else {}),
+            **({"reserved": len(crossed)} if crossed else {}), **({"car_park": where} if where else {}),
             "mark": round(bays.mark(row), 1), "lines": lines}
 
 
@@ -296,7 +308,7 @@ def _sides(shape: Any) -> list[np.ndarray]:
     return [np.array([a, b]) for a, b in zip(c[:-1], c[1:]) if np.hypot(*(b - a)) >= SIDE_MIN_M]
 
 
-def _one_line(a: np.ndarray, b: np.ndarray) -> bool:
+def one_line(a: np.ndarray, b: np.ndarray) -> bool:
     """Do two sides lie on one another, over half of the shorter one or more?"""
     if off(course_of(*a), course_of(*b)) > SAME_DEG:
         return False
@@ -339,7 +351,7 @@ def from_map(mapped: list[dict[str, Any]], frame: Any, rows: Any = Polygon(), ed
     for n, s in sides:
         for k in tree.query(LineString(s).buffer(SAME_M)):
             m, other = sides[int(k)]
-            if m != n and _one_line(s, other):
+            if m != n and one_line(s, other):
                 shared.setdefault(n, []).append(s)
                 group[root(n)] = root(m)
                 break
@@ -353,9 +365,9 @@ def from_map(mapped: list[dict[str, Any]], frame: Any, rows: Any = Polygon(), ed
                 main = course_of(*max(own, key=lambda s: np.hypot(*(s[1] - s[0]))))
                 own = own + [s for s in found[n][1] if off(course_of(*s), main) <= SAME_DEG]
             for s in own or found[n][1]:
-                if not any(_one_line(s, d) for d in drawn):
+                if not any(one_line(s, d) for d in drawn):
                     drawn.append(s)
-        lines = _lines([(s, "side", True) for s in drawn], frame)
+        lines = lines_in([(s, "side", True) for s in drawn], frame)
         if lines:
             kept = sorted({found[n][0]["for"] for n in members if "for" in found[n][0]})
             out.append({"id": f"bays-osm-{found[members[0]][0]['id']}", "sign": "P-18", "source": "osm",
@@ -368,10 +380,10 @@ def from_map(mapped: list[dict[str, Any]], frame: Any, rows: Any = Polygon(), ed
 
 def read(photo: Any, roads: list[dict[str, Any]], buildings: list[dict[str, Any]], mapped: list[dict[str, Any]],
          land: dict[str, Any] | None = None, painted: list[dict[str, Any]] | None = None,
-         hatching: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+         hatching: list[dict[str, Any]] | None = None, blue: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """The parking of a site, as entries of lanes.json. `mapped` is areas_of's list, `land` the job's
     street_land.json, `painted` the arrows and `hatching` the hatched areas read before (arrows.find, hatched.find),
-    which are no lines of bays."""
+    which are no lines of bays; `blue` what was read of the blue bays (blue_bays.read), which belong here too."""
     frame = box(photo.e0, photo.n0, photo.e1, photo.n1)
     roofs = shapely.union_all([_shape(b["footprint"]).buffer(ROOF_M) for b in buildings if len(b["footprint"]) >= 3])
     marks = [MultiPoint(a["outline"]).convex_hull.buffer(ARROW_M) for a in painted or [] if a.get("outline")]
@@ -399,15 +411,21 @@ def read(photo: Any, roads: list[dict[str, Any]], buildings: list[dict[str, Any]
     rows = bays.once(rows, lambda r: r.worth)
     hatched = shapely.union_all([Polygon(rings[0], rings[1:]).buffer(-HATCHED_M) for a in hatching or []
                                  for rings in a["outline"]])
+    blue = blue or {"parking": [], "coloured": []}
+    painted_blue = shapely.union_all([Polygon(rings[0], rings[1:]) for g in blue["coloured"] for rings in g["outline"]])
     out = []
     for r in rows:
         middle = Point(r.lines().reshape(-1, 2).mean(axis=0))
-        entry = _row_entry(r, next((w for w, s in places if s.intersects(middle)), None), frame, hatched)
+        entry = _row_entry(r, next((w for w, s in places if s.intersects(middle)), None), frame, hatched,
+                           painted_blue.buffer(-HATCHED_M))
         if entry is not None:
             out.append(entry)
     _once_along(out)
     out += [s for s in (_strip_entry(e, hatched) for e in edges) if s is not None]
-    out += from_map(mapped, frame, shapely.union_all([r.hull() for r in rows]),
+    drawn = [np.array(x["line"]) for p in out for x in p["lines"] if x["part"] in ("side", "along")]
+    out += [{**p, "lines": [x for x in p["lines"] if x["part"] == "cross"  # the row beside them has their sides too
+                            or not any(one_line(np.array(x["line"]), d) for d in drawn)]} for p in blue["parking"]]
+    out += from_map(mapped, frame, shapely.union_all([r.hull() for r in rows] + [painted_blue]),
                     shapely.union_all([LineString(e["line"]) for e in edges]))
     return out
 

@@ -73,7 +73,7 @@ def test_a_bicycle_whose_wheels_touch_its_lanes_line_is_read():
     paint = lane_trace.paint_mask(street.look()["photo"], street.roads(), [], None)[0]
     assert paint[165:196, 300:341].sum() * 0.05 ** 2 < 0.5 * symbols.drawing("P-23").area
     (s,) = _find(street)
-    assert s["sign"] == "P-23" and np.allclose(s["centre"], [E0, N0 + 0.7], atol=0.15)
+    assert s["sign"] == "P-23" and np.allclose(s["centre"], [E0, N0 + 0.7], rtol=0, atol=0.15)
 
 
 def test_they_are_looked_for_on_the_cycle_path_beside_the_road_too_but_not_in_the_yard_behind_it():
@@ -131,8 +131,15 @@ def test_the_ground_of_another_sign_is_not_read_again():
     assert [s["sign"] for s in _find(street, taken=[ground])] == ["P-24"]
 
 
-def _judged(sign, fit, lead, blue=0.0, level=50.0):
-    return pictograms.certain({"sign": sign, "fit": fit, "lead": lead, "level": level, "blue": blue})
+def _judged(sign, fit, lead, blue=0.0, level=50.0, least=None):
+    return pictograms.certain({"sign": sign, "fit": fit, "lead": lead, "level": level, "blue": blue}, least)
+
+
+def test_with_a_limit_of_its_own_a_wheelchair_has_to_stand_on_blue():
+    """What blue_bays asks for: leaves and cars in a blue place fit as well, on ground no bluer than the road."""
+    assert _judged("P-24", 0.62, 0.20, blue=8.0, least=0.81) and not _judged("P-24", 0.62, 0.20, blue=8.0)
+    assert not _judged("P-24", 0.62, 0.18, blue=8.0, least=0.81)
+    assert not _judged("P-24", 0.62, 0.20, blue=0.0, least=0.81)
 
 
 def test_what_real_photos_showed():

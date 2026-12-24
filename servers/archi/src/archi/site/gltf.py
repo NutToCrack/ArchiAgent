@@ -29,7 +29,7 @@ Z_UP_TO_Y_UP = trimesh.transformations.rotation_matrix(-np.pi / 2, [1.0, 0.0, 0.
 
 ROUGHNESS = {"water": 0.15, "roads": 0.75, "marking_continuous": 0.4, "marking_dashed": 0.4,
              "marking_stop_line": 0.4, "marking_crossing": 0.4, "marking_symbol": 0.4, "marking_parking": 0.4,
-             "marking_hatching": 0.4, "marking_red": 0.4}
+             "marking_hatching": 0.4, "marking_red": 0.4, "marking_cycleway": 0.6, "marking_disabled": 0.6}
 DEFAULT_ROUGHNESS = 0.9
 
 

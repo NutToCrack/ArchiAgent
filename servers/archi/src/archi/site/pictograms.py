@@ -16,6 +16,9 @@ photo's contrast, how far each pixel stands above the road beside it, and asked 
 
 On 41 photos of 36 Polish towns this reads 276 figures; looked at one by one (2026-12-23), 273 of them are what it says.
 
+White hardly stands out from a light blue in the photo's brightest channel, the one all signs are read in. So where the
+ground is blue, blue_bays.py looks for wheelchairs once more in the red channel, in which that blue is dark.
+
 What is deliberately left out: the small bicycle of a cycle path (the P-23 mini), whose strokes are 6 cm wide, about one
 pixel of the usual photo: nothing that fitted it was one.
 """
@@ -54,6 +57,7 @@ FIT = 0.55
 FIT_AND_LEAD = {"P-23": 0.84, "P-24": 1.0}
 BLUE = 30.0  # four fifths of a wheelchair's ground this much bluer than the road (its blue channel less its red one)
 BLUE_LESS = 0.24  # lower its limit by this, and ground less blue by its share of it
+BLUE_AT_ALL = 5.0  # leaves and cars that look like a wheelchair in a blue place are no bluer than this
 
 
 @lru_cache(maxsize=1)
@@ -129,7 +133,8 @@ def _bare() -> np.ndarray:
     return at[~shapely.contains_xy(figure.buffer(RIM_M), at)]
 
 
-def _search(contrast: np.ndarray, looked: np.ndarray, taken: list[Any], photo: Any) -> list[dict[str, Any]]:
+def _search(contrast: np.ndarray, looked: np.ndarray, taken: list[Any], photo: Any, signs: Any = SIGNS
+            ) -> list[dict[str, Any]]:
     """What looks like a figure with its middle where it is `looked` for and off the signs `taken`: [{"sign", "at",
     "deg", "look"}], the best course for each place."""
     if taken:
@@ -139,6 +144,7 @@ def _search(contrast: np.ndarray, looked: np.ndarray, taken: list[Any], photo: A
     ground = np.maximum(contrast[:h * k, :w * k], 0).reshape(h, k, w, k).mean(axis=(1, 3), dtype=np.float32)
     on = looked[k // 2::k, k // 2::k][:h, :w]
     reach, figures = _turned(round(k * photo.pixel, 4))
+    figures = {code: figures[code] for code in signs}
     ground, use = np.pad(ground, ((reach, TILE), (reach, TILE))), TILE - 2 * reach
     look = {code: np.zeros((h, w), dtype=np.float32) for code in figures}
     turn = {code: np.zeros((h, w), dtype=np.int16) for code in figures}
@@ -214,13 +220,15 @@ def _least(a: dict[str, Any]) -> float:
     return FIT_AND_LEAD[a["sign"]] - BLUE_LESS * float(np.clip(a["blue"] / BLUE, 0.0, 1.0))
 
 
-def certain(a: dict[str, Any]) -> bool:
-    """Is it that figure?"""
-    return a["level"] >= LEVEL and a["fit"] >= FIT and a["fit"] + a["lead"] >= _least(a)
+def certain(a: dict[str, Any], least: float | None = None) -> bool:
+    """Is it that figure? With `least` it has to be a wheelchair on blue ground whose fit and lead come to that."""
+    if a["level"] < LEVEL or a["fit"] < FIT or least is not None and a["blue"] < BLUE_AT_ALL:
+        return False
+    return a["fit"] + a["lead"] >= (_least(a) if least is None else least)
 
 
-def fits(contrast: np.ndarray, surface: np.ndarray, road: np.ndarray, looked: np.ndarray, photo: Any, taken: list[Any]
-         ) -> list[dict[str, Any]]:
+def fits(contrast: np.ndarray, surface: np.ndarray, road: np.ndarray, looked: np.ndarray, photo: Any, taken: list[Any],
+         signs: Any = SIGNS) -> list[dict[str, Any]]:
     """Every place where a figure fits the paint at all, `certain` or not, with its measures."""
     ground = arrows.Ground(contrast, photo, 0.0)
     blue = photo.rgb[..., 2].astype(np.int16) - photo.rgb[..., 0]
@@ -235,7 +243,7 @@ def fits(contrast: np.ndarray, surface: np.ndarray, road: np.ndarray, looked: np
         return float(np.percentile(blue[i, j] - own[surface[i, j] // road_surface.TINT_V], 20))
 
     out = []
-    for a in _search(contrast, looked, taken, photo):
+    for a in _search(contrast, looked, taken, photo, signs):
         a["blue"] = blueness(a)
         laid = _lay(ground, a) if a["look"] >= _least(a) - SEARCH_LESS else None
         if laid:
@@ -243,19 +251,20 @@ def fits(contrast: np.ndarray, surface: np.ndarray, road: np.ndarray, looked: np
     return out
 
 
-def find(contrast: np.ndarray, surface: np.ndarray, road: np.ndarray, looked: np.ndarray, photo: Any, taken: list[Any]
-         ) -> list[dict[str, Any]]:
+def find(contrast: np.ndarray, surface: np.ndarray, road: np.ndarray, looked: np.ndarray, photo: Any, taken: list[Any],
+         signs: Any = SIGNS, least: float | None = None, first: int = 0) -> list[dict[str, Any]]:
     """The bicycles and wheelchairs the photo shows: [{"id", "type" (the figure's name), "sign", "centre": [e, n],
     "direction": [de, dn] (unit, its foot to its top), "bearing_deg" (compass), "size": "full", "score" (its fit),
     "area_m2", "shape": [[outer, hole, ...], ...]}], in EPSG:2180, from west to east. `contrast` is how far each pixel
     stands above the brightness of the road beside it, that `surface`, `road` the carriageway, `looked` where the
-    figures are looked for, `taken` the ground of the signs already read."""
+    figures are looked for, `taken` the ground of the signs already read. Only `signs` are looked for, `certain` by
+    `least` where it is given; the ids are counted from `first`."""
     kept: list[dict[str, Any]] = []
-    for a in sorted(fits(contrast, surface, road, looked, photo, taken), key=lambda a: -a["fit"]):
-        if certain(a) and not any(a["ground"].intersects(b["ground"]) for b in kept):
+    for a in sorted(fits(contrast, surface, road, looked, photo, taken, signs), key=lambda a: -a["fit"]):
+        if certain(a, least) and not any(a["ground"].intersects(b["ground"]) for b in kept):
             kept.append(a)
     out = []
-    for n, a in enumerate(sorted(kept, key=lambda a: tuple(a["at"]))):
+    for n, a in enumerate(sorted(kept, key=lambda a: tuple(a["at"])), first):
         out.append({"id": f"symbol-{n}", "type": symbols.traced()[a["sign"]]["name"].split(" (")[0], "sign": a["sign"],
                     "centre": np.round(a["at"], 3).tolist(),
                     "direction": np.round(stencils.unit(a["deg"]), 4).tolist(),

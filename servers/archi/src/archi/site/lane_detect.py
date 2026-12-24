@@ -504,10 +504,13 @@ def detect(path: Any, info: dict[str, Any], roads: list[dict[str, Any]], buildin
         return report
     photo = Photo(path, info)
     if mode == "all":  # the lane lines come from the paint's own course (lane_trace); the frame reads the bars
-        from . import lane_trace, parking
+        from . import blue_bays, lane_trace, parking, red_ground
 
         read = lane_trace.read_paint(photo, roads, buildings, land, crossings or [])
-        report["parking"] = parking.read(photo, roads, buildings, mapped or [], land, read["arrows"], read["hatching"])
+        blue = blue_bays.read(photo, read, roads, buildings, mapped or [])
+        report["parking"] = parking.read(photo, roads, buildings, mapped or [], land, read["arrows"], read["hatching"],
+                                         blue)
+        report["coloured"] = blue["coloured"] + red_ground.read(photo, read, roads, buildings)
         traced = parking.clear(read["lines"], report["parking"], mapped, roads)  # the side of a bay is no lane line
         lane_trace.attach(traced, roads)
         report["traced"], report["gaps"] = traced, read["gaps"]  # the gaps are closed after the check (close_gaps)
@@ -515,7 +518,7 @@ def detect(path: Any, info: dict[str, Any], roads: list[dict[str, Any]], buildin
         report["field"] = read["field"]  # the direction field (flow.Field), for lanes.json's summary
         report["traced_crossings"] = read["zebras"] + read["cycle_crossings"]  # stripes and squares (zebras, rows)
         report["look"] = read["look"]  # and what says where the photo shows none (zebras.Look)
-        report["symbols"] = read.get("symbols", [])  # bicycles, wheelchairs, words and painted limits
+        report["symbols"] = read["symbols"] + blue["symbols"]  # bicycles, wheelchairs, words and painted limits
         report["traced_stops"] = read["stop_lines"]
         report["hatching"] = read["hatching"]  # the hatched areas (hatched.find)
         report["classifier"] = read["classifier"]  # what lane_class dropped before the chaining

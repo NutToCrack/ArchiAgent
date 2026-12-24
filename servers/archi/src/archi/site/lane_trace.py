@@ -36,8 +36,8 @@ from shapely.geometry import LineString, Polygon
 from shapely.ops import substring
 
 from . import lane_detect as LD
-from . import (arrows, bars, flow, hatched, lane_class, limits, markings, masks, pictograms, road_surface, rows,
-               symbols, words, zebras)
+from . import (arrows, bars, coloured, flow, hatched, lane_class, limits, markings, masks, pictograms, road_surface,
+               rows, symbols, words, zebras)
 
 MARGIN_M = 0.5  # the carriageway widened by this: the kerb line is the carriageway's own edge
 GROW_MAX_M = 12.0  # and grown into contiguous asphalt up to this far beyond that (a lane the way's width misses, a
@@ -910,13 +910,15 @@ def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
     "field": the direction field (flow.Field) or None; "zebras": zebras.Look.find's; "look": that look, which also
     says where there is none; "cycle_crossings" and "stop_lines": rows.find's, the second with bars.find's;
     "hatching": hatched.find's; "symbols": pictograms.find's, words.find's and limits.find's; "classifier": what
-    lane_class dropped before the chaining}.
+    lane_class dropped before the chaining; "tones": the colours of the ground (coloured.tones); "surface" and "road":
+    paint_mask's}.
     `crossings` is where OpenStreetMap has a crossing: [[e, n], ...]."""
     paint, looked, ground, raw, unseen, contrast, surface, bright, road = \
         paint_mask(photo, roads, buildings, land, with_raw=True)
+    colours = {"tones": coloured.tones(photo, road), "surface": surface, "road": road}
     if not paint.any():
         return {"lines": [], "gaps": [], "arrows": [], "field": None, "zebras": [], "look": None, "cycle_crossings": [],
-                "stop_lines": [], "hatching": [], "classifier": None, "symbols": []}
+                "stop_lines": [], "hatching": [], "classifier": None, "symbols": [], **colours}
     every = _strokes_of(paint, ground, photo, roads)
     strokes, striped = _apart(every)
     # an arrow lies along its lane, whose course the lines and the ways give; then it says which way the lane runs
@@ -977,7 +979,7 @@ def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
     signs = pictograms.find(contrast, surface, road, _beside(looked, MARKS_NEAR_M, photo), photo, shapes + grounds)
     return {"lines": lines, "gaps": gaps, "arrows": found_arrows, "field": field, "zebras": found_zebras, "look": look,
             "cycle_crossings": cycle_crossings, "stop_lines": stops, "hatching": areas, "classifier": read["summary"],
-            "symbols": signs + lettering}
+            "symbols": signs + lettering, **colours}
 
 
 def _apart(strokes: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:

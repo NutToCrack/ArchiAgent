@@ -76,6 +76,7 @@ BUILDING_SINK_M = 0.3  # buildings start a little below the lowest ground under 
 SMOOTHING_M = 0.7
 DECK_CLEARANCE_M = 1.0  # a bridge whose deck nowhere clears the ground by this much is left to the terrain
 PAINT_LIFT_M = 0.02  # road paint lies this far over the ground or the deck, so that the two do not flicker
+PAINT_M2 = 0.01  # and no scrap of it smaller than this is drawn
 DECK_RIM_M = 1.0  # a deck's outline, drawn from the way's width, may be off by this at its sides
 DECK_ALONG_M = 5.0  # paint this long at the very side of a deck runs along it: a line passing beneath leaves less there
 CUT_BLOCK = 16  # grid cells per side of the blocks outlines are split into before triangles are clipped
@@ -130,7 +131,8 @@ LAYERS_3D = {"terrain": (8, None), "roads": (250, None), "tracks": (8, None), "c
              "bridge_railings": (7, None), "piers": (253, None), "pylons": (254, None), "cables": (7, None),
              "superstructure": (252, None), "marking_continuous": (7, 0.13), "marking_dashed": (7, 0.13),
              "marking_stop_line": (7, 0.13), "marking_crossing": (7, 0.13), "marking_symbol": (7, 0.13),
-             "marking_parking": (7, 0.13), "marking_hatching": (7, 0.13), "marking_red": (1, 0.13), "plot": (1, 0.50),
+             "marking_parking": (7, 0.13), "marking_hatching": (7, 0.13), "marking_red": (1, 0.13),
+             "marking_cycleway": (12, 0.13), "marking_disabled": (5, 0.13), "plot": (1, 0.50),
              "parcels": (8, 0.13), "study_area": (8, 0.13),
              "project": (30, None), "assets": (14, None)}
 LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.35), "tracks": (7, 0.35),
@@ -142,7 +144,8 @@ LAYERS_2D = {"plot": (1, 0.50), "buildings": (7, 0.35), "plot_buildings": (7, 0.
              "spot_heights": (7, 0.13), "parcel_numbers": (8, 0.13), "study_area": (8, 0.13),
              "marking_continuous": (7, 0.13), "marking_dashed": (7, 0.13), "marking_stop_line": (7, 0.13),
              "marking_crossing": (7, 0.13), "marking_symbol": (7, 0.13), "marking_parking": (7, 0.13),
-             "marking_hatching": (7, 0.13), "marking_red": (1, 0.13)}
+             "marking_hatching": (7, 0.13), "marking_red": (1, 0.13), "marking_cycleway": (12, 0.13),
+             "marking_disabled": (5, 0.13)}
 DASHED = ("trails", "study_area")
 
 
@@ -348,14 +351,7 @@ class SiteGeometry:
         broad = ndimage.gaussian_filter(site.heights, sigma=CONTOUR_SMOOTHING_M / cell, mode="nearest")
         self.contour_grid = (site.es - self.E0, site.ns - self.N0, broad)
         ny, nx = h.shape
-        idx = np.arange(nx * ny).reshape(ny, nx)
-        a, b, c, d = idx[:-1, :-1], idx[:-1, 1:], idx[1:, 1:], idx[1:, :-1]
-        # each cell is split along the diagonal whose two corners are closer in height, so a slope that runs at an
-        # angle to the grid keeps its contour direction instead of turning into teeth
-        across = np.abs(h[:-1, 1:] - h[1:, :-1]) < np.abs(h[:-1, :-1] - h[1:, 1:]) - 1e-9
-        first = np.where(across[..., None], np.stack([a, b, d], -1), np.stack([a, b, c], -1))
-        second = np.where(across[..., None], np.stack([b, c, d], -1), np.stack([a, c, d], -1))
-        tris = np.vstack([first.reshape(-1, 3), second.reshape(-1, 3)])
+        tris = grid_triangles(h)
         self.bridges, on_ground = self._bridges(site, RegularGridInterpolator((ys, xs), h, bounds_error=False,
                                                                               fill_value=np.nan), xs, ys)
         roads = site.roads + on_ground
@@ -652,14 +648,29 @@ class SiteGeometry:
         return [d for d in self.deck_tops if seen.intersection(d[0].buffer(-DECK_RIM_M)).length >= DECK_RIM_M
                 or seen.intersection(d[0]).length >= DECK_ALONG_M]
 
-    def _lay(self, pts: np.ndarray, decks: list[tuple[Any, Any, set[str]]]) -> np.ndarray:
-        """Points (n, 2) with the height of paint on them: over the ground, and over the decks where one is there."""
-        z = self.ground(np.column_stack([pts[:, 1], pts[:, 0]]))
+    def _lay(self, pts: np.ndarray, decks: list[tuple[Any, Any, set[str]]], z: np.ndarray | None = None
+             ) -> np.ndarray:
+        """Points (n, 2) with the height of paint on them: over the ground (`z`, where it is known), and over the decks
+        where one is there."""
+        z = self.ground(np.column_stack([pts[:, 1], pts[:, 0]])) if z is None else z.copy()
         for outline, top, _ in decks:
             over = shapely.contains_xy(outline.buffer(DECK_RIM_M), pts[:, 0], pts[:, 1])
             if over.any():
                 z[over] = np.fmax(z[over], top(pts[over]))
         return np.column_stack([pts, z + PAINT_LIFT_M])
+
+    def _sheet(self, shape: Any, decks: list[tuple[Any, Any, set[str]]]) -> tuple[np.ndarray, np.ndarray]:
+        """A shape as wide as a road as triangles, (vertices, faces): cut along the terrain's own ones, or it would lie
+        in the ground between its corners."""
+        x0, y0, x1, y1 = shape.bounds
+        cols, rows = (slice(max(0, int(np.searchsorted(axis, lo)) - 2), int(np.searchsorted(axis, hi)) + 2)
+                      for axis, lo, hi in ((self.xs, x0, x1), (self.ys, y0, y1)))
+        xs, ys, h = self.xs[cols], self.ys[rows], self.ground.values[rows, cols]
+        X, Y = np.meshgrid(xs, ys)
+        verts, _, inside = cut_along(np.column_stack([X.ravel(), Y.ravel(), h.ravel()]), grid_triangles(h),
+                                     (len(xs) - 1) * (len(ys) - 1), (xs, ys), shape)
+        verts, faces = _compact(verts, inside)
+        return self._lay(verts[:, :2], decks, verts[:, 2]), faces
 
     def _marking_rings(self, kind: str) -> list[np.ndarray]:
         """The outlines of a layer's paint, those of its holes too: the ground between the stripes of a hatched area,
@@ -672,8 +683,9 @@ class SiteGeometry:
         Each is cut to the area, laid on the ground or on the bridge deck it is painted on, and widened to the width
         that marking really has, so a lane line is 12 cm of paint rather than a hairline. A broken line becomes its
         separate dashes, and what is painted as a shape (arrows, symbols, the blocks of a stop or give-way line, the
-        squares of a cycle crossing, hatched areas) keeps that shape. Each: {"vertices", "faces", "ring": its outline,
-        "holes": theirs}.
+        squares of a cycle crossing, hatched areas) keeps that shape. The ground painted red or blue as a whole follows
+        the terrain, and what is painted on it is cut out of it: two surfaces so close would flicker. Each:
+        {"vertices", "faces", "ring": its outline, "holes": theirs}.
         """
         data = site.lanes or {}
         by_road = {r["id"]: r for r in roads}
@@ -686,15 +698,10 @@ class SiteGeometry:
                 out[kind].append({"vertices": built[0], "faces": built[1], "ring": ring, "holes": []})
 
         def add_shape(kind: str, rings: list[Any], road: str = "") -> None:
-            if not rings or len(rings[0]) < 4:
-                return
-            poly = Polygon(self.local(np.asarray(rings[0], dtype=np.float64)),
-                           [self.local(np.asarray(r, dtype=np.float64)) for r in rings[1:] if len(r) >= 4])
-            if not poly.is_valid:
-                poly = poly.buffer(0)
-            cut, decks = poly.intersection(self.inside), self._painted_on(poly, road)
-            for g in getattr(cut, "geoms", [cut]):
-                if g.geom_type != "Polygon" or g.area < 0.01:
+            poly = self._local_polygon(rings)
+            decks = self._painted_on(poly, road)
+            for g in _polys(poly.intersection(self.inside)):
+                if g.area < PAINT_M2:
                     continue
                 built = road_markings.surface(g)
                 if built is not None:
@@ -769,7 +776,31 @@ class SiteGeometry:
                 add_shape("marking_symbol", rings)
             for rings in s.get("red", []):
                 add_shape("marking_red", rings)
+        painted = [Polygon(m["ring"][:, :2], [h[:, :2] for h in m["holes"]]) for items in out.values() for m in items]
+        painted = [p if p.is_valid else shapely.make_valid(p, method="structure", keep_collapsed=False)
+                   for p in painted]
+        tree = shapely.STRtree(painted)
+        for c in data.get("coloured", []):
+            kind = road_markings.GROUND_KINDS.get(str(c.get("colour")))
+            if kind is None:
+                continue
+            ground = shapely.union_all([self._local_polygon(rings) for rings in c.get("outline", [])])
+            for g in _polys(ground.intersection(self.inside)):
+                decks = self._painted_on(g, "")
+                bare = g.difference(shapely.union_all([painted[k] for k in tree.query(g)]))
+                vertices, faces = self._sheet(bare, decks) if bare.area >= PAINT_M2 else ((), ())
+                if len(faces):
+                    ring, *holes = (self._lay(np.asarray(r.coords)[:, :2], decks) for r in (g.exterior, *g.interiors))
+                    out[kind].append({"vertices": vertices, "faces": faces, "ring": ring, "holes": holes})
         return out
+
+    def _local_polygon(self, rings: list[Any]) -> Any:
+        """[outer, hole, ...] of lanes.json as a polygon in local metres."""
+        if not rings or len(rings[0]) < 4:
+            return Polygon()
+        poly = Polygon(self.local(np.asarray(rings[0], dtype=np.float64)),
+                       [self.local(np.asarray(r, dtype=np.float64)) for r in rings[1:] if len(r) >= 4])
+        return poly if poly.is_valid else poly.buffer(0)
 
     def _plot_shape(self, site: SiteInput) -> Any:
         polys = []
@@ -1107,6 +1138,19 @@ class SiteGeometry:
                 for part in cut(np.asarray(g.coords)):
                     plan["contours_major" if major else "contours"].append((part, level))
         return plan
+
+
+def grid_triangles(h: np.ndarray) -> np.ndarray:
+    """The triangles of a grid of heights: the first of every cell row by row, then the second. Each cell is split along
+    the diagonal whose two corners are closer in height, so a slope that runs at an angle to the grid keeps its contour
+    direction instead of turning into teeth."""
+    ny, nx = h.shape
+    idx = np.arange(nx * ny).reshape(ny, nx)
+    a, b, c, d = idx[:-1, :-1], idx[:-1, 1:], idx[1:, 1:], idx[1:, :-1]
+    across = np.abs(h[:-1, 1:] - h[1:, :-1]) < np.abs(h[:-1, :-1] - h[1:, 1:]) - 1e-9
+    first = np.where(across[..., None], np.stack([a, b, d], -1), np.stack([a, b, c], -1))
+    second = np.where(across[..., None], np.stack([b, c, d], -1), np.stack([a, c, d], -1))
+    return np.vstack([first.reshape(-1, 3), second.reshape(-1, 3)])
 
 
 def _plane_z(tri: np.ndarray, xy: np.ndarray) -> np.ndarray:
@@ -1504,7 +1548,8 @@ OBJ_COLOURS = {"terrain": "0.72 0.74 0.62", "roads": "0.35 0.35 0.37", "tracks":
                "marking_continuous": "0.93 0.93 0.90", "marking_dashed": "0.93 0.93 0.90",
                "marking_stop_line": "0.93 0.93 0.90", "marking_crossing": "0.95 0.95 0.93", "marking_symbol": "0.93 0.93 0.90",
                "marking_parking": "0.93 0.93 0.90", "marking_hatching": "0.93 0.93 0.90",
-               "marking_red": "0.72 0.16 0.14",
+               "marking_red": "0.72 0.16 0.14", "marking_cycleway": "0.66 0.27 0.22",
+               "marking_disabled": "0.15 0.36 0.66",
                "parcels": "0.45 0.45 0.45", "study_area": "0.45 0.45 0.45",
                "project": "0.90 0.55 0.30", "assets": "0.55 0.60 0.52"}
 

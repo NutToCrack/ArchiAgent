@@ -88,6 +88,7 @@ TREE_FILL_ALPHA = 0.22
 # line weights on paper, mm, as on an architect's site plan (plan sytuacyjny)
 LANE_SCALE = 500  # lane lines and zebra crossings are drawn at this scale denominator and below
 LANE_WHITE = (250, 250, 250)
+PAINTED = {"red": (222, 148, 134), "blue": (128, 170, 222)}  # ground painted as a whole, by its colour in lanes.json
 LINE_MM = {"plot": 0.50, "buildings": 0.35, "tracks": 0.35, "kerbs": 0.25, "bridges": 0.25, "sidewalks": 0.18,
            "trees": 0.18, "contours_index": 0.18, "parcels": 0.13, "green_medium": 0.13, "contours": 0.13,
            "trails": 0.13, "lanes": 0.13}
@@ -593,6 +594,8 @@ def _label_mm(scale: int) -> float:
 def plan_page(d: SiteData, sheet: Sheet, style: Style = PLAN
               ) -> tuple[Image.Image, list[tuple[str, Any, str]], dict[str, Any]]:
     st, lw = style, style.line_mm
+    painted = {g["colour"]: PAINTED[g["colour"]] for g in (d.lanes or {}).get("coloured", [])
+               if g.get("colour") in PAINTED and sheet.scale <= LANE_SCALE}
     c = Canvas(sheet, st.ground)
     # land cover that is no greenery (water, sand, cemeteries, pitches) from OpenStreetMap; greenery from both
     # OpenStreetMap and BDOT10k, by level
@@ -635,6 +638,9 @@ def plan_page(d: SiteData, sheet: Sheet, style: Style = PLAN
         c.fill_shape(ways, st.carriageway)
         c.stroke(_outlines(ways), st.kerb, lw["kerbs"])
         if within is None and d.lanes and sheet.scale <= LANE_SCALE:  # thin white lines, where they can be seen
+            for ground in d.lanes.get("coloured", []):
+                for rings in ground["outline"] if ground.get("colour") in painted else []:
+                    c.fill(rings, painted[ground["colour"]])
             lines = [x for x in d.lanes.get("lines", []) if not x.get("shape")]
             c.stroke([x["line"] for x in lines if x.get("type") == "continuous"], LANE_WHITE, lw["lanes"])
             c.stroke([x["line"] for x in lines if x.get("type") != "continuous"], LANE_WHITE, lw["lanes"],
@@ -704,6 +710,7 @@ def plan_page(d: SiteData, sheet: Sheet, style: Style = PLAN
         legend.append(("building", st.building, tr("map.buildings")))
     if not ways.is_empty:
         legend.append(("road", None, tr("map.carriageways")))
+    legend.extend(("fill", fill, tr(f"map.painted_{colour}")) for colour, fill in PAINTED.items() if colour in painted)
     if not walks.is_empty:
         legend.append(("sidewalk", st.sidewalk, tr("map.sidewalks")))
     if decks:

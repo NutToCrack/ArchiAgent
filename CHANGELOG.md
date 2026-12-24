@@ -3,6 +3,31 @@
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
 `servers/archi/pyproject.toml`; to get a new one, run `/archi:update`.
 
+## 0.9.13 (2026-12-24)
+
+Painted ground: the red of cycle lanes and the blue of parking bays for the disabled.
+
+- **Red ground for bicycles** (`site/red_ground.py`) is read from the orthophoto: crossings of cycle ways, cycle
+  lanes, the boxes before a stop line and the red between the stripes of some zebras, on a layer of its own,
+  `MARKING_CYCLEWAY`. Red is measured against the road of the same photo at the same brightness (`site/coloured.py`),
+  so a lane stays red where the shadow of a house falls on it. Cars, roofs, brick paving and hedges are red as well,
+  so a piece counts only with the squares of a crossing (P-11) on it or a zebra beside it, with the shape and the
+  even tone of paint, or near a piece that has them. What a car hides of a band is filled in; bare road between two
+  bands is not. On 36 photos, each of another Polish town, this reads 112 pieces, 2,540 m²; looked at one by one,
+  all of them are paint. Of 110 marked by hand before, it misses two small ones.
+- **Blue bays for the disabled** (`site/blue_bays.py`) are read with their lines, their cross (P-20) and their
+  wheelchairs (P-24), the ground on a layer of its own, `MARKING_DISABLED_PARKING`. A bay has to have a wheelchair or
+  a cross on it, or to stand beside one that has, on the same paint, with a car on it or not. What a car hides (a
+  line, the cross, the wheelchair) is drawn as the bays beside it have it and marked `guessed`. Wheelchairs that
+  hardly stand out from a light blue are found in the photo's red channel. Where a row of bays read by its lines
+  takes in blue ones, it leaves their ground to them. On the same photos this reads 88 bays in 52 rows. Two of them
+  are kept for others, an ambulance and a family; 12 more that can be made out are not read.
+- **Both follow the terrain**, or the deck of a bridge, and the white paint on them is cut out of them, so that
+  nothing flickers: in IFC, DXF, OBJ, glTF and 3dm. The site map fills them at 1:500 and larger scales and names
+  them in its legend.
+- **`lanes.json` has them under `coloured`**, each with its outline and what it is the ground of. As everywhere in
+  that file, a new fetch keeps an entry with `"edited": true`.
+
 ## 0.9.12 (2026-12-23)
 
 Road markings as painted surfaces, and lane lines that stop where the paint stops.
