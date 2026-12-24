@@ -113,6 +113,65 @@ def test_shapes_and_scan_checks():
     assert landmarks.scan_shows(s, box(25, 25, 35, 35), _ground, E0, N0) == pytest.approx(0.0)  # not in the scan
 
 
+def _house(x, y):  # 10 x 8 m, 9 m to a flat roof
+    return np.where((np.abs(x) <= 5) & (np.abs(y) <= 4), GROUND + 9.0, GROUND)
+
+
+def _house_roof(height):
+    ring = [(-5, -4), (5, -4), (5, 4), (-5, 4), (-5, -4)]
+    return [{"ring": [[E0 + x, N0 + y, height] for x, y in ring]}]
+
+
+@pytest.mark.parametrize("dx, dy", [(0.5, 0.0), (1.0, 0.0), (0.7, 0.7), (-1.0, -1.0)])
+def test_a_house_whose_outline_is_off_the_scan_is_no_landmark(dx, dy):
+    s = _surface(_house)
+    outline = box(-5 + dx, -4 + dy, 5 + dx, 4 + dy)
+    assert landmarks.classify(s, outline, GROUND + 9.0, _ground, E0, N0) is None
+
+
+def test_a_house_with_a_fitting_lod2_roof_keeps_it():
+    s = _surface(_house)
+    outline = box(-4, -4, 6, 4)  # 1 m off
+    # even where LoD1 is far too low, a LoD2 roof on the surface model is the better shape
+    assert landmarks.classify(s, outline, GROUND - 2.0, _ground, E0, N0, roofs=_house_roof(GROUND + 9.0)) is None
+    assert landmarks.classify(s, outline, GROUND - 2.0, _ground, E0, N0, roofs=_house_roof(GROUND + 4.0)) is not None
+    info = landmarks.classify(s, outline, GROUND + 9.0, _ground, E0, N0, True, roofs=_house_roof(GROUND + 9.0))
+    lm = landmarks.build(s, outline, "h", _ground, GROUND - 0.3, E0, N0, info, roofs=_house_roof(GROUND + 9.0))
+    assert lm.shape_source == "lod2" and lm.solid is None and lm.height_check_m <= 0.1
+
+
+def test_a_small_house_is_no_landmark_for_the_spread_of_its_heights():
+    s = _surface(_house)
+    outline = box(-2, -4, 8, 4)  # 3 m off: the ground reaches past the edge band
+    assert landmarks.classify(s, outline, GROUND + 9.0, _ground, E0, N0) is None
+
+
+def test_a_large_building_with_a_tower_and_a_courtyard_stays_a_landmark():
+    def abbey(x, y):
+        h = np.where((np.abs(x) <= 20) & (np.abs(y) <= 15), GROUND + 12.0, GROUND)
+        h = np.where((np.abs(x) <= 8) & (np.abs(y) <= 6), GROUND, h)  # the courtyard
+        return np.where((x >= -20) & (x <= -14) & (y >= 9) & (y <= 15), GROUND + 35.0, h)  # a tower at the corner
+
+    s = _surface(abbey)
+    outline = box(-19.5, -15, 20.5, 15)  # half a metre off
+    info = landmarks.classify(s, outline, GROUND + 12.0, _ground, E0, N0)
+    assert info is not None and info["delta_m"] >= 20.0
+    lm = landmarks.build(s, outline, "a", _ground, GROUND - 0.3, E0, N0, info)
+    assert lm.open_m2 > 150
+    mesh = _mesh(lm)
+    assert _top_at(mesh, -17.0, 12.0) == pytest.approx(GROUND + 35.0, abs=0.5)
+    assert _top_at(mesh, 20.2, 0.0) == pytest.approx(GROUND + 12.0, abs=0.5)  # the edge past the scan's wall
+    hits, _, _ = mesh.ray.intersects_location([[0.0, 0.0, 500.0]], [[0, 0, -1]])
+    assert len(hits) == 0
+
+
+def test_a_mesh_of_the_surface_model_has_no_height_check():
+    s = _surface(_dome)
+    outline = box(-20, -20, 20, 20)
+    info = landmarks.classify(s, outline, 105.0, _ground, E0, N0)
+    assert landmarks.build(s, outline, "d", _ground, GROUND - 0.3, E0, N0, info).height_check_m is None
+
+
 # ----------------------------------------------------------------------------- in the export
 
 

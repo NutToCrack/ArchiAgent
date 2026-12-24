@@ -729,7 +729,8 @@ class ExportSiteOut(BaseModel):
     ifc_elements: dict[str, int] | None = None
     landmarks: list[dict] = Field(default_factory=list, description=(
         "Landmarks rebuilt from the surface model: id, reason, shape_source (lod2, surface levels, surface mesh, "
-        "surface shell), height_check_m (95th percentile gap to the surface model), approximate, spires"))
+        "surface shell), height_check_m (95th percentile gap to the surface model; null for a mesh or a shell, "
+        "which is the surface model itself), approximate, spires"))
     buildings_not_in_scan: list[str] = Field(default_factory=list, description=(
         "Guessed buildings the surface model does not show: built after the scan"))
     issues: list[str] = Field(default_factory=list)

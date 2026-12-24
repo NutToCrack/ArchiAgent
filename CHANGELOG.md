@@ -3,6 +3,21 @@
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
 `servers/archi/pyproject.toml`; to get a new one, run `/archi:update`.
 
+## 0.9.14 (2026-12-24)
+
+Fixes houses taken for landmarks and exported as ragged meshes of the surface model.
+
+- **An outline that does not lie exactly on the scan no longer counts the ground as roof.** Within 1 m of the outline,
+  a cell more than 2 m under the roof further in takes that roof's height, so walls no longer run down to the ground
+  and roof edges are no longer taken for spires.
+- **The spread of roof heights now counts only from 300 m².** A tower on a smaller building is still found by its
+  height over the LoD1 top. A tree over a small house can still pass for one: leave it out with
+  `landmarks={"leave_out": [ids]}`.
+- **A building whose LoD2 roof fits the surface model keeps it** and is not a landmark, unless asked for by id.
+- **`height_check_m` is null for a mesh or a shell of the surface model,** which it used to compare with itself (0).
+
+In Wąchock this takes the landmarks from 37 to 5.
+
 ## 0.9.13 (2026-12-24)
 
 Painted ground: the red of cycle lanes and the blue of parking bays for the disabled.

@@ -111,7 +111,7 @@ def write(geo: Any, path: Path, label: str, kinds: list[str], building_kind: Any
         a.LayerIndex, a.Name = index[kind], name
         if textured:
             a.MaterialIndex, a.MaterialSource = photo, rh.ObjectMaterialSource.MaterialFromObject
-        for k, v in (strings or {}).items():
+        for k, v in ((k, v) for k, v in (strings or {}).items() if v is not None):
             a.SetUserString(k, str(v).lower() if isinstance(v, bool) else str(v))
         return a
 

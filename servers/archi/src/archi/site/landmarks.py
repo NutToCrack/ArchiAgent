@@ -1,14 +1,16 @@
 """Landmarks: buildings whose shape GUGiK's LoD1 flattens, rebuilt from the surface model (NMPT).
 
-A building is a landmark when the surface model stands LANDMARK_M above its LoD1 top, or its roof heights spread more
-than SPREAD_M (or when asked for by id). Its shape comes from the surface model's heights inside the outline:
+A building is a landmark when the surface model stands LANDMARK_M above its LoD1 top, or, from SPREAD_MIN_M2 up, its
+roof heights spread more than SPREAD_M (or when asked for by id), unless its LoD2 model fits the surface model: then it keeps that and is no
+landmark. An outline never lies exactly on the scan, so within EDGE_M of it a cell far under the roof further in is the
+ground or the wall, and takes that roof's height. Its shape comes from the surface model's heights inside the outline:
 1. trees and thin parts are taken out (a 3 x 3 median); what stands more than SPIRE_MIN_M above the median in a small
    cluster is a spire, mast or chimney, built as a cone from the roof to its highest cell;
 2. cells near the ground inside a high building are open (a stadium's pitch) and stay void;
 3. stepped roofs (a few flat levels) become stepped blocks with vertical walls; curved roofs (a dome, a stadium's
-   bowl) a height surface meshed from the cells, cut to the outline;
-4. a building whose LoD2 model fits the surface model well keeps it.
-Each landmark reports how far its model's top lies from the surface model (the 95th percentile). A roof over open
+   bowl) a height surface meshed from the cells, cut to the outline.
+A landmark reports how far its top lies from the surface model (the 95th percentile) where that says something: for
+stepped blocks and LoD2 planes, not for a mesh or a shell made of the same cells. A roof over open
 space (a canopy, a stadium roof) is a shell of SHELL_M carried by the outline when the entry asks for it. The scan
 shows only the top: facade detail, undersides and anything built after the scan are not in it.
 
@@ -30,6 +32,7 @@ from ..model import mfx
 
 LANDMARK_M = 10.0  # the surface model stands this much over the LoD1 top
 SPREAD_M = 8.0  # or the roof heights (5th to 95th percentile) differ this much
+SPREAD_MIN_M2 = 300.0  # smaller outlines are houses: a scan a few metres off, or a tree, spreads them that much
 SPIRE_MIN_M = 3.0  # a cluster standing this far over the median-filtered roof is a thin part
 SPIRE_MAX_M2 = 40.0  # clusters larger than this are roof, not spires
 SPIRE_R_M = (0.25, 3.0)
@@ -44,6 +47,8 @@ SHELL_M = 0.5
 LOD2_FIT_M = 1.5  # a LoD2 roof within this (95th percentile) of the surface model fits
 LOD2_COVER = 0.8
 MIN_CELLS = 12
+EDGE_M = 1.0  # how far an outline can be off the scan
+EDGE_DROP_M = 2.0  # a cell that near the outline and this far under the roof further in is not roof
 OPEN_CELLS = 5  # the opening's window, in cells
 MAX_SPIRES = 24  # the most prominent thin parts are built; a stadium roof has hundreds of small masts
 
@@ -64,7 +69,7 @@ class Landmark:
     id: str
     reason: str
     shape_source: str  # lod2 | surface levels | surface mesh
-    height_check_m: float
+    height_check_m: float | None  # None where the shape is the surface model itself
     delta_m: float
     spread_m: float
     approximate: bool
@@ -87,6 +92,22 @@ def _cells(surface: Surface, polygon: Polygon, e0: float, n0: float, pad: int = 
     xx, yy = np.meshgrid(xs, ys)
     return {"xs": xs, "ys": ys, "xx": xx, "yy": yy, "raw": surface.heights[i0:i1, j0:j1].astype(np.float64),
             "inside": shapely.contains_xy(polygon, xx, yy)}
+
+
+def _trim_edges(cells: dict[str, Any], ground: np.ndarray, outline: Polygon) -> tuple[np.ndarray, np.ndarray]:
+    """(heights, core): the cells more than EDGE_M inside the outline are the core. Near the outline, a cell far under
+    the nearest core cell takes its height, and so does every cell outside, so the ground around the building is
+    neither part of its roof nor pulls its edges down. An outline too narrow for a core is all core."""
+    inside = cells["inside"]
+    filled = np.where(np.isfinite(cells["raw"]), cells["raw"], ground)
+    core = inside & shapely.contains_xy(outline.buffer(-EDGE_M), cells["xx"], cells["yy"])
+    if core.sum() < MIN_CELLS:
+        core = inside
+    if not core.any():
+        return filled, core
+    near = filled[tuple(ndimage.distance_transform_edt(~core, return_distances=False, return_indices=True))]
+    keep = core | (inside & (filled >= near - EDGE_DROP_M))
+    return np.where(keep, filled, near), core
 
 
 def _roof_and_spires(raw: np.ndarray, ground: np.ndarray, inside: np.ndarray, xx: np.ndarray, yy: np.ndarray,
@@ -205,15 +226,18 @@ def scan_shows(surface: Surface, outline: Polygon, ground: Callable[[np.ndarray]
 
 
 def classify(surface: Surface, outline: Polygon, top: float, ground: Callable[[np.ndarray], np.ndarray], e0: float,
-             n0: float, forced: bool = False) -> dict[str, Any] | None:
-    """Whether the surface model says this building is a landmark: {"reason", "delta_m", "spread_m"} or None. A
-    building asked for by id is one whatever the surface model says."""
+             n0: float, forced: bool = False, roofs: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    """Whether the surface model says this building is a landmark: {"reason", "delta_m", "spread_m"} or None. One
+    whose LoD2 roofs fit the surface model is none; a building asked for by id is one whatever they say."""
     cells = _cells(surface, outline, e0, n0)
     if cells is None or cells["inside"].sum() < MIN_CELLS:
         return None
     raw, inside = cells["raw"], cells["inside"]
     g = ground(np.column_stack([cells["yy"].ravel(), cells["xx"].ravel()])).reshape(raw.shape)
-    roof, found = _roof_and_spires(raw, g, inside, cells["xx"], cells["yy"], surface.cell)
+    heights, core = _trim_edges(cells, g, outline)
+    roof, found = _roof_and_spires(heights, g, inside, cells["xx"], cells["yy"], surface.cell)
+    if not forced and roofs and lod2_fit(roofs, cells, roof, core, e0, n0)[0]:
+        return None
     vals = roof[inside]
     peaks = [sp["top"] for sp in found]
     delta = float(max([float(np.nanpercentile(raw[inside], 99)), *peaks]) - top)
@@ -223,26 +247,26 @@ def classify(surface: Surface, outline: Polygon, top: float, ground: Callable[[n
     if delta >= LANDMARK_M:
         return {"reason": f"the surface model stands {delta:.1f} m above its LoD1 top", "delta_m": delta,
                 "spread_m": spread}
-    if spread >= SPREAD_M:
+    if spread >= SPREAD_M and outline.area >= SPREAD_MIN_M2:
         return {"reason": f"its roof heights spread {spread:.1f} m", "delta_m": delta, "spread_m": spread}
     return None
 
 
-def lod2_fit(roofs: list[dict[str, Any]], cells: dict[str, Any], roof: np.ndarray, e0: float, n0: float
-             ) -> tuple[bool, float]:
-    """Whether a building's LoD2 roof planes lie on the surface model: (fits, the 95th percentile of the gap)."""
-    inside = cells["inside"]
+def lod2_fit(roofs: list[dict[str, Any]], cells: dict[str, Any], roof: np.ndarray, core: np.ndarray, e0: float,
+             n0: float) -> tuple[bool, float]:
+    """Whether a building's LoD2 roof planes lie on the surface model, away from the outline: (fits, the 95th
+    percentile of the gap)."""
     gaps = np.full(roof.shape, np.nan)
     for r in roofs:
         ring = np.asarray(r["ring"], dtype=np.float64)
         xy = ring[:, :2] - [e0, n0]
-        sel = shapely.contains_xy(Polygon(xy), cells["xx"], cells["yy"]) & inside
+        sel = shapely.contains_xy(Polygon(xy), cells["xx"], cells["yy"]) & core
         if sel.sum() < 2:
             continue
         a, b, c = np.linalg.lstsq(np.column_stack([xy, np.ones(len(xy))]), ring[:, 2], rcond=None)[0]
         gaps[sel] = np.abs(a * cells["xx"][sel] + b * cells["yy"][sel] + c - roof[sel])
     covered = np.isfinite(gaps)
-    if not inside.any() or covered.sum() < LOD2_COVER * inside.sum():
+    if not core.any() or covered.sum() < LOD2_COVER * core.sum():
         return False, float("inf")
     p95 = float(np.percentile(gaps[covered], 95))
     return p95 <= LOD2_FIT_M, p95
@@ -258,7 +282,8 @@ def build(surface: Surface, outline: Polygon, b_id: str, ground: Callable[[np.nd
     c = surface.cell
     raw, inside = cells["raw"], cells["inside"]
     g = ground(np.column_stack([cells["yy"].ravel(), cells["xx"].ravel()])).reshape(raw.shape)
-    roof, spires = _roof_and_spires(raw, g, inside, cells["xx"], cells["yy"], c)
+    heights, core = _trim_edges(cells, g, outline)
+    roof, spires = _roof_and_spires(heights, g, inside, cells["xx"], cells["yy"], c)
     open_mask = inside & (roof - g < OPEN_M) & (roof.max() - g > 4 * OPEN_M)
     open_area = float(open_mask.sum() * c * c)
     if open_area < OPEN_MIN_M2:
@@ -270,10 +295,10 @@ def build(surface: Surface, outline: Polygon, b_id: str, ground: Callable[[np.nd
     source = "surface"
     solid = None
     top_at = roof
-    if roofs:
-        fits, _ = lod2_fit(roofs, cells, roof, e0, n0)
+    if roofs:  # only a building asked for by id gets here with roofs that fit
+        fits, p95 = lod2_fit(roofs, cells, roof, core, e0, n0)
         if fits:
-            return Landmark(b_id, info["reason"], "lod2", 0.0, info["delta_m"], info["spread_m"], False, 0, None)
+            return Landmark(b_id, info["reason"], "lod2", round(p95, 2), info["delta_m"], info["spread_m"], False, 0, None)
     if shell:
         base_cells = np.maximum(roof - SHELL_M, g)
         pieces = []
@@ -318,9 +343,11 @@ def build(surface: Surface, outline: Polygon, b_id: str, ground: Callable[[np.nd
         solid = solid + cone
     if solid.is_empty() or solid.volume() <= 0:
         return None
-    gap = np.abs(top_at - np.where(np.isfinite(raw), raw, roof))
-    for sp in spires:
-        gap[sp["mask"]] = 0.0
-    check = float(np.percentile(gap[solid_mask], 95))
-    return Landmark(b_id, info["reason"], source, round(check, 2), info["delta_m"], info["spread_m"],
+    check = None
+    if source == "surface levels":
+        gap = np.abs(top_at - heights)
+        for sp in spires:
+            gap[sp["mask"]] = 0.0
+        check = round(float(np.percentile(gap[solid_mask], 95)), 2)
+    return Landmark(b_id, info["reason"], source, check, info["delta_m"], info["spread_m"],
                     approximate=bool(shell or open_area), spires=len(spires), solid=solid, open_m2=open_area)

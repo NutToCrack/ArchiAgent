@@ -931,7 +931,7 @@ class SiteGeometry:
         if b["id"] in opts.get("leave_out", ()):
             return None
         forced = b["id"] in opts.get("add", ())
-        info = landmark_shapes.classify(self.surface, outline, float(b["top_h"]), ground, self.E0, self.N0, forced)
+        info = landmark_shapes.classify(self.surface, outline, float(b["top_h"]), ground, self.E0, self.N0, forced, b.get("roofs"))
         if info is None:
             return None
         lm = landmark_shapes.build(self.surface, outline, b["id"], ground, base, self.E0, self.N0, info,
