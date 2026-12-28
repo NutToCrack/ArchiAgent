@@ -59,7 +59,7 @@ class Dxf:
     def __init__(self) -> None:
         self.layers: dict[str, tuple[int, int, str]] = {}  # name -> (colour, lineweight in 1/100 mm, linetype)
         self.linetypes: dict[str, tuple[str, list[float]]] = {}
-        self.body: list[str] = []
+        self.body: list[str] = []  # lines, or runs of lines
         self.handle = FIRST_HANDLE
         self.lo = np.full(3, np.inf)
         self.hi = np.full(3, -np.inf)
@@ -191,15 +191,16 @@ class Dxf:
             h = self._head("POLYLINE", layer)
             self.body += ["100", "AcDbPolyFaceMesh", "66", "1", "10", "0", "20", "0", "30", "0", "70", "64",
                           "71", str(len(pts)), "72", str(len(chunk))]
-            for x, y, z in pts:
-                self._head("VERTEX", layer, h)
-                self.body += ["100", "AcDbVertex", "100", "AcDbPolyFaceMeshVertex", "10", _num(x), "20", _num(y),
-                              "30", _num(z), "70", "192"]
-            signed = np.where(vis, local, -local)
-            for a, b, c in signed:
-                self._head("VERTEX", layer, h)
-                self.body += ["100", "AcDbFaceRecord", "10", "0", "20", "0", "30", "0", "70", "128",
-                              "71", str(a), "72", str(b), "73", str(c)]
+            # one string for all the vertices and faces: a town's meshes have tens of millions of lines
+            owner = f"330\n{h}\n100\nAcDbEntity\n8\n{layer}\n100"
+            at = self.handle
+            self.handle += len(pts) + len(chunk)
+            self.body.append("\n".join(
+                [f"0\nVERTEX\n5\n{k:X}\n{owner}\nAcDbVertex\n100\nAcDbPolyFaceMeshVertex\n10\n{_num(x)}\n20\n{_num(y)}\n30\n{_num(z)}"
+                 "\n70\n192" for k, (x, y, z) in enumerate(pts.tolist(), at)]
+                + [f"0\nVERTEX\n5\n{k:X}\n{owner}\nAcDbFaceRecord\n10\n0\n20\n0\n30\n0\n70\n128"
+                   f"\n71\n{a}\n72\n{b}\n73\n{c}"
+                   for k, (a, b, c) in enumerate(np.where(vis, local, -local).tolist(), at + len(pts))]))
             self._head("SEQEND", layer, h)
             n += 1
             start = end
@@ -290,4 +291,6 @@ class Dxf:
             "350", "D",
             "0", "DICTIONARY", "5", "D", "330", "C", "100", "AcDbDictionary", "281", "1",
             "0", "ENDSEC", "0", "EOF")
-        path.write_text("\n".join(out) + "\n", encoding="ascii", errors="replace")
+        with path.open("w", encoding="ascii", errors="replace") as fh:
+            for k in range(0, len(out), 10_000):  # in pieces: joined, a town's file would be in memory twice
+                fh.write("\n".join(out[k:k + 10_000]) + "\n")

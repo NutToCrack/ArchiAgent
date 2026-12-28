@@ -54,12 +54,13 @@ import shapely
 import shapely.affinity
 from scipy import ndimage
 from scipy.interpolate import RegularGridInterpolator
+from scipy.spatial import ConvexHull, QhullError
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import polylabel, substring
 
 from ..model import mfx
 from ..config import ArchiError, env_limits
-from ..i18n import tr
+from ..i18n import source_name, tr
 from . import bridge_parts as bridge_detail
 from . import landmarks as landmark_shapes
 from . import bridges as bridge_shapes
@@ -956,6 +957,9 @@ class SiteGeometry:
         estimated width from under the ground into the crown."""
         import trimesh
 
+        # one trunk of radius and height 1, stretched for each tree
+        unit = trimesh.creation.cylinder(1.0, 1.0, sections=TRUNK_SEGMENTS)
+        trunk_v, trunk_f = np.asarray(unit.vertices), np.asarray(unit.faces, dtype=np.int64)
         crowns = site.tree_crowns
         if not site.trees or crowns is None:
             return []
@@ -971,21 +975,20 @@ class SiteGeometry:
             if self.clip is not None and not shapely.contains_xy(self.clip, xy[0], xy[1]):
                 continue
             try:
-                hull = trimesh.convex.convex_hull(np.column_stack([self.local(v[:, :2]), v[:, 2]]))
+                crown = _hull(np.column_stack([self.local(v[:, :2]), v[:, 2]]))
             except Exception:  # flat or degenerate scan: no crown to draw
                 continue
             ground = float(self.ground([[xy[1], xy[0]]])[0])
             r = float(t.get("trunk_d", 0.3)) / 2
             top = float(t["crown_base"]) + 0.3 * (float(t["crown_top"]) - float(t["crown_base"]))
-            trunk = trimesh.creation.cylinder(r, top - ground + TRUNK_SINK_M, sections=TRUNK_SEGMENTS)
-            trunk.apply_translation([xy[0], xy[1], (top + ground - TRUNK_SINK_M) / 2])
+            trunk = (trunk_v * [r, r, top - ground + TRUNK_SINK_M]
+                     + [xy[0], xy[1], (top + ground - TRUNK_SINK_M) / 2])
             out.append({"id": t["id"], "height": float(t["height"]), "crown_d": round(2 * float(t["crown_r"]), 2),
                         "trunk_d": float(t.get("trunk_d", 0.3)), "scanned": t.get("scanned", ""),
                         "xy": xy, "ground": ground,
                         "crown_xy": self.local(np.array([[t["crown_e"], t["crown_n"]]]))[0],
                         "crown_r": float(t["crown_r"]),
-                        "crown": (np.asarray(hull.vertices), np.asarray(hull.faces, dtype=np.int64)),
-                        "trunk": (np.asarray(trunk.vertices), np.asarray(trunk.faces, dtype=np.int64))})
+                        "crown": crown, "trunk": (trunk, trunk_f)})
         return out
 
     def _bridges(self, site: SiteInput, ground: RegularGridInterpolator, xs: np.ndarray, ys: np.ndarray
@@ -1279,6 +1282,33 @@ def _merge_meshes(parts: list[tuple[np.ndarray, np.ndarray]]) -> tuple[np.ndarra
     return np.concatenate(verts), np.concatenate(faces)
 
 
+def _hull(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The convex hull of points as (vertices, triangles), facing out. Straight from Qhull, which is several times
+    faster than trimesh's Trimesh for each of a town's trees; trimesh repairs the few that do not come out closed."""
+    try:
+        hull = ConvexHull(points, qhull_options="QbB Pp Qt")
+        used = np.sort(hull.vertices)
+        index = np.zeros(len(points), dtype=np.int64)
+        index[used] = np.arange(len(used))
+        vertices, faces = points[used], index[hull.simplices]
+        tri = vertices[faces]
+        cross = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        inward = np.einsum("ij,ij->i", cross, hull.equations[:, :3]) < 0
+        faces[inward] = faces[inward][:, ::-1]
+        n = len(vertices)
+        a, b = faces.ravel(), faces[:, [1, 2, 0]].ravel()
+        there, back = np.sort(a * n + b), np.sort(b * n + a)
+        # closed and facing one way: each edge once in either direction, and no triangle without an area
+        if (there[1:] != there[:-1]).all() and (there == back).all() and np.linalg.norm(cross, axis=1).min() > 1e-9:
+            return vertices, faces
+    except QhullError:
+        pass
+    import trimesh
+
+    mesh = trimesh.convex.convex_hull(points)
+    return np.asarray(mesh.vertices), np.asarray(mesh.faces, dtype=np.int64)
+
+
 def _tree_mesh(t: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
     (cv, cf), (tv, tf) = t["crown"], t["trunk"]
     return np.vstack([tv, cv]), np.vstack([tf, cf + len(tv)])
@@ -1312,11 +1342,18 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
         projected_crs={"Name": geo.crs, "Description": grids.CRS_NAMES[geo.crs], "VerticalDatum": "PL-KRON86-NH"})
     reps: dict[str, list[Any]] = {}  # layer kind -> the representations on it
     counts: dict[str, int] = {}
+    placed: list[Any] = []  # every element, put into the site in one go at the end
+
+    def mesh(vertices: np.ndarray, faces: np.ndarray) -> Any:
+        """What geometry.add_mesh_representation makes, without its check of every index of every face."""
+        points = f.createIfcCartesianPointList3D(vertices.round(4).tolist())
+        polygons = [f.createIfcIndexedPolygonalFace(face) for face in (faces + 1).tolist()]
+        return f.createIfcShapeRepresentation(body, body.ContextIdentifier, "Tessellation",
+                                              [f.createIfcPolygonalFaceSet(points, None, polygons)])
 
     def place(kind: str, el: Any, rep: Any) -> Any:
         geometry.assign_representation(f, product=el, representation=rep)
-        geometry.edit_object_placement(f, product=el)
-        spatial.assign_container(f, products=[el], relating_structure=site_el)
+        placed.append(el)
         reps.setdefault(kind, []).append(rep)
         counts[kind] = counts.get(kind, 0) + 1
         return el
@@ -1328,9 +1365,7 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
         el = root.create_entity(f, ifc_class=cls, name=name, predefined_type=predefined)
         if object_type:
             el.ObjectType = object_type
-        rep = geometry.add_mesh_representation(f, context=body, vertices=[vertices.round(4).tolist()],
-                                               faces=[faces.tolist()])
-        return place(kind, el, rep)
+        return place(kind, el, mesh(vertices, faces))
 
     def extrusion(kind: str, name: str, outline: list[Polygon], base: float, top: float, object_type: str):
         """A building as solids extruded from its outline: Archicad and Revit cut these cleanly in plans."""
@@ -1364,8 +1399,7 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
         ann = root.create_entity(f, ifc_class="IfcAnnotation", name=name)
         rep = f.createIfcShapeRepresentation(body, "Annotation", rep_type, items)
         ann.Representation = f.createIfcProductDefinitionShape(None, None, [rep])
-        geometry.edit_object_placement(f, product=ann)
-        spatial.assign_container(f, products=[ann], relating_structure=site_el)
+        placed.append(ann)
         reps.setdefault(kind, []).append(rep)
         counts[kind] = counts.get(kind, 0) + 1
         return ann
@@ -1448,6 +1482,11 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
                     *_compact(*_merge_meshes([(m["vertices"], m["faces"]) for m in items])),
                     object_type="RoadMarking")
     annotation("study_area", "Study area", [polyline(geo.study_area)], "Curve3D")
+    # One call for all: assign_container writes the site's whole list of elements anew each time, so a call per
+    # element takes time with the square of their number (hours for the 47,000 of a joined town).
+    spatial.assign_container(f, products=placed, relating_structure=site_el)
+    for el in placed:
+        geometry.edit_object_placement(f, product=el)
     for kind, items in reps.items():
         layer_api.assign_layer(f, items=items, layer=layer_api.add_layer(f, name=layer_name(kind)))
     f.write(str(path))
@@ -1629,7 +1668,7 @@ def write_csv(geo: SiteGeometry, path: Path) -> None:
 
 
 def write_readme(geo: SiteGeometry, path: Path, label: str, files: list[str], sources: dict[str, Any]) -> None:
-    src = "\n".join(tr("cad.source", layer=tr(f"layer.{k}"), source=v.get("source", ""), licence=v.get("licence", ""),
+    src = "\n".join(tr("cad.source", layer=source_name(k), source=v.get("source", ""), licence=v.get("licence", ""),
                       fetched=v.get("fetched", "")) for k, v in sources.items())
     layers = ", ".join(f"{layer_name(k)} {w:.2f}" for k, (_, w) in LAYERS_2D.items() if geo.plan.get(k))
     e, n, h = _number(geo.origin[0]), _number(geo.origin[1]), float(geo.zero_height)

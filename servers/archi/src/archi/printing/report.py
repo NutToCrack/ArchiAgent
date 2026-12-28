@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..i18n import dims, t
+from ..i18n import dims, source_name, t
 
 
 def _table(headers: list[str], rows: list[list[Any]]) -> str:
@@ -72,7 +72,7 @@ def _site_lines(m: dict[str, Any]) -> list[str]:
         "",
     ]
     for layer, src in s["sources"].items():
-        lines.append(t("report.source_line", layer=t(f"layer.{layer}"), source=src["source"], licence=src["licence"],
+        lines.append(t("report.source_line", layer=source_name(layer), source=src["source"], licence=src["licence"],
                        fetched=src["fetched"]))
     return lines
 

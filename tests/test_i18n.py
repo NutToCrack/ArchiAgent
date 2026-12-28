@@ -70,7 +70,7 @@ def test_every_key_the_code_uses_exists():
 
 
 def test_every_source_of_a_site_has_a_name():
-    """An export's README and a print's report list the sources by name, and fail without one. Roads from BDOT10k are
+    """An export's README and a print's report list the sources by name. Roads from BDOT10k are
     kept as "roads"."""
     assert not [k for k in services.SOURCES if k != "roads_bdot10k" and f"layer.{k}" not in CATALOGS["en"]]
 

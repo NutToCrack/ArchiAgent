@@ -112,6 +112,13 @@ def dims(values: list[float] | tuple[float, ...], lang: str | None = None) -> st
     return " x ".join(f"{v:g}".replace(".", decimal) for v in values)
 
 
+def source_name(layer: str, lang: str | None = None) -> str:
+    """What a layer of a site's sources.json is called. A layer without a name is listed under its key: the list of
+    sources comes last in an export, and a missing word must not cost the files already written."""
+    key = f"layer.{layer}"
+    return t(key, lang) if key in catalog(DEFAULT) else layer.replace("_", " ")
+
+
 def precinct(region: str | None, lang: str | None = None) -> str:
     """', precinct 5-03-05' to follow a parcel number, or nothing when the register gives no precinct.
 
