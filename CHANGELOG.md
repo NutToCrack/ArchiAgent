@@ -3,6 +3,15 @@
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
 `servers/archi/pyproject.toml`; to get a new one, run `/archi:update`.
 
+## 0.9.15 (2026-12-29)
+
+Fixes CAD exports of large joined sites running out of time, and exports failing on a source without a name.
+
+- **Large joined exports finish.** A 3 x 3 grid (3,047 buildings, 44,037 trees) ran past the 900 s limit: the IFC's
+  list of elements was rewritten once for every element. It is now written once, and tree crowns, IFC meshes and DXF
+  files are built faster. The same export takes about 290 s of CPU time.
+- **A source without a name no longer stops the export or the print report:** it is listed under its key.
+
 ## 0.9.14 (2026-12-24)
 
 Fixes houses taken for landmarks and exported as ragged meshes of the surface model.
