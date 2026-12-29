@@ -3,6 +3,25 @@
 What each Archi version adds or changes. Newest first. The version is in `.claude-plugin/plugin.json` and
 `servers/archi/pyproject.toml`; to get a new one, run `/archi:update`.
 
+## 0.10.0 (2026-12-29)
+
+Adds Lombardy, in Italy: the surroundings of a place there, as CAD, a map to scale or a printable model.
+
+- **Data.** Buildings with surveyed heights, streets' widths and pavements, green areas, trees and slopes from
+  Regione Lombardia's topographic database; terrain from its 5 m model; parcels from the Agenzia delle Entrate's
+  cadastre; zones of the municipal plans (PGT); the AGEA orthophoto; roads and water from OpenStreetMap.
+- **Carriageways** are drawn as surveyed, with parking areas apart; OpenStreetMap's lines are widened only for
+  roads built since the survey, and for bridge decks.
+- **Asking.** `fetch_site_data` with `region="lombardy"` and an address, or with `point` as latitude and
+  longitude. Files are in EPSG:7791 (or 32632) with Italian national heights.
+- **Lane lines and zebra crossings** are calculated from OpenStreetMap and cut to the surveyed carriageways
+  (`layers: ["lanes"]`). With the orthophoto as well, zebras, cycle crossings and stop lines are traced on it.
+- **Not there.** Lane lines and arrows read from the photo, roof shapes, landmarks, search by parcel number, and `check_compliance`, whose
+  rules are Polish law and which now refuses a site outside Poland.
+- **Licences.** The region's data and the cadastre are CC BY 4.0. The orthophoto is copyright, not open data, and a
+  fetch that takes it says so.
+- **New dependency:** `certifi`, for the certificate of the region's map server.
+
 ## 0.9.15 (2026-12-29)
 
 Fixes CAD exports of large joined sites running out of time, and exports failing on a source without a name.

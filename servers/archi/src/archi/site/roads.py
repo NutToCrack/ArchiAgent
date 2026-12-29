@@ -226,6 +226,29 @@ def carriageways(roads: list[dict[str, Any]], fillet_m: float = FILLET_M, privat
     return shape
 
 
+SURVEYED_REACH_M, SURVEYED_SHARE = 3.0, 0.3
+
+
+def ground_carriageways(roads: list[dict[str, Any]], land: dict[str, Any] | None, private: bool = False) -> Any:
+    """The carriageways on the ground: as surveyed, where the source has their outlines (street_land.json
+    "carriageways", Lombardy), else the roads' lines widened. A road line that lies mostly off everything surveyed
+    is a road built since, and is widened as well."""
+    surveyed = polygons_shape((land or {}).get("carriageways", []))
+    if surveyed.is_empty:
+        return carriageways(roads, private=private)
+    known = _union([surveyed, polygons_shape(land.get("roads", []))]).buffer(SURVEYED_REACH_M, quad_segs=2)
+    area = polygons_shape(land.get("area", []))  # the job's square: a new road may lie past all that was surveyed
+    frame = shapely.box(*(known if area.is_empty else area).bounds)
+    missing = []
+    for r in roads:
+        if r.get("level") != "road" or len(r.get("line", [])) < 2:
+            continue
+        line = LineString(r["line"]).intersection(frame)
+        if line.length > 0 and line.intersection(known).length < SURVEYED_SHARE * line.length:
+            missing.append(r)
+    return _union([surveyed, carriageways(missing, private=private)])
+
+
 def path_lines(roads: list[dict[str, Any]], level: str = "path", bridges: bool = True) -> list[np.ndarray]:
     return [line for line, _ in _lines(roads, level, True, bridges)]
 
@@ -270,8 +293,9 @@ def polygons_shape(polygons: list[list[list[list[float]]]]) -> Any:
 def street_land(parcels: list[dict[str, Any]], bdot_land: dict[str, Any] | None) -> tuple[Any, Any]:
     """The street from facade to facade, and the squares: road parcels of the land register where it gives land
     use, BDOT10k's land under roads where it does not; squares from BDOT10k."""
-    space = street_space(parcels)
     bdot_land = bdot_land or {}
+    # a survey of the carriageways comes with one of the whole street, which the cadastre's road parcels are not
+    space = Polygon() if bdot_land.get("carriageways") else street_space(parcels)
     if space.is_empty:
         space = polygons_shape(bdot_land.get("roads", []))
     return space, polygons_shape(bdot_land.get("squares", []))
@@ -285,11 +309,11 @@ def _beside_streets(roads: list[dict[str, Any]], space: Any) -> Any:
     return space.intersection(town.buffer(SIDEWALK_REACH_M, quad_segs=4)) if not town.is_empty else Polygon()
 
 
-def _cut(shape: Any, roads: list[dict[str, Any]], green: Any, buildings: Any) -> Any:
+def _cut(shape: Any, roads: list[dict[str, Any]], land: dict[str, Any] | None, green: Any, buildings: Any) -> Any:
     """A paved shape less the carriageways, the tracks' beds, green and buildings, without slivers."""
     if shape.is_empty:
         return shape
-    for cut in (carriageways(roads), rail_beds(roads), green, buildings):
+    for cut in (ground_carriageways(roads, land), rail_beds(roads), green, buildings):
         if cut is not None and not cut.is_empty:
             shape = shape.difference(cut)
     # slivers between a kerb and a green strip are no sidewalk
@@ -306,7 +330,7 @@ def sidewalks(roads: list[dict[str, Any]], parcels: list[dict[str, Any]], bdot_l
     """
     space, squares = street_land(parcels, bdot_land)
     shape = _union([_beside_streets(roads, space), squares] + ([walkways(roads)] if paths else []))
-    return _cut(shape, roads, green, buildings)
+    return _cut(shape, roads, bdot_land, green, buildings)
 
 
 def paved_areas(roads: list[dict[str, Any]], parcels: list[dict[str, Any]], bdot_land: dict[str, Any] | None,
@@ -322,7 +346,7 @@ def paved_areas(roads: list[dict[str, Any]], parcels: list[dict[str, Any]], bdot
     walks = sidewalks(roads, parcels, bdot_land, green, buildings)
     space, squares = street_land(parcels, bdot_land)
     near = _beside_streets(roads, space)
-    parking = _cut(polygons_shape((bdot_land or {}).get("parking", [])), roads, green, buildings)
+    parking = _cut(polygons_shape((bdot_land or {}).get("parking", [])), roads, bdot_land, green, buildings)
     street = near.buffer(1.0, quad_segs=2) if not near.is_empty else near
 
     def away(r: dict[str, Any]) -> bool:

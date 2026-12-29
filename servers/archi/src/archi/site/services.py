@@ -20,6 +20,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -27,11 +28,13 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import lru_cache
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+import certifi
 import numpy as np
 import shapely
 from shapely.geometry import LineString, Polygon
@@ -136,13 +139,22 @@ SOURCES = {
 }
 
 
+@lru_cache(maxsize=1)
+def tls_context() -> ssl.SSLContext:
+    """The system's certificates and certifi's: the root Lombardy's map server chains to (Actalis) is missing from
+    some Windows stores until a browser has fetched it."""
+    context = ssl.create_default_context()
+    context.load_verify_locations(certifi.where())
+    return context
+
+
 def _request(url: str, data: dict[str, str] | None = None, timeout: float = 60, retries: int = 2) -> bytes:
     body = urllib.parse.urlencode(data).encode() if data is not None else None
     last: Exception | None = None
     for attempt in range(retries + 1):
         try:
             req = urllib.request.Request(url, data=body, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with urllib.request.urlopen(req, timeout=timeout, context=tls_context()) as r:
                 return r.read()
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             last = exc

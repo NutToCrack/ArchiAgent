@@ -982,6 +982,22 @@ def read_paint(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dic
             "symbols": signs + lettering, **colours}
 
 
+def read_bars(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[str, Any]],
+              land: dict[str, Any] | None = None, crossings: Any = ()) -> dict[str, Any]:
+    """What lies across the road, and nothing else: {"traced_crossings": zebras and the squares of cycle crossings,
+    "traced_stops": stop and give-way lines, "look": where the photo shows no zebra}. For a photo of a country whose
+    lane paint and signs the rest of the reader does not know."""
+    paint, looked, _, _, unseen, _, _, bright, road = paint_mask(photo, roads, buildings, land, with_raw=True)
+    if not paint.any():
+        return {"traced_crossings": [], "traced_stops": [], "look": None}
+    look = zebras.Look(bright, road, unseen, photo, roads, crossings, [])
+    found = look.find()
+    bands = bars.bands(paint, looked, bright, road, found, look.lines, photo)
+    cycle, blocks = rows.find(look, road, found, photo, roads, bands)
+    stops = blocks + bars.find(bands, found + cycle, blocks, lane_class.symbol_shapes([], []), look.lines)
+    return {"traced_crossings": found + cycle, "traced_stops": stops, "look": look}
+
+
 def _apart(strokes: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(the strokes that run along a road, those of them left out that look like stripes (`hatching`))."""
     along = [s for s in strokes if s["along"]]

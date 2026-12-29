@@ -35,8 +35,35 @@ Not verified yet: the site data against Geoportal for a real parcel, real Archic
 (the tests use generated IFC4 models), a real print (the minimum wall and gap values are uncalibrated
 defaults), and a `.mcpb` build for Claude chat.
 
-Poland only for now. Other countries are [deferred, not refused](docs/remodel-plan.md#r2-beyond-poland--deferred):
-a site outside Poland is turned down with a reason rather than served badly.
+Poland, and Lombardy in Italy ([what differs there](#lombardy)). Other places are
+[deferred, not refused](docs/remodel-plan.md#r2-beyond-poland): a site there is turned down with a reason rather
+than served badly.
+
+## Lombardy
+
+The same four tools work for a place anywhere in Lombardy. Give an address with `region: "lombardy"`, a point as
+latitude and longitude, or a box in EPSG:7791.
+
+| Layer | Source |
+|---|---|
+| Buildings, with surveyed heights | Regione Lombardia's topographic database (DBGT); OpenStreetMap for newer ones, heights estimated |
+| Carriageways, pavements, green areas, woods, single trees, slopes | DBGT; tree size is assumed |
+| Road centre lines, water, land cover | OpenStreetMap |
+| Terrain | the region's 5 m elevation model |
+| Parcels | Agenzia delle Entrate cadastre (no search by parcel number, no land use) |
+| Zoning | the region's table of municipal plan (PGT) zones; zone names, no numeric limits |
+| Orthophoto | AGEA 2021, 20 cm |
+
+Files come out in EPSG:7791 with Italian national heights. The database is downloaded once per comune: a town in
+seconds, Milan as 600 MB (1.4 GB unpacked) in a few minutes. Lane lines and zebra crossings (`layers: ["lanes"]`) are calculated from OpenStreetMap; with
+the orthophoto as well, zebras and stop lines are traced on the photo. Not available there: roof shapes,
+landmarks, and the building-regulation checks, which are Polish law.
+
+**Licences** (checked 29 Dec 2026). The region's terrain, database and zoning are
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), as is the cadastre: you may use them commercially if you
+name Regione Lombardia or the Agenzia delle Entrate, link the licence and say the data was reworked. Roads and water
+are © OpenStreetMap contributors (ODbL). **The orthophoto is not open data:** the region lists it as copyright, so do
+not publish it, or a model textured with it, without permission.
 
 ## Site context (prototype)
 
@@ -206,7 +233,7 @@ Known limits:
 - Lanes aren't marked: OpenFreeMap's tiles carry no lane counts, so a carriageway is one surface of its width.
 - In dense areas a few tiles can keep 2–4 mm² of surface just under the minimum wall near a seam, enough
   for `check_printability` to mark them red. The other tiles stay under its 2 mm² limit.
-- Poland only, 20–1500 m per side by default. A bigger area goes in a grid of jobs, each built with the same
+- Poland and Lombardy only, 20–1500 m per side by default. A bigger area goes in a grid of jobs, each built with the same
   `datum_h`, scale, terrain, `contour_interval_m` and base, so the ground and the contour steps meet flush.
   Each job is downloaded and smoothed on its own, though, so the ground along a job's edge can differ from its
   neighbour's by a fraction of a millimetre.

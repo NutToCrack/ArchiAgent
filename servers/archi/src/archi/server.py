@@ -29,7 +29,7 @@ from .jobs import append_log
 INSTRUCTIONS = """\
 An architect's helper: the surroundings of a project, models from what the architect has, and output as CAD,
 maps or a print.
-Sites in Poland (terrain, buildings, parcels and zoning from GUGiK, roads from OpenStreetMap), the main use:
+Sites in Poland (GUGiK data) or Lombardy, Italy (give region="lombardy" with an address), the main use:
 fetch_site_data -> (place_model_on_site, when the architect has a model of their own; the user confirms the
 placement) -> export_site_model for their software (IFC, DXF, OBJ, 3dm and site.glb for Blender, Twinmotion and
 Enscape), or make_site_map for a map to scale (site plan with parcels, zoning pages) as PDF and PNG, or
@@ -507,7 +507,7 @@ class SiteParcel(BaseModel):
 class FetchSiteOut(BaseModel):
     job_id: str
     label: str
-    bbox: list[float] = Field(description="min_e, min_n, max_e, max_n in EPSG:2180")
+    bbox: list[float] = Field(description="min_e, min_n, max_e, max_n in the site's grid: EPSG:2180 in Poland, EPSG:7791 in Lombardy")
     size_m: list[float]
     parcel: SiteParcel | None
     terrain: dict[str, float]
@@ -549,11 +549,14 @@ class BuildSiteOut(BaseModel):
 @mcp.tool(name="fetch_site_data", title="Fetch site data", annotations=ONLINE)
 async def fetch_site_data(
     parcel_id: Annotated[str | None, Field(description="Polish parcel id, e.g. 146510_8.0503.139/1")] = None,
-    address: Annotated[str | None, Field(description="Address in Poland, e.g. 'Warszawa, Mokotowska 50'")] = None,
-    point: Annotated[list[float] | None, Field(min_length=2, max_length=2,
-                                               description="[easting, northing] in EPSG:2180")] = None,
-    bbox: Annotated[list[float] | None, Field(min_length=4, max_length=4,
-                                              description="[min_e, min_n, max_e, max_n] in EPSG:2180")] = None,
+    address: Annotated[str | None, Field(description=(
+        "Address in Poland, e.g. 'Warszawa, Mokotowska 50', or with region=lombardy in Lombardy, e.g. "
+        "'Via Dante 7, Milano'"))] = None,
+    point: Annotated[list[float] | None, Field(min_length=2, max_length=2, description=(
+        "[easting, northing] in EPSG:2180; in Lombardy [latitude, longitude] or [easting, northing] in "
+        "EPSG:7791"))] = None,
+    bbox: Annotated[list[float] | None, Field(min_length=4, max_length=4, description=(
+        "[min_e, min_n, max_e, max_n] in EPSG:2180, in Lombardy in EPSG:7791"))] = None,
     size_m: Annotated[float | None, Field(ge=20, le=config.env_limits().max_side_m, description=(
         "Side of a square area centred on the point, address or parcel (a side, not a radius: '200 m around' "
         "each way is 400). Default: the parcel plus margin_m when the point or address lies in a parcel, "
@@ -573,9 +576,15 @@ async def fetch_site_data(
         "flat (default): every building a flat-topped block (LoD1). lod2: also download GUGiK's LoD2 models "
         "(about 63% of Poland; a county package can be over 100 MB) and give the CAD export the roof shapes of "
         "the buildings that have them; the others, and the print model, keep flat roofs"))] = "flat",
+    region: Annotated[Literal["poland", "lombardy"] | None, Field(description=(
+        "Whose data to use. Told from the coordinates when left out; an address is taken as Polish, so give "
+        "lombardy with an Italian one"))] = None,
     ctx: Context | None = None,
 ) -> Annotated[CallToolResult, FetchSiteOut]:
-    """Downloads a site in Poland into a job's 00-gis folder: terrain heights (GUGiK 1 m elevation model),
+    """Downloads a site in Poland or in Lombardy (Italy) into a job's 00-gis folder. In Lombardy: terrain (5 m),
+    buildings, streets, greenery and trees from the region's topographic database (a download per comune, a city's
+    several hundred MB and a few minutes the first time), parcels from the cadastre (no search by parcel number),
+    the municipal plans' zones and the AGEA photo; no road markings, roof shapes or surface model. In Poland: terrain heights (GUGiK 1 m elevation model),
     buildings with laser-scanned heights (GUGiK LoD1), roads and paths (OpenStreetMap, widths measured in
     BDOT10k) and the street land sidewalks come from (BDOT10k), the plot (ULDK), every parcel around it with its
     land use (GUGiK land register), green areas and water (OpenStreetMap), high, medium and low greenery
@@ -588,7 +597,8 @@ async def fetch_site_data(
     count at 1:200, 1:500 and 1:1000, scale_fit (the largest scale on one tile), and the plans and zone limits
     on the plot."""
     args = {"parcel_id": parcel_id, "address": address, "point": point, "bbox": bbox, "size_m": size_m,
-            "margin_m": margin_m, "layers": layers, "printer_profile_id": printer_profile, "roofs": roofs}
+            "margin_m": margin_m, "layers": layers, "printer_profile_id": printer_profile, "roofs": roofs,
+            "region": region}
     from .site.tools import fetch_site_data as fn
 
     return await _run("fetch_site_data", args, fn, FetchSiteOut, ctx)
@@ -707,7 +717,8 @@ class ExportSiteOut(BaseModel):
     job_id: str
     folder: str
     paths: list[str]
-    origin_2180: list[float] = Field(description="Easting, northing in EPSG:2180 of the point at 0,0 in the files")
+    origin_2180: list[float] = Field(description="Easting, northing in the site's grid (EPSG:2180, in Lombardy "
+                                                 "EPSG:7791) of the point at 0,0 in the files")
     crs: str = Field("EPSG:2180", description="Grid of the files' coordinates")
     origin: list[float] = Field(default_factory=list, description="Easting, northing in crs of the point at 0,0")
     zero_height: float = Field(0.0, description="True height (PL-KRON86-NH) at z = 0 in the files")
@@ -745,9 +756,11 @@ async def export_site_model(
                      "with the orthophoto baked in, for Blender, Twinmotion, Enscape and web viewers. 3dm is a "
                      "Rhino file (layers, closed extrusions for buildings, user strings), written only when "
                      "asked for"))] = None,
-    crs: Annotated[Literal["EPSG:2180", "EPSG:2176", "EPSG:2177", "EPSG:2178", "EPSG:2179"], Field(description=(
-        "Grid of the coordinates written: EPSG:2180 (PUWG 1992), or PUWG 2000 zone 5 to 8 (EPSG:2176 to 2179; "
-        "Warsaw is zone 7, EPSG:2178). Use the grid of the user's own model"))] = "EPSG:2180",
+    crs: Annotated[Literal["EPSG:2180", "EPSG:2176", "EPSG:2177", "EPSG:2178", "EPSG:2179", "EPSG:7791",
+                           "EPSG:32632"] | None, Field(description=(
+        "Grid of the coordinates written. Default: the site's own (EPSG:2180, in Lombardy EPSG:7791). Poland also "
+        "takes PUWG 2000 zone 5 to 8 (EPSG:2176 to 2179; Warsaw is zone 7, EPSG:2178), Lombardy EPSG:32632. Use "
+        "the grid of the user's own model"))] = None,
     origin: Annotated[list[float] | None, Field(min_length=2, max_length=2, description=(
         "[easting, northing] in crs that becomes 0,0 in the files, such as the origin of the user's model. "
         "Default: the area centre, rounded to whole metres"))] = None,

@@ -116,7 +116,12 @@ Rhino and Blender at the right place and height, and the site plan matches Geopo
   joining prepared parts to a site plinth is its own piece of work. `build_site` now says so rather than
   letting the user assume their building is in the print. Worth doing next to R3.
 
-## R2. Beyond Poland · deferred
+## R2. Beyond Poland
+
+**29 Dec 2026: Lombardy built (0.10.0), at the user's request.** It is not the provider seam below: a site has
+its own grid (`geo.use_site`), `site/lombardy.py` writes the job files a Polish fetch writes, and messages have
+`@lombardy` wording. A second Italian region or a third country is when the provider seam pays off. The rest of
+this section is the 18 December decision and design.
 
 **Decided 18 Dec 2026: Poland only for now.** The provider seam, UTM and the global terrain tier are not
 built. The design below is kept because the argument for doing the seam early does not go away — it only

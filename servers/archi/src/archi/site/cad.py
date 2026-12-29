@@ -155,10 +155,11 @@ class OutputFrame:
     the area centre, rounded to whole metres), the true height that becomes z = 0, and an outline in the grid's
     coordinates that everything is cut to (clip; None: the whole area)."""
 
-    def __init__(self, crs: str = "EPSG:2180", origin: list[float] | None = None, zero_height: float = 0.0,
+    def __init__(self, crs: str | None = None, origin: list[float] | None = None, zero_height: float = 0.0,
                  clip: list[list[float]] | None = None):
-        if crs not in grids.CRS:
-            raise ArchiError(f"crs must be one of {', '.join(grids.CRS)}, not '{crs}'.")
+        crs = crs or grids.site_crs()
+        if crs not in grids.output_crs():
+            raise ArchiError(f"crs must be one of {', '.join(grids.output_crs())} for this site, not '{crs}'.")
         if origin is not None:
             if len(origin) != 2 or not all(math.isfinite(float(v)) for v in origin):
                 raise ArchiError("origin must be [easting, northing] in the chosen crs.")
@@ -181,12 +182,17 @@ class OutputFrame:
 
     @property
     def is_default(self) -> bool:
-        return self.crs == "EPSG:2180" and self.origin is None and self.zero_height == 0.0 and self.clip is None
+        return self.crs == grids.site_crs() and self.origin is None and self.zero_height == 0.0 and self.clip is None
 
 
 def _check_in_grid(crs: str, pts: Any, what: str) -> None:
     """Catch coordinates in another grid or with the axes swapped: PUWG 2000 eastings start with the zone."""
     pts = np.asarray(pts, dtype=np.float64)
+    if crs in grids.CRS_LOMBARDY:
+        if not all(grids.in_lombardy(float(e), float(n)) for e, n in pts):
+            raise ArchiError(f"{what} is not in {crs} as [easting, northing]: check the grid and the order of the "
+                             "coordinates.")
+        return
     if crs == "EPSG:2180":
         ok = all(grids.in_poland(float(e), float(n)) for e, n in pts)
     else:
@@ -327,7 +333,7 @@ class SiteGeometry:
         e0, n0, e1, n1 = site.bbox
         self.E0, self.N0 = float(round((e0 + e1) / 2)), float(round((n0 + n1) / 2))
         self.frame = frame or OutputFrame()
-        self.crs, self.origin, self.zero_height = "EPSG:2180", (self.E0, self.N0), 0.0
+        self.crs, self.origin, self.zero_height = grids.site_crs(), (self.E0, self.N0), 0.0
         self.clip_past_area = False  # the clip reaches past the fetched area, so the files stop short of it
         self.clip = self._local_clip(site) if self.frame.clip is not None else None
         if site.outline is not None:  # jobs joined that leave part of the box empty
@@ -373,7 +379,7 @@ class SiteGeometry:
         levels = green_shapes.green_areas(site.greenery, site.cover)
         green = shapely.union_all([g for g in levels.values() if not g.is_empty]) \
             if any(not g.is_empty for g in levels.values()) else Polygon()
-        ways = road_shapes.carriageways(roads) if site.roads else Polygon()
+        ways = road_shapes.ground_carriageways(roads, site.street_land) if site.roads else Polygon()
         paved = road_shapes.paved_areas(roads, site.land_parcels, site.street_land, green, footprints) \
             if site.roads else {k: Polygon() for k in road_shapes.PAVED_KINDS}
         cover = (site.cover or {}).get("areas", [])
@@ -436,7 +442,7 @@ class SiteGeometry:
         """Move every vertex from local EPSG:2180 metres into the frame: its grid, less its origin, with heights
         less its zero height. Spot heights keep their true height as their label."""
         fr = self.frame
-        ex, nx = grids.from_2180_to(fr.crs, self.E0, self.N0)
+        ex, nx = grids.site_to(fr.crs, self.E0, self.N0)
         ox, oy = fr.origin if fr.origin is not None else (float(round(float(ex))), float(round(float(nx))))
         dz = fr.zero_height
 
@@ -444,7 +450,7 @@ class SiteGeometry:
             a = np.asarray(a, dtype=np.float64)
             if not len(a):
                 return a
-            e, n = grids.from_2180_to(fr.crs, a[..., 0] + self.E0, a[..., 1] + self.N0)
+            e, n = grids.site_to(fr.crs, a[..., 0] + self.E0, a[..., 1] + self.N0)
             out = a.copy()
             out[..., 0], out[..., 1] = e - ox, n - oy
             if out.shape[-1] >= 3:
@@ -507,16 +513,16 @@ class SiteGeometry:
 
     def origin_2180(self) -> tuple[float, float]:
         """Easting, northing in EPSG:2180 of the point at 0,0 in the files."""
-        if self.crs == "EPSG:2180":
+        if self.crs == grids.site_crs():
             return self.origin
-        e, n = grids.to_2180_from(self.crs, self.origin[0], self.origin[1])
+        e, n = grids.to_site_from(self.crs, self.origin[0], self.origin[1])
         return round(float(e), 3), round(float(n), 3)
 
     def _local_clip(self, site: SiteInput) -> Any:
         """The frame's clip as a polygon in local EPSG:2180 metres, inside the area."""
         ring = shapely.segmentize(self.frame.clip.exterior, 5.0)  # the grids are turned: keep the edges true
         pts = np.asarray(ring.coords)
-        e, n = grids.to_2180_from(self.frame.crs, pts[:, 0], pts[:, 1])
+        e, n = grids.to_site_from(self.frame.crs, pts[:, 0], pts[:, 1])
         clip = shapely.make_valid(Polygon(np.column_stack([e - self.E0, n - self.N0])))
         e0, n0, e1, n1 = site.bbox
         area = box(e0 - self.E0, n0 - self.N0, e1 - self.E0, n1 - self.N0)
@@ -1097,7 +1103,7 @@ class SiteGeometry:
                 plan["plot_buildings" if b["on_plot"] else "buildings"] += _lines(p)
         footprints = shapely.union_all([p for b in self.buildings for p in b["outline"]]) if self.buildings \
             else Polygon()
-        kerbs = local(road_shapes.carriageways(roads, private=True)) if roads else Polygon()
+        kerbs = local(road_shapes.ground_carriageways(roads, site.street_land, private=True)) if roads else Polygon()
         kerbs = _straight(kerbs)
         plan["kerbs"] = _lines(kerbs.boundary.intersection(inside)) if not kerbs.is_empty else []
         walk = self.shapes["sidewalks"]
@@ -1339,7 +1345,7 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
     georeference.edit_georeferencing(
         f, coordinate_operation={"Eastings": geo.origin[0], "Northings": geo.origin[1],
                                  "OrthogonalHeight": geo.zero_height},
-        projected_crs={"Name": geo.crs, "Description": grids.CRS_NAMES[geo.crs], "VerticalDatum": "PL-KRON86-NH"})
+        projected_crs={"Name": geo.crs, "Description": grids.CRS_NAMES[geo.crs], "VerticalDatum": grids.height_datum()})
     reps: dict[str, list[Any]] = {}  # layer kind -> the representations on it
     counts: dict[str, int] = {}
     placed: list[Any] = []  # every element, put into the site in one go at the end
@@ -1464,7 +1470,9 @@ def write_ifc(geo: SiteGeometry, path: Path, label: str) -> dict[str, int]:
         pset.edit_pset(f, pset=ps, properties={
             "Height": round(t["height"], 2), "CrownDiameter": t["crown_d"], "TrunkDiameter": t["trunk_d"],
             "TrunkEstimated": True, "Scanned": t["scanned"],
-            "Source": "GUGiK 3D tree models (LoD1), CC BY 4.0; crown from laser scanning, trunk width estimated"})
+            "Source": "Regione Lombardia DBGT tree positions; height, crown and trunk assumed"
+            if grids.site_crs() == grids.UTM32 else
+            "GUGiK 3D tree models (LoD1), CC BY 4.0; crown from laser scanning, trunk width estimated"})
     for i, line in enumerate(geo.parcel_lines):
         annotation("plot", f"Plot boundary {i + 1}", [polyline(line)], "Curve3D")
     if geo.land_lines:
@@ -1672,7 +1680,9 @@ def write_readme(geo: SiteGeometry, path: Path, label: str, files: list[str], so
                       fetched=v.get("fetched", "")) for k, v in sources.items())
     layers = ", ".join(f"{layer_name(k)} {w:.2f}" for k, (_, w) in LAYERS_2D.items() if geo.plan.get(k))
     e, n, h = _number(geo.origin[0]), _number(geo.origin[1]), float(geo.zero_height)
-    if geo.crs == "EPSG:2180":
+    if geo.crs in grids.CRS_LOMBARDY:
+        crs_name = grids.CRS_NAMES[geo.crs]
+    elif geo.crs == "EPSG:2180":
         crs_name = tr("cad.crs_1992")
     else:
         zone = grids.CRS_2000[geo.crs]
@@ -1745,7 +1755,7 @@ def export(site: SiteInput, out_dir: Path, label: str, formats: list[str], sourc
     write_readme(geo, out_dir / "README.txt", label, files, sources)
     origin_2180 = list(geo.origin_2180())
     (out_dir / "export.json").write_text(json.dumps({
-        "origin_2180": origin_2180, "units": "m", "up": "z", "height_datum": "PL-KRON86-NH",
+        "origin_2180": origin_2180, "units": "m", "up": "z", "height_datum": grids.height_datum(),
         "terrain_resolution_m": geo.resolution, "files": files, "crs": geo.crs, "origin": list(geo.origin),
         "zero_height": geo.zero_height, "clipped": geo.frame.clip is not None}, indent=2), encoding="utf-8")
     return {

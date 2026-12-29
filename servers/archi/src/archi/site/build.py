@@ -997,7 +997,7 @@ def build_site_solid(site: SiteInput, opts: SiteOptions, deadline: Deadline, max
     strip = 0.75 * opts.min_wall_mm / f.k
 
     def carriageways() -> Any:
-        shape = road_shapes.carriageways(ground_roads)
+        shape = road_shapes.ground_carriageways(ground_roads, site.street_land)
         return shape.buffer(strip, quad_segs=4).buffer(-strip, quad_segs=4) if not shape.is_empty else shape
 
     if opts.roads != "none" and site.roads:

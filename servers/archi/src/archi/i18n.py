@@ -57,6 +57,16 @@ def current() -> str:
     return lang if lang in available() else DEFAULT
 
 
+_region: str | None = None
+
+
+def set_region(region: str | None) -> None:
+    """A region other than Poland has its own wording where a message names a source, a grid or a height system:
+    the key "<message id>@<region>"."""
+    global _region
+    _region = region
+
+
 def status() -> dict[str, Any]:
     lang = requested()
     return {"requested": lang, "files_in": current(), "translated": list(available()),
@@ -97,6 +107,8 @@ def t(key: str, lang: str | None = None, **values: Any) -> str:
     """The message `key` in the current language, filled in. Counted messages take the count as n."""
     lang = lang or current()
     cat = catalog(lang)
+    if _region and f"{key}@{_region}" in catalog(DEFAULT):
+        key = f"{key}@{_region}"
     if key not in cat:
         lang, cat = DEFAULT, catalog(DEFAULT)
     entry = cat[key]

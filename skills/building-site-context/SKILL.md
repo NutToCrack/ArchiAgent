@@ -1,11 +1,11 @@
 ---
 name: building-site-context
-description: Builds a project's surroundings in Poland (terrain, buildings, streets, parcels, zoning) from open data, as CAD, as a map to scale, or as a printable model. Use for plot, site or context models.
+description: Builds a project's surroundings in Poland or Lombardy (terrain, buildings, streets, parcels, zoning) from open data, as CAD, a map to scale or a printable model. Use for plot, site or context models.
 ---
 
 # Building site context
 
-Turn a place in Poland into the surroundings of a project: terrain, buildings, streets, greenery, parcels and
+Turn a place in Poland or Lombardy into the surroundings of a project: terrain, buildings, streets, greenery, parcels and
 zoning, from open data. Most of the time the result is **files the architect models and renders in** (IFC, DXF,
 OBJ, 3dm, glb), or **a map to scale**; a printed model is one more thing the same data can become, not the
 default. Every action is an MCP tool call; this skill only decides the order.
@@ -23,8 +23,30 @@ default. Every action is an MCP tool call; this skill only decides the order.
   działki", "plan sytuacyjny", "co jest w MPZP", "plan ogólny dla działki".
 
 Not for: printing the user's own building from Archicad or Revit (use printing-architectural-models), places
-outside Poland (GUGiK covers Poland only), or legal checks of planning rules: zoning here is for orientation,
+outside Poland and Lombardy (the rest of Italy too), or legal checks of planning rules: zoning here is for orientation,
 and the binding text is the plan resolution.
+
+## Lombardy
+Same tools and steps, other data. The steps below describe Poland; these are the differences.
+- Where: an address with `region="lombardy"` (without it an address is read as Polish), or `point`
+  `[latitude, longitude]`, or a `bbox` in EPSG:7791. There is no search by parcel number. An address comes from
+  OpenStreetMap, whose house numbers are patchy: if the warning says the point lies on a street, or the label
+  is not what was asked for, ask for a point inside the plot.
+- Before the first call say that the location goes to Regione Lombardia's services, the Agenzia delle Entrate's
+  cadastre, and OpenStreetMap (Nominatim, OpenFreeMap).
+- The first fetch in a comune downloads its whole database: seconds for a town, several hundred MB and some
+  minutes for Milan. It is kept for later fetches.
+- Data: terrain from a 5 m model (say so when the user asks for relief or fine levels); buildings with surveyed
+  heights as old as that comune's survey; parcels without land use; single trees with assumed size; the
+  municipal plan's (PGT) zones by name, without numeric limits (the plan sheet's link is in `plot_zones`);
+  `layers=["orthophoto"]` is AGEA's 20 cm photo of 2021.
+- `layers=["lanes"]` gives lane lines calculated from OpenStreetMap, guessed; say so. Add `"orthophoto"` to have
+  zebras and stop lines traced on the photo (minutes; what is traced derives from a copyrighted photo).
+- Not available: lane lines or arrows read from the photo, roof shapes (`lod2`), the surface model and landmarks, and
+  `check_compliance`, whose rules are Polish law.
+- Files are in EPSG:7791 (or 32632) with Italian national heights.
+- Licences: the region's data and the cadastre are CC BY 4.0 (name the owner, link the licence, say the data was
+  reworked). The orthophoto is copyright, not open: say so, and that it is not for publishing without permission.
 
 ## Ask first (skip what the user already said)
 - Where: a parcel id (e.g. `146510_8.0503.139/1`), an address (`Warszawa, Mokotowska 50`), or a point in EPSG:2180.

@@ -40,7 +40,7 @@ from ..render import _font
 from . import bridges as bridge_shapes
 from . import greenery as green_shapes
 from . import roads as road_shapes
-from . import zoning
+from . import geo, zoning
 
 PAPERS = {"A4": (210.0, 297.0), "A3": (297.0, 420.0), "A2": (420.0, 594.0), "A1": (594.0, 841.0),
           "A0": (841.0, 1189.0)}
@@ -52,7 +52,7 @@ TEXT_MM = {"A4": 2.1, "A3": 2.3, "A2": 2.7, "A1": 3.1, "A0": 3.6}
 PREVIEW_PX = 2000
 MAP_DIR = "map"
 PAGES = ("plan", "zoning")
-ZONING_KINDS = ("mpzp", "pog", "pog_draft")
+ZONING_KINDS = ("mpzp", "pog", "pog_draft", "pgt")
 GRID_M = {100: 10, 200: 20, 250: 25, 500: 50, 1000: 100, 2000: 200, 2500: 250, 5000: 500, 10000: 1000}
 CONTOUR_STEPS = (0.25, 0.5, 1.0, 2.0, 2.5, 5.0, 10.0, 20.0, 50.0)
 CONTOUR_BASE = {100: 0.25, 200: 0.25, 250: 0.25, 500: 0.5, 1000: 1.0, 2000: 2.0, 2500: 2.0, 5000: 5.0, 10000: 10.0}
@@ -544,6 +544,7 @@ def load(gis: Path) -> SiteData:
     if not (gis / "site.json").is_file():
         raise ArchiError("This job has no site data. Call fetch_site_data first.")
     t = np.load(gis / "terrain.npz")
+    geo.use_site(read("site.json", {}).get("crs", "EPSG:2180"))
     return SiteData(read("site.json", {}), {k: t[k] for k in ("es", "ns", "heights")}, read("buildings.json", []),
                     read("roads.json", []), read("parcel.json", None), read("parcels.json", []),
                     read("osm.json", {"areas": [], "waterways": []}), read("zoning/zoning.json", None),
@@ -632,9 +633,10 @@ def plan_page(d: SiteData, sheet: Sheet, style: Style = PLAN
     c.fill_shape(walks, st.sidewalk)
 
     def ways_paths_rails(roads: list[dict[str, Any]], within: Any = None) -> tuple[Any, list, list]:
-        ways = road_shapes.carriageways(roads, private=True)
-        if within is not None:  # a deck's ways end square with it
-            ways = ways.intersection(within)
+        if within is None:
+            ways = road_shapes.ground_carriageways(roads, d.street_land, private=True)
+        else:  # a deck's ways end square with it
+            ways = road_shapes.carriageways(roads, private=True).intersection(within)
         c.fill_shape(ways, st.carriageway)
         c.stroke(_outlines(ways), st.kerb, lw["kerbs"])
         if within is None and d.lanes and sheet.scale <= LANE_SCALE:  # thin white lines, where they can be seen
@@ -774,7 +776,17 @@ def zoning_page(d: SiteData, sheet: Sheet, kind: str) -> tuple[Image.Image, list
     legend: list[tuple[str, Any, str]] = []
     notes: list[str] = []
     lang = current()
-    if kind in ("pog", "pog_draft"):
+    if kind == "pgt":  # Lombardy: the zones carry their own names and colours
+        colours = (layer or {}).get("colours", {})
+        for name, share in (layer or {}).get("zones", {}).items():
+            if share >= 0.002 and name in colours:
+                kind_of = "zone_hatch" if name in (layer or {}).get("hatched", []) else "fill"
+                legend.append((kind_of, tuple(colours[name]), name))
+        for z in meta.get("plot", {}).get("pgt", []):
+            notes.append(tr("map.zone_name_line", zone=z["designation"], share=float(z["share_of_plot"]) * 100))
+        notes += meta.get("plot", {}).get("limits", [])
+        notes.append(tr("map.pgt_note"))
+    elif kind in ("pog", "pog_draft"):
         for sym, share in (layer or {}).get("zones", {}).items():
             if share >= 0.002 and sym in zoning.POG_ZONES:
                 colour, name_pl, name_en = zoning.POG_ZONES[sym]
@@ -844,8 +856,9 @@ def _swatch(draw: ImageDraw.ImageDraw, kind: str, colour: Any, box: tuple[float,
         draw.rectangle(box, fill=colour, outline=st.building_line, width=max(1, int(round(lw["buildings"] * mm))))
     elif kind == "sidewalk":
         draw.rectangle(box, fill=colour, outline=st.sidewalk_line, width=max(1, int(round(lw["sidewalks"] * mm))))
-    elif kind == "hatch":
-        draw.rectangle(box, fill=st.medium, outline=colour, width=max(1, int(round(lw["green_medium"] * mm))))
+    elif kind in ("hatch", "zone_hatch"):
+        draw.rectangle(box, fill=st.medium if kind == "hatch" else (255, 255, 255), outline=colour,
+                       width=max(1, int(round(lw["green_medium"] * mm))))
         h, k = y1 - y0, -(y1 - y0)
         while k < x1 - x0:  # lines at 45 degrees, x = x0 + k + t * h, y = y1 - t * h, kept inside the box
             t0, t1 = max(0.0, -k / h), min(1.0, (x1 - x0 - k) / h)

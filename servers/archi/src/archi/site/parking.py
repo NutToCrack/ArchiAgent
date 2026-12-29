@@ -100,7 +100,7 @@ def _outlines(element: dict[str, Any]) -> list[list[Any]]:
     def points(geometry: Any) -> list[list[float]]:
         if not geometry or not all(geometry):
             return []
-        x, y = grids.to_2180(np.array([p["lat"] for p in geometry]), np.array([p["lon"] for p in geometry]))
+        x, y = grids.to_site(np.array([p["lat"] for p in geometry]), np.array([p["lon"] for p in geometry]))
         return np.round(np.column_stack([x, y]), 2).tolist()
 
     if element.get("type") == "way":

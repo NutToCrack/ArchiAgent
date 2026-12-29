@@ -71,14 +71,14 @@ def survey_point(path: Path) -> tuple[Placement | None, str | None]:
     code = crs.strip().upper().replace("URN:OGC:DEF:CRS:", "").replace("EPSG::", "EPSG:")
     if not code.startswith("EPSG:"):
         code = f"EPSG:{code}" if code.isdigit() else code
-    if code not in grids.CRS:
+    if code not in grids.output_crs():
         return None, f"the model's survey point is in {crs or 'an unnamed grid'}, which Archi cannot convert"
     abscissa = mc.XAxisAbscissa if mc.XAxisAbscissa is not None else 1.0
     ordinate = mc.XAxisOrdinate if mc.XAxisOrdinate is not None else 0.0
     east, north = float(mc.Eastings), float(mc.Northings)
-    if code != "EPSG:2180":  # a PUWG 2000 zone: bring it to the grid the site is in
-        e2180, n2180 = grids.to_2180_from(code, east, north)
-        east, north = float(e2180), float(n2180)
+    if code != grids.site_crs():  # a PUWG 2000 zone: bring it to the grid the site is in
+        e_site, n_site = grids.to_site_from(code, east, north)
+        east, north = float(e_site), float(n_site)
     return Placement(easting=east, northing=north,
                      rotation_deg=math.degrees(math.atan2(float(ordinate), float(abscissa))),
                      zero_height=float(mc.OrthogonalHeight or 0.0),

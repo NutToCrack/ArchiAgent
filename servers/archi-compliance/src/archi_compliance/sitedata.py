@@ -120,6 +120,9 @@ def gis_of(job_id: str) -> Path:
 
 def load(gis: Path) -> SiteContext:
     meta, site = _load(gis)
+    if meta.get("crs", "EPSG:2180") != "EPSG:2180":
+        raise ArchiError(f"Job {gis.parent.name} is a site outside Poland. The rules this server checks are Polish "
+                         "law, so it does not check a building there.")
     plot = None
     if site.parcels:
         polys = [p for p in (_polygon(poly) for poly in site.parcels) if p is not None]

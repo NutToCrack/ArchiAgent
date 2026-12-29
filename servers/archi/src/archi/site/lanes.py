@@ -27,6 +27,7 @@ from shapely.geometry import LineString, Point
 
 from ..config import ArchiError, Deadline
 from . import geo as grids
+from . import roads as road_shapes
 
 OVERPASS = ("https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter")
 TAGS = ("highway", "lanes", "lanes:forward", "lanes:backward", "oneway", "width", "placement", "name", "footway",
@@ -36,6 +37,7 @@ MATCH_M = 6.0  # a road of roads.json and the OpenStreetMap way beside it
 MATCH_SHARE = 0.7  # of the road's sample points that must lie this close to the way
 ATTEMPTS = 3
 TURN_RUN_M = 30.0  # how far before the junction a turn lane's own line runs
+EDGE_CLEAR_M = 0.3  # a calculated line this near a surveyed edge is not on the road
 CROSSING_LENGTH_M = 4.0  # along the road
 STRIPE_M, GAP_M = 0.5, 0.5
 LANE_KINDS = ("road",)
@@ -64,7 +66,7 @@ def query(bbox: tuple[float, float, float, float]) -> str:
     """The Overpass query for an EPSG:2180 area: the road ways with their tags and geometry, crossing nodes and
     crossing ways, car parks and parking bays (parking.areas_of). Only the bbox is sent."""
     e0, n0, e1, n1 = bbox
-    lat, lon = grids.from_2180(np.array([e0, e1, e0, e1]), np.array([n0, n0, n1, n1]))
+    lat, lon = grids.from_site(np.array([e0, e1, e0, e1]), np.array([n0, n0, n1, n1]))
     box = f"{lat.min():.6f},{lon.min():.6f},{lat.max():.6f},{lon.max():.6f}"
     return ('[out:json][timeout:60];('
             f'way["highway"]["highway"!~"^(footway|path|steps|cycleway|pedestrian|track|bridleway|corridor|proposed|'
@@ -102,7 +104,7 @@ def fetch(bbox: tuple[float, float, float, float], deadline: Deadline, post: Any
 def _xy(points: list[dict[str, float]]) -> np.ndarray:
     lat = np.array([p["lat"] for p in points])
     lon = np.array([p["lon"] for p in points])
-    e, n = grids.to_2180(lat, lon)
+    e, n = grids.to_site(lat, lon)
     return np.column_stack([e, n])
 
 
@@ -450,6 +452,29 @@ def trim(lines: list[dict[str, Any]], crossings: list[dict[str, Any]], roads: li
             out.append({**x, "id": f"{x['id']}-t{k}", "line": np.round(np.asarray(q.coords), 3).tolist(),
                         "part_of": origin, "from_m": round(base + start, 2)})
     return out
+
+
+def on_surface(lines: list[dict[str, Any]], crossings: list[dict[str, Any]], land: dict[str, Any] | None
+               ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Calculated paint cut to the surveyed carriageways: lines stay clear of their edges, and a crossing keeps the
+    stripes that lie on them. Without a survey, all of it."""
+    surface = road_shapes.polygons_shape((land or {}).get("carriageways", []))
+    if surface.is_empty:
+        return lines, crossings
+    inner = surface.buffer(-EDGE_CLEAR_M, quad_segs=2)
+    kept = []
+    for x in lines:
+        cut = LineString(x["line"]).intersection(inner)
+        parts = [g for g in getattr(cut, "geoms", [cut]) if g.geom_type == "LineString" and g.length >= 2.0]
+        kept += [dict(x, id=x["id"] if k == 0 else f"{x['id']}.{k}", line=np.round(np.asarray(g.coords), 3).tolist())
+                 for k, g in enumerate(parts)]
+    painted = []
+    for c in crossings:
+        stripes = [ring for ring in c["stripes"]
+                   if shapely.Polygon(ring).intersection(surface).area >= 0.7 * shapely.Polygon(ring).area]
+        if stripes:
+            painted.append(dict(c, stripes=stripes))
+    return kept, painted
 
 
 def remembered(old: dict[str, Any] | None

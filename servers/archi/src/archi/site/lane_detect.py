@@ -577,6 +577,27 @@ def _hull(crossing: dict[str, Any]) -> Any:
     return MultiPoint(np.vstack([np.asarray(r, dtype=np.float64)[:, :2] for r in crossing["stripes"]])).convex_hull
 
 
+def crossings_with_traced(report: dict[str, Any], crossings: list[dict[str, Any]]
+                          ) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None]:
+    """The crossings once the traced ones are in: those of `crossings` that a traced one replaces, or that the photo
+    shows as plain ground, are gone. Returns them and the plain-ground ones (None where the photo was not asked)."""
+    calculated = [(c, _hull(c)) for c in crossings]
+    for z in report.get("traced_crossings") or []:
+        hull = _hull(z)
+        if z["kind"] == "cycle":  # the zebra beside it may be hidden and stays, but not on top of its squares
+            calculated = [(c, g) for c, g in calculated if g.intersection(hull).area <= OVER_SHARE * hull.area]
+            continue
+        # it replaces the calculated ones it lies on or beside
+        calculated = [(c, g) for c, g in calculated if g.distance(hull) > BESIDE_M
+                      and np.hypot(c["centre"][0] - z["centre"][0], c["centre"][1] - z["centre"][1]) >= 6.0]
+    look, no_zebra = report.get("look"), None
+    if look is not None:  # one that OpenStreetMap has where the photo shows plain ground was never painted, or is gone
+        bare = {id(c) for c, g in calculated if look.bare(g)}
+        no_zebra = [{"id": c["id"], "centre": c["centre"]} for c, _ in calculated if id(c) in bare]
+        calculated = [(c, g) for c, g in calculated if id(c) not in bare]
+    return [c for c, _ in calculated] + list(report.get("traced_crossings") or []), no_zebra
+
+
 def combine(report: dict[str, Any], roads: list[dict[str, Any]], lines: list[dict[str, Any]],
             crossings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     """The calculated lines and crossings (lanes.build) with what the photo shows. Where the photo was read as a
@@ -710,21 +731,9 @@ def combine(report: dict[str, Any], roads: list[dict[str, Any]], lines: list[dic
         summary["roads"][rid] = {"coverage": seen_road["coverage"], "used": used,
                                  "photo": seen_road["coverage"] >= MIN_COVERAGE}
     out_lines += [c for c in lines if c["id"] not in handled]  # roads the photo did not cover
-    calculated = [(c, _hull(c)) for c in out_cross]
-    for z in report.get("traced_crossings") or []:
-        hull = _hull(z)
-        if z["kind"] == "cycle":  # the zebra beside it may be hidden and stays, but not on top of its squares
-            calculated = [(c, g) for c, g in calculated if g.intersection(hull).area <= OVER_SHARE * hull.area]
-            continue
-        # it replaces the calculated ones it lies on or beside
-        calculated = [(c, g) for c, g in calculated if g.distance(hull) > BESIDE_M
-                      and np.hypot(c["centre"][0] - z["centre"][0], c["centre"][1] - z["centre"][1]) >= 6.0]
-    look = report.get("look")
-    if look is not None:  # one that OpenStreetMap has where the photo shows plain ground was never painted, or is gone
-        bare = {id(c) for c, g in calculated if look.bare(g)}
-        summary["no_zebra"] = [{"id": c["id"], "centre": c["centre"]} for c, _ in calculated if id(c) in bare]
-        calculated = [(c, g) for c, g in calculated if id(c) not in bare]
-    out_cross = [c for c, _ in calculated] + list(report.get("traced_crossings") or [])
+    out_cross, bare = crossings_with_traced(report, out_cross)
+    if bare is not None:
+        summary["no_zebra"] = bare
     out_lines += report.get("traced_stops") or []
     out_lines += [_entry(t, n) for n, t in enumerate(traced or [])]
     return out_lines, out_cross, summary

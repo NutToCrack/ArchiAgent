@@ -1,4 +1,8 @@
-"""Coordinates: the Polish grids EPSG:2180 (PUWG 1992) and EPSG:2176-2179 (PUWG 2000), and plain geometry helpers.
+"""Coordinates: the Polish grids EPSG:2180 (PUWG 1992) and EPSG:2176-2179 (PUWG 2000), the grid of Lombardy
+EPSG:7791 (RDN2008 / UTM zone 32N), and plain geometry helpers.
+
+A site is worked in one grid, its own: EPSG:2180 in Poland, EPSG:7791 in Lombardy. Each tool that reads or writes a
+job calls use_site with the job's grid first; to_site, from_site, site_to and to_site_from then go by it.
 
 EPSG:2180 is a transverse Mercator projection of the GRS80 ellipsoid (central meridian 19°E,
 scale 0.9993, false easting 500 000 m, false northing -5 300 000 m). PUWG 2000 is the same projection in four
@@ -14,6 +18,8 @@ import math
 import re
 
 import numpy as np
+
+from .. import i18n
 
 A_GRS80 = 6378137.0
 F_GRS80 = 1 / 298.257222101
@@ -34,7 +40,12 @@ _delta = (2 * _n - 2 * _n**2 / 3 - 2 * _n**3, 7 * _n**2 / 3 - 8 * _n**3 / 5, 56 
 CRS_2000 = {"EPSG:2176": 5, "EPSG:2177": 6, "EPSG:2178": 7, "EPSG:2179": 8}
 K0_2000 = 0.999923
 CRS = ("EPSG:2180", *CRS_2000)
-CRS_NAMES = {"EPSG:2180": "ETRS89 / Poland CS92 (PUWG 1992)", "EPSG:2176": "ETRS89 / Poland CS2000 zone 5 (15°E)",
+UTM32 = "EPSG:7791"
+# EPSG:32632 is the same grid on WGS 84, within a metre of RDN2008: the region's services answer in it
+CRS_LOMBARDY = (UTM32, "EPSG:32632")
+LON0_UTM32, K0_UTM, E0_UTM = math.radians(9.0), 0.9996, 500000.0
+CRS_NAMES = {UTM32: "RDN2008 / UTM zone 32N", "EPSG:32632": "WGS 84 / UTM zone 32N",
+             "EPSG:2180": "ETRS89 / Poland CS92 (PUWG 1992)", "EPSG:2176": "ETRS89 / Poland CS2000 zone 5 (15°E)",
              "EPSG:2177": "ETRS89 / Poland CS2000 zone 6 (18°E)", "EPSG:2178": "ETRS89 / Poland CS2000 zone 7 (21°E)",
              "EPSG:2179": "ETRS89 / Poland CS2000 zone 8 (24°E)"}
 
@@ -111,6 +122,69 @@ def to_2180_from(crs: str, east: np.ndarray | float, north: np.ndarray | float) 
 
 def in_poland(east: float, north: float) -> bool:
     return 140_000 <= east <= 880_000 and 120_000 <= north <= 790_000
+
+
+def in_lombardy(east: float, north: float) -> bool:
+    """In the box around Lombardy, in EPSG:7791."""
+    return 455_000 <= east <= 710_000 and 4_940_000 <= north <= 5_170_000
+
+
+# ----------------------------------------------------------------------------- the site's grid
+
+_site = "EPSG:2180"
+
+
+def in_utm() -> bool:
+    """Whether the site's grid is Lombardy's."""
+    return site_crs() == UTM32
+
+
+def use_site(crs: str) -> None:
+    """Work in the grid of a job: its site.json's "crs"."""
+    global _site
+    _site = UTM32 if crs in CRS_LOMBARDY else "EPSG:2180"
+    i18n.set_region("lombardy" if _site == UTM32 else None)
+
+
+def site_crs() -> str:
+    return _site
+
+
+def output_crs() -> tuple[str, ...]:
+    """The grids files of the site can be written in."""
+    return CRS_LOMBARDY if _site == UTM32 else CRS
+
+
+def height_datum() -> str:
+    return "Genova 1942 (Italian national heights)" if _site == UTM32 else "PL-KRON86-NH"
+
+
+def to_site(lat: np.ndarray | float, lon: np.ndarray | float) -> tuple[np.ndarray, np.ndarray]:
+    """Latitude/longitude in degrees to easting, northing in the site's grid."""
+    if _site == UTM32:
+        return _tm_forward(lat, lon, LON0_UTM32, K0_UTM, E0_UTM, 0.0)
+    return to_2180(lat, lon)
+
+
+def from_site(east: np.ndarray | float, north: np.ndarray | float) -> tuple[np.ndarray, np.ndarray]:
+    """Easting, northing in the site's grid to latitude, longitude in degrees."""
+    if _site == UTM32:
+        return _tm_inverse(east, north, LON0_UTM32, K0_UTM, E0_UTM, 0.0)
+    return from_2180(east, north)
+
+
+def site_to(crs: str, east: np.ndarray | float, north: np.ndarray | float) -> tuple[np.ndarray, np.ndarray]:
+    """Easting, northing in the site's grid to easting, northing in crs, one of output_crs()."""
+    if _site == UTM32:
+        return np.asarray(east, dtype=np.float64), np.asarray(north, dtype=np.float64)
+    return from_2180_to(crs, east, north)
+
+
+def to_site_from(crs: str, east: np.ndarray | float, north: np.ndarray | float) -> tuple[np.ndarray, np.ndarray]:
+    """Easting, northing in crs, one of output_crs(), to easting, northing in the site's grid."""
+    if _site == UTM32:
+        return np.asarray(east, dtype=np.float64), np.asarray(north, dtype=np.float64)
+    return to_2180_from(crs, east, north)
 
 
 def parse_wkt_polygons(wkt: str) -> list[list[np.ndarray]]:

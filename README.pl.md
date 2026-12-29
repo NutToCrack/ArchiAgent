@@ -36,8 +36,11 @@ Jeszcze niesprawdzone: dane terenowe względem Geoportalu dla prawdziwej działk
 Archicada 30 i Revita 2027 (testy używają wygenerowanych modeli IFC4) oraz prawdziwy wydruk (minimalne grubości
 ścianek i szczelin to nieskalibrowane wartości domyślne).
 
-Na razie tylko Polska. Inne kraje są [odłożone, nie odrzucone](docs/remodel-plan.md#r2-beyond-poland--deferred):
-miejsce poza Polską Archi odrzuca z wyjaśnieniem, zamiast obsłużyć je źle.
+Polska oraz Lombardia we Włoszech: podaj adres i że to Lombardia, albo punkt (szerokość i długość). Teren ma tam
+oczko 5 m, budynki i zieleń pochodzą z regionalnej bazy topograficznej, działki z włoskiego katastru, a strefy z
+planów gminnych (PGT); linie pasów i przejścia są tylko wyliczane z OpenStreetMap; nie ma kształtów dachów ani sprawdzania przepisów. Szczegóły:
+[README.md](README.md#lombardy). Inne miejsca są [odłożone, nie odrzucone](docs/remodel-plan.md#r2-beyond-poland):
+Archi odrzuca je z wyjaśnieniem, zamiast obsłużyć źle.
 
 ## Instalacja w Claude Code
 

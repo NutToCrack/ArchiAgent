@@ -22,7 +22,7 @@ from typing import Any
 import numpy as np
 
 from ..config import ArchiError, Deadline
-from .geo import from_2180, to_2180
+from .geo import from_site, to_site
 
 TILEJSON = "https://tiles.openfreemap.org/planet"
 ZOOM = 14
@@ -164,13 +164,13 @@ def _to_2180(tx: int, ty: int, pts: list[tuple[int, int]], extent: int, z: int =
     n = 2 ** z
     lon = (tx + a[:, 0] / extent) / n * 360.0 - 180.0
     lat = np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * (ty + a[:, 1] / extent) / n))))
-    e, nn = to_2180(lat, lon)
+    e, nn = to_site(lat, lon)
     return np.column_stack([e, nn])
 
 
 def tiles_for(bbox: tuple[float, float, float, float], z: int = ZOOM) -> list[tuple[int, int]]:
     e0, n0, e1, n1 = bbox
-    corners = [from_2180(e, n) for e, n in ((e0, n0), (e0, n1), (e1, n0), (e1, n1))]
+    corners = [from_site(e, n) for e, n in ((e0, n0), (e0, n1), (e1, n0), (e1, n1))]
     xs, ys = zip(*(tile_of(float(lat), float(lon), z) for lat, lon in corners))
     return [(x, y) for x in range(int(min(xs)), int(max(xs)) + 1) for y in range(int(min(ys)), int(max(ys)) + 1)]
 

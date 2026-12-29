@@ -36,6 +36,7 @@ from . import bridge_parts, greenery, osm, services, zoning
 from . import roads as road_shapes
 from .build import (EMPTY_BODY_MM3, MAX_SPAN_MM, SMALL_VOID_MM3, ROAD_MODES, TERRAIN_PRESETS, SiteInput, SiteOptions,
                     build_site_solid, tiles)
+from . import geo, lombardy
 from .geo import in_poland
 
 SITE_SCALES = (200, 500, 1000)  # shown in every fetch result; build_site takes any scale in the range
@@ -68,8 +69,13 @@ def zoning_summary(meta: dict[str, Any] | None) -> dict[str, Any] | None:
         # the drawing is outlines and symbols, so its pixels say nothing about how much of the area the plans
         # cover; only whether they reach it
         "local_plans_drawn": "mpzp" in layers,
-        "general_plan": "adopted" if "pog" in layers else "draft" if "pog_draft" in layers else None,
+        "general_plan": "adopted" if "pog" in layers or "pgt" in layers else "draft" if "pog_draft" in layers else None,
     }
+    if "pgt" in layers:  # Lombardy
+        out["plans"], out["local_plans"] = [p["name"] for p in meta.get("plans", [])][:6], []
+        out["plot_zones" if plot.get("pgt") else "centre_zones"] = plot.get("pgt") or meta.get("centre", {}).get("pgt", [])
+        if plot.get("limits"):
+            out["plot_limits"] = plot["limits"]
     if plot.get("local_plans"):
         out["plot_local_plans"] = plot["local_plans"]
     if plot.get("pog") or plot.get("pog_draft"):
@@ -162,7 +168,7 @@ def _site_fit(width_m: float, height_m: float, bed: list[float]) -> dict[str, An
 def fetch_site_data(parcel_id: str | None = None, address: str | None = None, point: list[float] | None = None,
                     bbox: list[float] | None = None, size_m: float | None = None, margin_m: float = 40.0,
                     layers: list[str] | None = None, printer_profile_id: str | None = None,
-                    roofs: str = "flat") -> ToolOutput:
+                    roofs: str = "flat", region: str | None = None) -> ToolOutput:
     if roofs not in ("flat", "lod2"):
         raise ArchiError("roofs must be 'flat' or 'lod2'.")
     given = [x is not None for x in (parcel_id, address, point, bbox)]
@@ -173,26 +179,52 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
     bad = [x for x in layers if x not in LAYERS + OPTIONAL_LAYERS]
     if bad:
         raise ArchiError(f"Unknown layer(s) {', '.join(bad)}. Use any of: {', '.join(LAYERS + OPTIONAL_LAYERS)}.")
+    region = region or _region_of(parcel_id, point, bbox)
+    if region not in ("poland", "lombardy"):
+        raise ArchiError("region must be 'poland' or 'lombardy'.")
+    italy = region == "lombardy"
+    geo.use_site(geo.UTM32 if italy else "EPSG:2180")
+    if italy and point is not None and abs(point[0]) <= 90:  # latitude, longitude, as maps online give them
+        point = [float(v) for v in geo.to_site(float(point[0]), float(point[1]))]
+    inside = geo.in_lombardy if italy else in_poland
     prof = printer_profile(printer_profile_id)
     dl = Deadline(env_limits().max_seconds, "fetch_site_data")
     warnings: list[str] = []
     parcel = None
     label = ""
+    names: dict[str, str] = {}  # Lombardy: cadastral code -> comune
 
+    if parcel_id and italy:
+        raise ArchiError("The Italian cadastre cannot be searched by parcel number. Give the address, or point "
+                         "[latitude, longitude] inside the parcel.")
     if parcel_id:
         parcel = services.parcel_by_id(parcel_id.strip())
         label = tr("site.label.parcel", number=parcel.number, precinct=precinct(parcel.region),
                    commune=parcel.commune)
     elif address:
-        e, n, label = services.geocode(address)
+        e, n, label = lombardy.geocode(address) if italy else services.geocode(address)
+        if italy:
+            warnings.append(tr("site.it_address", label=label))
         point = [e, n]
     if point is not None:
         e, n = float(point[0]), float(point[1])
-        if not in_poland(e, n):
+        if not inside(e, n):
+            if italy:
+                raise ArchiError(f"Point {e:.0f}, {n:.0f} is outside Lombardy. Give [latitude, longitude], or "
+                                 "[easting, northing] in EPSG:7791.")
             raise ArchiError(f"Point {e:.0f}, {n:.0f} is outside Poland in EPSG:2180 (easting first, then northing).")
+        if italy:
+            comuni = lombardy.comuni_in((e - 1, n - 1, e + 1, n + 1))
+            if not comuni:
+                raise ArchiError(f"Point {e:.0f}, {n:.0f} is outside Lombardy.")
+            names = {c.code: c.name.title() for c in comuni}
         if "parcel" in layers:
             try:
-                parcel = services.parcel_at(e, n)
+                parcel = lombardy.parcel_at(e, n, dl, names) if italy else services.parcel_at(e, n)
+                if italy and road_shapes.is_road_parcel(["dr"] if parcel.number.upper().startswith(
+                        lombardy.ROAD_NUMBERS) else []):
+                    parcel = None  # an address is often placed on the street in front of it, which is no plot
+                    warnings.append(tr("site.it_on_street"))
             except ArchiError as exc:
                 warnings.append(tr("site.no_parcel", error=str(exc)))
         label = label or tr("site.label.point", e=float(e), n=float(n))
@@ -218,7 +250,10 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
         raise ArchiError(f"The area is {w:.0f} x {h:.0f} m. Keep each side between {MIN_SIDE_M:.0f} and "
                          f"{max_side:.0f} m; use size_m or margin_m to change it. For a bigger area, fetch it as "
                          "a grid of jobs and build each with the same datum_h, or raise ARCHI_MAX_SIDE_M.")
-    if not (in_poland(e0, n0) and in_poland(e1, n1)):
+    if not (inside(e0, n0) and inside(e1, n1)):
+        if italy:
+            raise ArchiError("The area is outside Lombardy, the only part of Italy Archi has data for. bbox is in "
+                             "EPSG:7791.")
         raise ArchiError("The area is outside Poland. Site data comes from GUGiK, which covers Poland only.")
     area = (round(e0, 2), round(n0, 2), round(e1, 2), round(n1, 2))
 
@@ -229,6 +264,21 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
     gis = jobs_dir() / job_id / GIS_DIR
     gis.mkdir(parents=True, exist_ok=True)
     cache = jobs_dir() / "_cache"
+    if italy:
+        src_file = gis / "sources.json"
+        sources = json.loads(src_file.read_text(encoding="utf-8")) if src_file.is_file() else {}
+        now = services.stamp()
+        if roofs == "lod2":
+            warnings.append(tr("site.no_lod2"))
+        names.update({c.code: c.name.title() for c in lombardy.comuni_in(area)})
+        got = lombardy.gather(area, layers, gis, cache, dl, warnings, sources, now, parcel, names)
+        src_file.write_text(json.dumps(sources, indent=2, ensure_ascii=False), encoding="utf-8")
+        if "lanes" in layers:  # calculated only: the reader of paint knows Polish markings
+            _fetch_lanes(area, got["roads"], got["buildings"], gis, dl, sources, warnings, now, paint=False)
+            warnings.append(tr("site.it_lanes_calculated"))
+            lombardy.painted_across(gis, got["roads"], got["buildings"], dl, warnings, sources, now)
+            (gis / "sources.json").write_text(json.dumps(sources, indent=2, ensure_ascii=False), encoding="utf-8")
+        return _fetched(job_id, label, area, layers, now, warnings, sources, gis, prof, got)
     pkgs = services.building_packages(area) if COUNTY_LAYERS & set(layers) else []
     counties = [p["teryt"] for p in pkgs]
     src_file = gis / "sources.json"
@@ -418,9 +468,41 @@ def fetch_site_data(parcel_id: str | None = None, address: str | None = None, po
             warnings.append(tr("site.zoning_failed", error=str(exc)))
     src_file.write_text(json.dumps(sources, indent=2, ensure_ascii=False), encoding="utf-8")
 
+    got = {"grid": grid, "resolution": resolution, "buildings": buildings, "roads": roads, "land": land,
+           "trees": tree_list, "green": green, "zoning": zoning_meta, "parcel": parcel_data}
+    return _fetched(job_id, label, area, layers, now, warnings, sources, gis, prof, got)
+
+
+def _region_of(parcel_id: str | None, point: list[float] | None, bbox: list[float] | None) -> str:
+    """Which country's data the arguments ask for, when region does not say. Northings tell the grids apart:
+    EPSG:2180's stay under a million, Lombardy's are about five million. An address is taken as Polish."""
+    if parcel_id and lombardy.address_of_parcel(parcel_id):
+        return "lombardy"
+    if point is not None and (float(point[1]) > 4_000_000 or (44.0 < float(point[0]) < 47.0
+                                                              and 8.0 < float(point[1]) < 12.0)):
+        return "lombardy"
+    if bbox is not None and float(bbox[1]) > 4_000_000:
+        return "lombardy"
+    return "poland"
+
+
+def _fetched(job_id: str, label: str, area: tuple[float, float, float, float], layers: list[str], now: str,
+             warnings: list[str], sources: dict[str, Any], gis: Path, prof: dict[str, Any], got: dict[str, Any]
+             ) -> ToolOutput:
+    """site.json, and what fetch_site_data answers, from what a fetch saved."""
+    grid, resolution, buildings, roads = got["grid"], got["resolution"], got["buildings"], got["roads"]
+    land, tree_list, green = got["land"], got["trees"], got["green"]
+    zoning_meta, parcel_data = got["zoning"], got["parcel"]
+    e0, n0, e1, n1 = area
+    w, h = e1 - e0, n1 - n0
+
+    def keep(name: str, default: Any) -> Any:
+        path = gis / name
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else default
+
     old_site = keep("site.json", {})
     fetched_layers = [x for x in LAYERS + OPTIONAL_LAYERS if x in layers or x in old_site.get("layers", [])]
-    site = {"job_id": job_id, "label": label, "crs": "EPSG:2180", "height_datum": "PL-KRON86-NH",
+    site = {"job_id": job_id, "label": label, "crs": geo.site_crs(), "height_datum": geo.height_datum(),
             "bbox": list(area), "size_m": [round(w, 1), round(h, 1)], "fetched": now, "layers": fetched_layers,
             "warnings": warnings}
     (gis / "site.json").write_text(json.dumps(site, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -482,7 +564,7 @@ LANES_FILE = "lanes.json"
 
 def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, Any]],
                  buildings: list[dict[str, Any]], gis: Path, dl: Deadline, sources: dict[str, Any],
-                 warnings: list[str], now: str) -> None:
+                 warnings: list[str], now: str, paint: bool = True) -> None:
     """Lane lines, zebra crossings, hatched areas, parking bays and the ground painted red for bicycles or blue for the
     disabled, from OpenStreetMap's tags and the orthophoto, into 00-gis/lanes.json, keeping the entries a person edited.
     Where Overpass does not answer, what the last fetch had from it does as well, and a photo fine enough to show the
@@ -494,7 +576,7 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
     path = gis / LANES_FILE
     old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     info = None
-    if (gis / ORTHOPHOTO_FILE).is_file() and (gis / ORTHOPHOTO_INFO).is_file():
+    if paint and (gis / ORTHOPHOTO_FILE).is_file() and (gis / ORTHOPHOTO_INFO).is_file():
         info = json.loads((gis / ORTHOPHOTO_INFO).read_text(encoding="utf-8"))
     dated: str | None = now  # when OpenStreetMap's tags were read
     try:
@@ -546,6 +628,10 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
             if "checked" in seen:
                 _tell_checked(seen["checked"], sources, warnings, now)
     lines = lanes.trim(lines, crossings, roads)  # no paint in the junction box, across a zebra, past a stop line
+    if geo.in_utm():  # OpenStreetMap's lines do not run exactly along the surveyed carriageways
+        land_file = gis / "street_land.json"
+        lines, crossings = lanes.on_surface(
+            lines, crossings, json.loads(land_file.read_text(encoding="utf-8")) if land_file.is_file() else None)
     lines, crossings = lanes.merge(old, lines, crossings)
     parked = parking.merge(old, parking.from_map(mapped, box(*area)) if parked is None else parked)
     areas, coloured = hatched.merge(old, areas), hatched.merge(old, coloured, "coloured")
@@ -689,6 +775,7 @@ def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
         return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else default
 
     site = json.loads((gis / "site.json").read_text(encoding="utf-8"))
+    geo.use_site(site.get("crs", "EPSG:2180"))
     t = np.load(gis / "terrain.npz")
     parcel = json.loads((gis / "parcel.json").read_text(encoding="utf-8"))
     crowns = None
@@ -977,7 +1064,7 @@ def place_model_on_site(job_id: str, path: str | None = None, at: list[float] | 
 
     if at is not None:
         if len(at) != 2:
-            raise ArchiError("at takes [easting, northing] in EPSG:2180.")
+            raise ArchiError(f"at takes [easting, northing] in {geo.site_crs()}.")
         target, source, anchor = (float(at[0]), float(at[1])), "given", "footprint_centre"
     elif own is not None:
         target, source, anchor = (own.easting, own.northing), "survey_point", "model_origin"
@@ -1093,7 +1180,7 @@ def place_assets(job_id: str, asset: str, at: list[list[float]], category: str |
     entry = library.get(asset, category)
     points = [[float(p[0]), float(p[1])] for p in at if len(p) == 2]
     if not points:
-        raise ArchiError("at takes a list of [easting, northing] points in EPSG:2180.")
+        raise ArchiError(f"at takes a list of [easting, northing] points in {geo.site_crs()}.")
     turns = rotation if isinstance(rotation, list) else [float(rotation or 0.0)] * len(points)
     if len(turns) != len(points):
         raise ArchiError(f"rotation as a list needs one angle per point: {len(points)} points, {len(turns)} angles.")
@@ -1147,6 +1234,8 @@ def _joined(job_ids: list[str]) -> tuple[str, str, SiteInput, dict[str, Any], li
     for jid in job_ids:
         gis = _gis(jid)
         meta, site = _load(gis)
+        if metas and meta.get("crs") != metas[0].get("crs"):
+            raise ArchiError("Sites in Poland and in Lombardy are in different grids and cannot be joined.")
         metas.append(meta)
         sites.append(site)
         sources.append(json.loads((gis / "sources.json").read_text(encoding="utf-8")))
@@ -1195,7 +1284,7 @@ def _orthophoto(job_id: str, joined: bool) -> dict[str, Any]:
     return {**info, "path": gis / ORTHOPHOTO_FILE}
 
 
-def export_site_model(job_id: str | None = None, formats: list[str] | None = None, crs: str = "EPSG:2180",
+def export_site_model(job_id: str | None = None, formats: list[str] | None = None, crs: str | None = None,
                       origin: list[float] | None = None, zero_height: float = 0.0,
                       clip: list[list[float]] | None = None, job_ids: list[str] | None = None,
                       texture: bool = False, landmarks: dict[str, list[str]] | None = None) -> ToolOutput:
@@ -1206,13 +1295,19 @@ def export_site_model(job_id: str | None = None, formats: list[str] | None = Non
     if unknown:
         raise ArchiError(f"landmarks takes add, leave_out and shell (lists of GUGiK building ids), not {', '.join(sorted(unknown))}.")
 
-    frame = cad.OutputFrame(crs, origin, zero_height, clip)  # checked before anything is loaded
     parts = list(dict.fromkeys(job_ids or []))
     if job_id and not parts and (jobs_dir() / job_id / PARTS_FILE).is_file():  # a joined job: join it again
         job_dir(job_id)
         parts = json.loads((jobs_dir() / job_id / PARTS_FILE).read_text(encoding="utf-8"))["parts"]
     if job_id and parts and job_id not in parts and not (jobs_dir() / job_id / PARTS_FILE).is_file():
         parts.insert(0, job_id)
+    # the frame is checked against the site's grid before anything is loaded
+    first = (parts[0] if parts else job_id)
+    if first:
+        site_file = _gis(first) / "site.json"
+        if site_file.is_file():
+            geo.use_site(json.loads(site_file.read_text(encoding="utf-8")).get("crs", "EPSG:2180"))
+    frame = cad.OutputFrame(crs, origin, zero_height, clip)
     if len(parts) == 1:
         job_id, parts = parts[0], []
     if not job_id and not parts:
