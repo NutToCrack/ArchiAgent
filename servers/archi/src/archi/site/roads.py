@@ -227,15 +227,23 @@ def carriageways(roads: list[dict[str, Any]], fillet_m: float = FILLET_M, privat
 
 
 SURVEYED_REACH_M, SURVEYED_SHARE = 3.0, 0.3
+MEASURED_REACH_M, MEASURED_SHARE = 1.0, 0.6  # a road line this much inside what was measured is drawn as measured
 
 
 def ground_carriageways(roads: list[dict[str, Any]], land: dict[str, Any] | None, private: bool = False) -> Any:
     """The carriageways on the ground: as surveyed, where the source has their outlines (street_land.json
-    "carriageways", Lombardy), else the roads' lines widened. A road line that lies mostly off everything surveyed
-    is a road built since, and is widened as well."""
+    "carriageways", Lombardy); else as measured on the orthophoto ("measured", road_edges), with the roads that were
+    not measured widened; else the roads' lines widened. A road line that lies mostly off everything surveyed is a
+    road built since, and is widened as well."""
     surveyed = polygons_shape((land or {}).get("carriageways", []))
     if surveyed.is_empty:
-        return carriageways(roads, private=private)
+        measured = polygons_shape((land or {}).get("measured", []))
+        if measured.is_empty:
+            return carriageways(roads, private=private)
+        near = measured.buffer(MEASURED_REACH_M, quad_segs=2)
+        rest = [r for r in roads if r.get("level") == "road" and len(r.get("line", [])) >= 2
+                and LineString(r["line"]).intersection(near).length < MEASURED_SHARE * LineString(r["line"]).length]
+        return _union([measured, carriageways(rest, private=private)])
     known = _union([surveyed, polygons_shape(land.get("roads", []))]).buffer(SURVEYED_REACH_M, quad_segs=2)
     area = polygons_shape(land.get("area", []))  # the job's square: a new road may lie past all that was surveyed
     frame = shapely.box(*(known if area.is_empty else area).bounds)

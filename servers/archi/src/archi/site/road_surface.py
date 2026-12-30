@@ -43,6 +43,7 @@ TRAIN_MAX = 30000  # samples per class the vote is cast against
 TRAIN_MIN = 300  # under this many of either class the photo cannot teach, and the brightness rule grows the seed
 ASPHALT_P = 0.5  # a cell is asphalt at this share of the vote,
 SURE_P = 0.8  # and surely asphalt at this one
+GREEN_ROAD_M = 20.0  # a greenery area with this much carriageway line inside it was drawn over the street
 UNSEEN_SHARE = 0.5  # a cell this much unseen (cars, trees, deep shade) casts no vote and is passed through
 PAINT_SHARE = 0.4  # a cell this much paint (or car) is not a positive, though it may well be on the road
 GROW_MAX_M = 12.0  # how far the carriageway may reach beyond the seed
@@ -104,6 +105,17 @@ def _polygons(rings_list: list[Any] | None) -> list[Any]:
             if p.is_valid and not p.is_empty:
                 out.append(p)
     return out
+
+
+def greenery_of(land: dict[str, Any], roads: list[dict[str, Any]]) -> list[Any]:
+    """The greenery areas that are ground no car drives on. BDOT10k sometimes draws one area of low greenery over a
+    whole junction, streets and all: one with a carriageway's line running GREEN_ROAD_M or more inside it says
+    nothing about where the asphalt ends."""
+    ways = [LineString(r["line"]) for r in roads
+            if r.get("level") == "road" and len(r.get("line", [])) >= 2 and r.get("brunnel", "") != "tunnel"
+            and r.get("service", "") != "parking_aisle"]
+    areas = _polygons([p for k in ("high", "medium", "low") for p in (land.get(k) or [])])
+    return [a for a in areas if sum(w.intersection(a).length for w in ways if w.intersects(a)) < GREEN_ROAD_M]
 
 
 def features(photo: LD.Photo, cell: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -178,7 +190,7 @@ def surface(photo: LD.Photo, roads: list[dict[str, Any]], buildings: list[dict[s
     pos = (core >= 0.9) & (unseen <= 0.2) & (paint <= PAINT_SHARE)
     footprints = [Polygon(b["footprint"]).buffer(FOOTPRINT_M) for b in buildings if len(b.get("footprint", [])) >= 3]
     land = land or {}
-    greenery = _polygons([p for k in ("high", "medium", "low") for p in (land.get(k) or [])])
+    greenery = greenery_of(land, roads)
     squares = _polygons(land.get("squares"))
     paths = _strips(roads, "path", lambda w: PATH_HALF_M)
     rails = _strips(roads, "rail", lambda w: max(1.5, w / 2))

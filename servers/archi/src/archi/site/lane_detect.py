@@ -83,15 +83,28 @@ def _frame(line: np.ndarray) -> dict[str, np.ndarray]:
 
 
 def _mask(shapes: list[Any], box: tuple[int, int, int, int], to_px: Any) -> np.ndarray:
-    """Polygons drawn into a boolean mask of a crop (x0, y0, x1, y1) of the image."""
+    """Polygons drawn into a boolean mask of a crop (x0, y0, x1, y1) of the image, their holes left out."""
     x0, y0, x1, y1 = box
     img = Image.new("1", (x1 - x0, y1 - y0), 0)
     d = ImageDraw.Draw(img)
+    at = lambda ring: [(px - x0, py - y0) for px, py in to_px(np.asarray(ring.coords))]
+    holed = []
     for g in shapes:
         for p in getattr(g, "geoms", [g]):
             if p.geom_type == "Polygon" and not p.is_empty:
-                d.polygon([(px - x0, py - y0) for px, py in to_px(np.asarray(p.exterior.coords))], fill=1)
-    return np.asarray(img, dtype=bool)
+                if p.interiors:
+                    holed.append(p)
+                else:
+                    d.polygon(at(p.exterior), fill=1)
+    mask = np.array(img, dtype=bool)
+    for p in holed:  # each by itself: its hole must not wipe out what another shape covers
+        own = Image.new("1", img.size, 0)
+        d = ImageDraw.Draw(own)
+        d.polygon(at(p.exterior), fill=1)
+        for ring in p.interiors:
+            d.polygon(at(ring), fill=0)
+        mask |= np.asarray(own, dtype=bool)
+    return mask
 
 
 def _runs(flags: np.ndarray) -> list[tuple[int, int]]:

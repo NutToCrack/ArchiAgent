@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import time
@@ -38,6 +39,8 @@ from .build import (EMPTY_BODY_MM3, MAX_SPAN_MM, SMALL_VOID_MM3, ROAD_MODES, TER
                     build_site_solid, tiles)
 from . import geo, lombardy
 from .geo import in_poland
+
+log = logging.getLogger(__name__)
 
 SITE_SCALES = (200, 500, 1000)  # shown in every fetch result; build_site takes any scale in the range
 MIN_SITE_SCALE, MAX_SITE_SCALE = 100, 5000
@@ -627,6 +630,8 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
                 warnings.append(tr("site.lane_photo_year", year=seen["year"] or "?"))
             if "checked" in seen:
                 _tell_checked(seen["checked"], sources, warnings, now)
+    if not geo.in_utm():  # Lombardy has its carriageways surveyed
+        _measure_edges(gis, info if seen and seen["mode"] == "all" else None, roads, buildings, lines, seen)
     lines = lanes.trim(lines, crossings, roads)  # no paint in the junction box, across a zebra, past a stop line
     if geo.in_utm():  # OpenStreetMap's lines do not run exactly along the surveyed carriageways
         land_file = gis / "street_land.json"
@@ -669,6 +674,32 @@ def _fetch_lanes(area: tuple[float, float, float, float], roads: list[dict[str, 
                             "crossings": len(crossings), "parking_bays": sum(p.get("bays", 0) for p in parked)}
     if not ways and dated == now:
         warnings.append(tr("site.no_lane_tags"))
+
+
+def _measure_edges(gis: Path, info: dict[str, Any] | None, roads: list[dict[str, Any]],
+                   buildings: list[dict[str, Any]], lines: list[dict[str, Any]], seen: dict[str, Any] | None) -> None:
+    """The carriageways' edges as the orthophoto shows them, into street_land.json "measured"; without a photo fine
+    enough (info None) what an earlier fetch measured is taken out."""
+    from . import lane_detect, road_edges
+
+    path = gis / "street_land.json"
+    street = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    had = street.pop("measured", None)
+    found: list[dict[str, Any]] = []
+    if info is not None:
+        land = dict(street)
+        if (gis / "greenery.json").is_file():
+            land.update(json.loads((gis / "greenery.json").read_text(encoding="utf-8")))
+        try:
+            photo = lane_detect.Photo(gis / ORTHOPHOTO_FILE, info)
+            found = road_edges.measure(photo, roads, buildings, land, lines, (seen or {}).get("symbols"))
+        except (OSError, ValueError):  # the roads stay as wide as they are given
+            log.warning("carriageway edges not measured", exc_info=True)
+    if found:
+        street["measured"] = [[np.round(ring.coords, 2).tolist() for ring in (p.exterior, *p.interiors)]
+                              for f in found for p in getattr(f["polygon"], "geoms", [f["polygon"]])]
+    if found or had is not None:
+        path.write_text(json.dumps(street), encoding="utf-8")
 
 
 def _tell_checked(checked: dict[str, Any], sources: dict[str, Any], warnings: list[str], now: str) -> None:
