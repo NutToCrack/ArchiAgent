@@ -79,6 +79,7 @@ DECK_CLEARANCE_M = 1.0  # a bridge whose deck nowhere clears the ground by this 
 PAINT_LIFT_M = 0.02  # road paint lies this far over the ground or the deck, so that the two do not flicker
 PAINT_M2 = 0.01  # and no scrap of it smaller than this is drawn
 DECK_RIM_M = 1.0  # a deck's outline, drawn from the way's width, may be off by this at its sides
+DECK_STEP_M = 1.0  # a deck's top bends between the terrain's grid lines: paint on it has corners this often
 DECK_ALONG_M = 5.0  # paint this long at the very side of a deck runs along it: a line passing beneath leaves less there
 CUT_BLOCK = 16  # grid cells per side of the blocks outlines are split into before triangles are clipped
 SNAP_M = 1e-4  # clipped edges are snapped to this grid
@@ -667,17 +668,28 @@ class SiteGeometry:
         return np.column_stack([pts, z + PAINT_LIFT_M])
 
     def _sheet(self, shape: Any, decks: list[tuple[Any, Any, set[str]]]) -> tuple[np.ndarray, np.ndarray]:
-        """A shape as wide as a road as triangles, (vertices, faces): cut along the terrain's own ones, or it would lie
-        in the ground between its corners."""
-        x0, y0, x1, y1 = shape.bounds
-        cols, rows = (slice(max(0, int(np.searchsorted(axis, lo)) - 2), int(np.searchsorted(axis, hi)) + 2)
-                      for axis, lo, hi in ((self.xs, x0, x1), (self.ys, y0, y1)))
-        xs, ys, h = self.xs[cols], self.ys[rows], self.ground.values[rows, cols]
-        X, Y = np.meshgrid(xs, ys)
-        verts, _, inside = cut_along(np.column_stack([X.ravel(), Y.ravel(), h.ravel()]), grid_triangles(h),
-                                     (len(xs) - 1) * (len(ys) - 1), (xs, ys), shape)
-        verts, faces = _compact(verts, inside)
-        return self._lay(verts[:, :2], decks, verts[:, 2]), faces
+        """Paint of this shape as triangles, (vertices, faces): cut along the terrain's own ones, or it would lie in the
+        ground between its corners, and on a deck in smaller ones, as the deck bends where the terrain does not."""
+        on_deck = shape.intersection(shapely.union_all([d[0].buffer(DECK_RIM_M - SNAP_M) for d in decks])) if decks \
+            else Polygon()
+        meshes = []
+        for part, step in ((shape.difference(on_deck) if decks else shape, None), (on_deck, DECK_STEP_M)):
+            part = shapely.union_all(_polys(part))
+            if part.is_empty:
+                continue
+            x0, y0, x1, y1 = part.bounds
+            cols, rows = (slice(max(0, int(np.searchsorted(axis, lo)) - 2), int(np.searchsorted(axis, hi)) + 2)
+                          for axis, lo, hi in ((self.xs, x0, x1), (self.ys, y0, y1)))
+            xs, ys, h, turned = self.xs[cols], self.ys[rows], self.ground.values[rows, cols], None
+            if step is not None:
+                xs, ys, h, turned = finer_grid(xs, ys, h, max(1, math.ceil(self.resolution / step)))
+            X, Y = np.meshgrid(xs, ys)
+            verts, _, inside = cut_along(np.column_stack([X.ravel(), Y.ravel(), h.ravel()]), grid_triangles(h, turned),
+                                         (len(xs) - 1) * (len(ys) - 1), (xs, ys), part)
+            if len(inside):
+                verts, faces = _compact(verts, inside)
+                meshes.append((self._lay(verts[:, :2], decks, verts[:, 2]), faces))
+        return _merge_meshes(meshes)
 
     def _marking_rings(self, kind: str) -> list[np.ndarray]:
         """The outlines of a layer's paint, those of its holes too: the ground between the stripes of a hatched area,
@@ -690,19 +702,21 @@ class SiteGeometry:
         Each is cut to the area, laid on the ground or on the bridge deck it is painted on, and widened to the width
         that marking really has, so a lane line is 12 cm of paint rather than a hairline. A broken line becomes its
         separate dashes, and what is painted as a shape (arrows, symbols, the blocks of a stop or give-way line, the
-        squares of a cycle crossing, hatched areas) keeps that shape. The ground painted red or blue as a whole follows
-        the terrain, and what is painted on it is cut out of it: two surfaces so close would flicker. Each:
-        {"vertices", "faces", "ring": its outline, "holes": theirs}.
+        squares of a cycle crossing, hatched areas) keeps that shape. All of it follows the terrain's triangles
+        (_sheet). What is painted on ground that is red or blue as a whole is cut out of that: two surfaces so close
+        would flicker. Each: {"vertices", "faces", "ring": its outline, "holes": theirs}.
         """
         data = site.lanes or {}
         by_road = {r["id"]: r for r in roads}
         out: dict[str, list[dict[str, Any]]] = {kind: [] for kind in road_markings.KINDS}
 
-        def add(kind: str, centre: np.ndarray, width: float) -> None:
-            built = road_markings.ribbon(centre, width)
+        def add(kind: str, centre: np.ndarray, width: float, decks: list[tuple[Any, Any, set[str]]]) -> None:
             ring = road_markings.outline(centre, width)
-            if built is not None and ring is not None:
-                out[kind].append({"vertices": built[0], "faces": built[1], "ring": ring, "holes": []})
+            if ring is None:
+                return
+            vertices, faces = self._sheet(_painted(ring, []), decks)
+            if len(faces):
+                out[kind].append({"vertices": vertices, "faces": faces, "ring": ring, "holes": []})
 
         def add_shape(kind: str, rings: list[Any], road: str = "") -> None:
             poly = self._local_polygon(rings)
@@ -710,11 +724,10 @@ class SiteGeometry:
             for g in _polys(poly.intersection(self.inside)):
                 if g.area < PAINT_M2:
                     continue
-                built = road_markings.surface(g)
-                if built is not None:
+                vertices, faces = self._sheet(g, decks)
+                if len(faces):
                     ring, *holes = (self._lay(np.asarray(r.coords)[:, :2], decks) for r in (g.exterior, *g.interiors))
-                    out[kind].append({"vertices": self._lay(built[0], decks), "faces": built[1], "ring": ring,
-                                      "holes": holes})
+                    out[kind].append({"vertices": vertices, "faces": faces, "ring": ring, "holes": holes})
 
         for x in data.get("lines", []):
             for rings in x.get("shape", []):  # a line made of blocks
@@ -735,7 +748,7 @@ class SiteGeometry:
                     continue
                 centre = self._lay(self._drape(np.asarray(g.coords))[:, :2], decks)
                 if kind != "marking_dashed":
-                    add(kind, centre, width)
+                    add(kind, centre, width, decks)
                     continue
                 # a traced line is cut at the dashes the photo saw; a calculated one to its sign's pattern,
                 # keeping one rhythm along the whole line, across both the pieces lanes.json was cut into and
@@ -747,7 +760,7 @@ class SiteGeometry:
                     dash, gap = road_markings.pattern_of(x.get("sign"))
                     runs = road_markings.dash_runs(centre, dash, gap, phase=road_markings.phase_of(x) + offset)
                 for run in runs:
-                    add(kind, run, width)
+                    add(kind, run, width, decks)
         for p in data.get("parking", []):  # the lines of bays, and the dashes at the edge of a parking strip
             width = road_markings.PARKING_M.get(str(p.get("sign")), road_markings.LINE_M)
             for x in p.get("lines", []):
@@ -761,7 +774,7 @@ class SiteGeometry:
                     runs = [centre] if "dashes" not in x else \
                         road_markings.dash_runs_at(centre, x["dashes"], whole.project(Point(g.coords[0])))
                     for run in runs:
-                        add("marking_parking", run, width)
+                        add("marking_parking", run, width, decks)
         for h in data.get("hatching", []):
             for rings in h.get("shape", []):
                 add_shape("marking_hatching", rings)
@@ -777,15 +790,13 @@ class SiteGeometry:
                 if axis is not None:
                     seen = Polygon(pts) if c.get("source") == "orthophoto" else None
                     decks = self._painted_on(seen, str(c.get("road", "")))
-                    add("marking_crossing", self._lay(self._drape(axis[0])[:, :2], decks), axis[1])
+                    add("marking_crossing", self._lay(self._drape(axis[0])[:, :2], decks), axis[1], decks)
         for s in (data.get("orthophoto") or {}).get("symbols", []):  # arrows, symbols, words: the standard's drawings
             for rings in s.get("shape", []):
                 add_shape("marking_symbol", rings)
             for rings in s.get("red", []):
                 add_shape("marking_red", rings)
-        painted = [Polygon(m["ring"][:, :2], [h[:, :2] for h in m["holes"]]) for items in out.values() for m in items]
-        painted = [p if p.is_valid else shapely.make_valid(p, method="structure", keep_collapsed=False)
-                   for p in painted]
+        painted = [_painted(m["ring"], m["holes"]) for items in out.values() for m in items]
         tree = shapely.STRtree(painted)
         for c in data.get("coloured", []):
             kind = road_markings.GROUND_KINDS.get(str(c.get("colour")))
@@ -1149,17 +1160,43 @@ class SiteGeometry:
         return plan
 
 
-def grid_triangles(h: np.ndarray) -> np.ndarray:
+def _painted(ring: np.ndarray, holes: list[np.ndarray]) -> Any:
+    """The area of paint between its rings, valid also where a line on a tight bend runs over itself."""
+    p = Polygon(ring[:, :2], [h[:, :2] for h in holes])
+    return p if p.is_valid else shapely.make_valid(p, method="structure", keep_collapsed=False)
+
+
+def grid_triangles(h: np.ndarray, turned: np.ndarray | None = None) -> np.ndarray:
     """The triangles of a grid of heights: the first of every cell row by row, then the second. Each cell is split along
     the diagonal whose two corners are closer in height, so a slope that runs at an angle to the grid keeps its contour
-    direction instead of turning into teeth."""
+    direction instead of turning into teeth; `turned` says for every cell whether it is the second diagonal instead."""
     ny, nx = h.shape
     idx = np.arange(nx * ny).reshape(ny, nx)
     a, b, c, d = idx[:-1, :-1], idx[:-1, 1:], idx[1:, 1:], idx[1:, :-1]
-    across = np.abs(h[:-1, 1:] - h[1:, :-1]) < np.abs(h[:-1, :-1] - h[1:, 1:]) - 1e-9
+    across = _turned(h) if turned is None else turned
     first = np.where(across[..., None], np.stack([a, b, d], -1), np.stack([a, b, c], -1))
     second = np.where(across[..., None], np.stack([b, c, d], -1), np.stack([a, c, d], -1))
     return np.vstack([first.reshape(-1, 3), second.reshape(-1, 3)])
+
+
+def _turned(h: np.ndarray) -> np.ndarray:
+    """Which cells of a grid of heights are split from their second corner to their fourth."""
+    return np.abs(h[:-1, 1:] - h[1:, :-1]) < np.abs(h[:-1, :-1] - h[1:, 1:]) - 1e-9
+
+
+def finer_grid(xs: np.ndarray, ys: np.ndarray, h: np.ndarray, k: int
+               ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The same surface on a grid `k` times as fine: (xs, ys, heights, which cells are split along their second
+    diagonal). Its points lie on the triangles of the first grid (grid_triangles), not on a bilinear surface."""
+    ny, nx = h.shape
+    x, y = np.arange((nx - 1) * k + 1) / k, np.arange((ny - 1) * k + 1) / k
+    i, j = np.minimum(y.astype(int), ny - 2)[:, None], np.minimum(x.astype(int), nx - 2)[None]
+    u, v, across = x[None] - j, y[:, None] - i, _turned(h)
+    a, b, c, d = h[i, j], h[i, j + 1], h[i + 1, j + 1], h[i + 1, j]
+    straight = np.where(v <= u, a + u * (b - a) + v * (c - b), a + v * (d - a) + u * (c - d))
+    turned = np.where(u + v <= 1, a + u * (b - a) + v * (d - a), c + (1 - u) * (d - c) + (1 - v) * (b - c))
+    return (np.interp(x, np.arange(nx), xs), np.interp(y, np.arange(ny), ys),
+            np.where(across[i, j], turned, straight), across.repeat(k, axis=0).repeat(k, axis=1))
 
 
 def _plane_z(tri: np.ndarray, xy: np.ndarray) -> np.ndarray:

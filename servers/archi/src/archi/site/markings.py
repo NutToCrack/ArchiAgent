@@ -18,8 +18,7 @@ crossing: the bar's own width, as drawn in lanes.json (0.50 m). The lines of par
 dashed edge of a parking strip (P-19) 0.24 m. A line with no sign (one calculated from the tags) is P-1b or P-2a,
 widened to 0.24 m on a motorway, an expressway or a trunk road.
 
-What is painted as a shape and not as a line is a polygon in lanes.json already, and is triangulated as it is
-(`surface`): the arrows, symbols and words, the squares of a cycle crossing (P-11), the rectangles and triangles that
+What is painted as a shape and not as a line is a polygon in lanes.json already, and keeps its outline: the arrows, symbols and words, the squares of a cycle crossing (P-11), the rectangles and triangles that
 the conditional stop line (P-14) and the give-way line (P-13) are made of, and the hatched areas (P-21), whose stripes
 and border are one shape with holes. The ring of a painted speed limit (B-33) is not white, so it has a layer of its
 own. So has each colour the ground is painted with as a whole: red for bicycles, blue on the bays for the disabled.
@@ -37,7 +36,6 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-import shapely
 
 # The layers markings go on, widest paint last so a stop line wins where it meets a lane line. The ground painted as a
 # whole lies under all of them.
@@ -208,32 +206,6 @@ def ribbon(pts: np.ndarray, width: float) -> tuple[np.ndarray, np.ndarray] | Non
     faces = np.vstack([np.column_stack([i, i + n, i + n + 1]),
                        np.column_stack([i, i + n + 1, i + 1])])
     return verts, faces
-
-
-def surface(poly: Any) -> tuple[np.ndarray, np.ndarray] | None:
-    """A polygon, holes and all, as triangles: (vertices in plan, faces). An arrow or a symbol is a shape, not
-    a ribbon, so it is triangulated as it is (a constrained Delaunay keeps its edges and its holes)."""
-    if poly is None or poly.is_empty or poly.geom_type != "Polygon":
-        return None
-    tris = shapely.constrained_delaunay_triangles(poly)
-    index: dict[tuple[float, float], int] = {}
-    verts: list[tuple[float, float]] = []
-    faces = []
-    for t in getattr(tris, "geoms", [tris]):
-        if t.geom_type != "Polygon":
-            continue
-        face = []
-        for x, y in list(t.exterior.coords)[:3]:
-            key = (round(float(x), 5), round(float(y), 5))
-            if key not in index:
-                index[key] = len(verts)
-                verts.append(key)
-            face.append(index[key])
-        if len(set(face)) == 3:
-            faces.append(face)
-    if not faces:
-        return None
-    return np.asarray(verts, dtype=np.float64), np.asarray(faces, dtype=np.int64)
 
 
 def outline(pts: np.ndarray, width: float) -> np.ndarray | None:
