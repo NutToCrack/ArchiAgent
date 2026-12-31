@@ -319,6 +319,7 @@
   "dxf.superstructure": "BRIDGE_STRUCTURE",
   "export_site.bridges_guessed": {"one": "{n} bridge is built from defaults (a beam with the usual sidewalks and railings), because open data does not give its structure: set its type and parts in bridges.json.", "other": "{n} bridges are built from defaults (beams with the usual sidewalks and railings), because open data does not give their structure: set their types and parts in bridges.json."},
   "export_site.landmarks_need_surface": "Landmarks need the surface model: fetch the job again with layers=['surface'], or leave out add and shell.",
+  "site.off_road": "Paint on the orthophoto reaches past the drawn edge of the road where the edge was not moved, since it is further out than Archi corrects by itself or a wider kerb corner does not reach it: {list}. Check the road's width or its line there, or whether it is a lay-by.",
   "export_site.not_in_scan": {"one": "{n} building with a guessed height ({list}) does not show in the surface model: it was probably built after the scan, so its height is not checked.", "other": "{n} buildings with guessed heights ({list}) do not show in the surface model: they were probably built after the scan, so their heights are not checked."},
   "export_site.texture_joined": "The orthophoto texture is not available for a joined export: export each job on its own with texture=true.",
   "export_site.texture_missing": "The job has no orthophoto: fetch it first with fetch_site_data, layers=['orthophoto'], or export without texture.",

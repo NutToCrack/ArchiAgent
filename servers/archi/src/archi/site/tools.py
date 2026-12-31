@@ -32,7 +32,7 @@ from ..jobs import JOB_ID_RE, PREP_DIR, find_exports, job_dir, require_ifc
 from ..model.ifc_reader import load_model
 from ..model.meshutil import fit_on_bed
 from ..printing.report import write_report
-from . import bridge_parts, greenery, osm, services, zoning
+from . import bridge_parts, greenery, kerb_fit, osm, services, zoning
 from . import roads as road_shapes
 from .build import (EMPTY_BODY_MM3, MAX_SPAN_MM, SMALL_VOID_MM3, ROAD_MODES, TERRAIN_PRESETS, SiteInput, SiteOptions,
                     build_site_solid, tiles)
@@ -782,21 +782,23 @@ def _load(gis: Path) -> tuple[dict[str, Any], SiteInput]:
     if (gis / "trees.npz").is_file():
         with np.load(gis / "trees.npz") as z:
             crowns = {k: z[k] for k in z.files}
+    lanes, land = read("lanes.json", None), read("street_land.json", None)
+    roads, off_road = kerb_fit.fitted(json.loads((gis / "roads.json").read_text(encoding="utf-8")), lanes, land)
     return site, SiteInput(
         bbox=tuple(site["bbox"]),
         es=t["es"].astype(np.float64), ns=t["ns"].astype(np.float64), heights=t["heights"].astype(np.float64),
         buildings=json.loads((gis / "buildings.json").read_text(encoding="utf-8")),
-        roads=json.loads((gis / "roads.json").read_text(encoding="utf-8")),
+        roads=roads, off_road=off_road,
         parcels=parcel["polygons"] if parcel else [],
         land_parcels=read("parcels.json", []),
-        street_land=read("street_land.json", None),
+        street_land=land,
         greenery=read("greenery.json", None),
         cover=read("osm.json", None),
         trees=read("trees.json", []),
         tree_crowns=crowns,
         slopes=read("slopes.json", []),
         deck_heights=read("deck_heights.json", []),
-        lanes=read("lanes.json", None),
+        lanes=lanes,
         surface=(dict(np.load(gis / SURFACE_FILE)) if (gis / SURFACE_FILE).is_file() else None),
     )
 
@@ -931,7 +933,7 @@ def build_site(job_id: str, scale: int, printer_profile_id: str | None = None, t
     prep._clear_outputs(out)
     bed = tuple(prof["bed_mm"])
     stale = terrain_stale(gis)
-    issues = ([stale] if stale else []) + list(info.notes)
+    issues = ([stale] if stale else []) + kerb_fit.notes(site.off_road) + list(info.notes)
     pieces = tiles(solid, edges, dl)
     if len(pieces) > 1:
         issues.append(tr("site.tiles", n=len(pieces)))
@@ -1321,6 +1323,7 @@ def export_site_model(job_id: str | None = None, formats: list[str] | None = Non
         sources = json.loads((gis / "sources.json").read_text(encoding="utf-8"))
         stale = terrain_stale(gis)
         issues = [stale] if stale else []
+    issues += kerb_fit.notes(site.off_road)
     out = job_dir(job_id) / CAD_DIR
     joined = bool(parts) or (jobs_dir() / job_id / PARTS_FILE).is_file()
     stored = {}

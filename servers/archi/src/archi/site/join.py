@@ -53,6 +53,7 @@ def join_sites(sites: list[SiteInput]) -> tuple[SiteInput, list[int]]:
         slopes=_unique([x for s in sites for x in s.slopes], json.dumps),
         deck_heights=_unique([p for s in sites for p in s.deck_heights], lambda p: (round(p[0], 1), round(p[1], 1))),
         outline=_outline(sites, bbox, float(es[1] - es[0])),
+        off_road=_unique([x for s in sites for x in s.off_road], json.dumps),
     )
     return joined, resampled
 
@@ -184,20 +185,26 @@ def _unique(items: list[Any], key) -> list[Any]:
     return out
 
 
-GEOMETRY_ONLY = ("id", "width_m", "width_source", "name")  # what jobs may tell apart for the same piece of road
+# what jobs may tell apart for the same piece of road
+GEOMETRY_ONLY = ("id", "width_m", "width_source", "name", "widened")
 
 
 def _roads(roads: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Each road once by its geometry and class: OpenStreetMap pieces come from the same tiles in neighbouring jobs
     but are numbered per job, and their width is matched to the carriageways of each job's area, so a measured
-    width wins over a class default. OpenStreetMap ids are numbered afresh."""
+    width wins over a class default. What any of them added at the kerbs (kerb_fit.py) stays. OpenStreetMap ids are
+    numbered afresh."""
     out: dict[str, dict[str, Any]] = {}
+    widened: dict[str, list[Any]] = {}
     for r in roads:
         k = json.dumps({key: v for key, v in r.items() if key not in GEOMETRY_ONLY}, sort_keys=True)
         if k not in out or (out[k].get("width_source") != "measured" and r.get("width_source") == "measured"):
             out[k] = r
+        widened.setdefault(k, []).extend(r.get("widened", []))
     joined, n = [], 0
-    for r in out.values():
+    for k, r in out.items():
+        if widened[k]:
+            r = {**r, "widened": widened[k]}
         if r.get("source") == "osm":
             n += 1
             r = {**r, "id": f"osm-{n}"}

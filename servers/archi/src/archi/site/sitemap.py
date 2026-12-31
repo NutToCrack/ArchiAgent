@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import math
 import zlib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +40,7 @@ from ..render import _font
 from . import bridges as bridge_shapes
 from . import greenery as green_shapes
 from . import roads as road_shapes
-from . import geo, zoning
+from . import geo, kerb_fit, zoning
 
 PAPERS = {"A4": (210.0, 297.0), "A3": (297.0, 420.0), "A2": (420.0, 594.0), "A1": (594.0, 841.0),
           "A0": (841.0, 1189.0)}
@@ -534,6 +534,7 @@ class SiteData:
     street_land: dict[str, Any] | None = None
     trees: list[dict[str, Any]] | None = None
     lanes: dict[str, Any] | None = None  # lane lines and zebra crossings (lanes.json)
+    off_road: list[dict[str, Any]] = field(default_factory=list)  # paint past the kerbs (kerb_fit.py)
 
 
 def load(gis: Path) -> SiteData:
@@ -545,11 +546,13 @@ def load(gis: Path) -> SiteData:
         raise ArchiError("This job has no site data. Call fetch_site_data first.")
     t = np.load(gis / "terrain.npz")
     geo.use_site(read("site.json", {}).get("crs", "EPSG:2180"))
+    lanes, land = read("lanes.json", None), read("street_land.json", None)
+    roads, off_road = kerb_fit.fitted(read("roads.json", []), lanes, land)
     return SiteData(read("site.json", {}), {k: t[k] for k in ("es", "ns", "heights")}, read("buildings.json", []),
-                    read("roads.json", []), read("parcel.json", None), read("parcels.json", []),
+                    roads, read("parcel.json", None), read("parcels.json", []),
                     read("osm.json", {"areas": [], "waterways": []}), read("zoning/zoning.json", None),
                     gis / "zoning", read("sources.json", {}), read("greenery.json", None),
-                    read("street_land.json", None), read("trees.json", []), read("lanes.json", None))
+                    land, read("trees.json", []), lanes, off_road)
 
 
 def _focus(d: SiteData) -> tuple[float, float]:
@@ -1063,7 +1066,7 @@ def make_site_map(job_id: str, scale: int | None = None, paper: str = "A3", page
     d = load(job_dir(job_id) / GIS_DIR)
     sheet = choose_sheet(tuple(d.meta["bbox"]), paper, scale, _focus(d))
     stale = terrain_stale(job_dir(job_id) / GIS_DIR)
-    issues: list[str] = [stale] if stale else []
+    issues: list[str] = ([stale] if stale else []) + kerb_fit.notes(d.off_road)
     if sheet.cropped:
         issues.append(tr("map.cropped", scale=sheet.scale, paper=paper))
     if not d.land:

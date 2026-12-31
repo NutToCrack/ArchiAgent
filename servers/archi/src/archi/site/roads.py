@@ -7,6 +7,7 @@
 - Street space comes from the land register: parcels used only as road ("dr") are the street between plots,
   with the real corner splays and turning heads. Where the register gives no land use (Warsaw, for one),
   BDOT10k's land under roads and its squares stand in.
+- Where paint traced on the orthophoto reaches past these outlines, kerb_fit.py moves the kerb out to it.
 - Sidewalks are the street less its carriageways and green, near a carriageway, with squares and paved
   footpaths: no open data draws them as areas. For design software (paved_areas) they are split by use:
   cycleways, car parks (BDOT10k), squares and pedestrian areas, footpaths away from the street, and sidewalks.
@@ -45,6 +46,7 @@ RAMP_M = 5.0
 # small service ways that cut across plots: drawn on the map, not engraved in the model
 PRIVATE_SERVICE = ("driveway", "parking_aisle", "drive-through")
 FILLET_M = 4.0  # kerb radius rounded into junction corners
+SLIT_M = 0.02
 JOIN_M = 0.5  # ways whose ends lie this close meet
 MATCH_M = 8.0  # a BDOT10k carriageway this close and running the same way gives its measured width
 MATCH_COS = 0.87  # within 30 degrees
@@ -210,7 +212,7 @@ def carriageways(roads: list[dict[str, Any]], fillet_m: float = FILLET_M, privat
 
     The rounding stays at the junctions, so the strip between two carriageways (a dual carriageway's median, a
     ramp beside the road it leaves) is kept. Models leave out bridges (they would cut a groove across the river)
-    and small private ways; maps keep both.
+    and small private ways; maps keep both. What kerb_fit.py added to a road ("widened") is part of it.
     """
     lines = [(LineString(line), w) for line, w in _lines(roads, "road", private, bridges) if len(line) >= 2]
     polys = [g.buffer(w / 2, quad_segs=6, cap_style="round", join_style="round") for g, w in lines]
@@ -223,7 +225,14 @@ def carriageways(roads: list[dict[str, Any]], fillet_m: float = FILLET_M, privat
             zone = _union([p.buffer(0.75 * w + 2 * fillet_m, quad_segs=8) for p, w in meet])
             closed = shape.buffer(fillet_m, quad_segs=6).buffer(-fillet_m, quad_segs=6)
             shape = _union([shape, closed.intersection(zone)])
-    return shape
+    widened = [p for r in roads if r.get("widened") and engraved(r) for p in r["widened"]]
+    return _without_slits(_union([shape, polygons_shape(widened)])) if widened else shape
+
+
+def _without_slits(shape: Any) -> Any:
+    """A shape without the holes thinner than SLIT_M that rounded points leave between the pieces it was made of."""
+    return _union([Polygon(p.exterior, [r for r in p.interiors if not Polygon(r).buffer(-SLIT_M / 2).is_empty])
+                   for p in shapely.get_parts(shape) if p.geom_type == "Polygon"])
 
 
 SURVEYED_REACH_M, SURVEYED_SHARE = 3.0, 0.3
