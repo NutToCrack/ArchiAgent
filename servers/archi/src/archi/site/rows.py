@@ -15,13 +15,15 @@ crossing ran together into a stop line that is not there, and a line of rectangl
 3. Shape. The ground about every block is compared with the drawings, each block moved along the row to where it fits
    best. All of them together say which sign it is, and each of them whether it is there. Between two blocks and past
    the ends the places a step on are asked for too, and one hidden or worn between two that are there is filled in,
-   but for P-14.
+   but for P-14. Triangles with a longer hole between them, and a poorer fit past it, are two rows (`_parts`).
 4. Choice. `against` says what speaks against a row: too few blocks, uneven steps, a poor fit, no gaps between the
    blocks, a course along the lanes or a tram track and not across them. The fewer the blocks, the better they have to
    fit, together and each for itself. A row of squares counts with less when another runs beside it, or a zebra does, or
    a strip of red surfacing, and a row on a band with less still. Squares that begin anew now and again are the worn
    rectangles of a stop line, and so are a few with nothing beside them, but not beside such a strip. Of rows that share
    blocks the best is kept that nothing speaks against.
+5. Ends. Past the end of a row lies the corner of a line, a kerb or a tree, and a block read there that is none is
+   taken off (`_trimmed`). Last, so that a row is chosen by all that was seen of it.
 
 What is deliberately left out: the mini triangles of cycle tracks, and what a row looked like past a car at its end.
 """
@@ -85,6 +87,12 @@ FIT_BAND, OWN_BAND = 0.8, 0.6  # than this
 LONE_FEW = 4  # squares no more than this with nothing beside them are a lane's stop line
 APART_M = 0.4  # blocks of two rows nearer than this are the same
 FILL_MAX = 2  # blocks in a row that may be worn away or under a car: more are an island
+CLEAR_M = 0.3  # an end block is compared this far out from its middle: what lies past the row is not the row's,
+WORSE = 0.12  # where it fits this much worse than the others do. The limits were set on 108 such ends of 41 Polish
+#               photos looked at one by one (2026-12-31):
+END_LIKE = 0.7  # a triangle looks this much like the others of its row (of 13 false ones none does, of 19 true ones 17),
+END_PAINT = 0.2  # and of a square or a rectangle this share is as bright (of 13 false ones 5 are, of 55 true ones 53)
+PAINT_FROM = 0.6  # as this much of the way from the asphalt to the paint of the blocks next to it
 LEAN_MAX = 0.6  # a crossing runs at most this much askew: metres along the road per metre across it
 ACROSS_MIN = 0.1  # at least this share of a row's blocks lies on a road that the row runs across
 PAIR_DEG = 7.0  # the two edges of a cycle crossing run parallel within this,
@@ -322,7 +330,13 @@ def _read(ground: _Ground, p: np.ndarray, c: np.ndarray, u: np.ndarray) -> dict[
     blocks = _in_step(blocks, step)
     if len(blocks) < 3:
         return None
-    x, each = np.array([b[0] for b in blocks]), np.array([b[1] for b in blocks])
+    return _measured(ground, c, u, sign, way, step, *np.array(blocks).T)
+
+
+def _measured(ground: _Ground, c: np.ndarray, u: np.ndarray, sign: str, way: int, step: float, x: np.ndarray,
+              each: np.ndarray) -> dict[str, Any]:
+    """What `against` asks of a row of three blocks or more: `x` where they are along it, `each` how well each fits."""
+    k, (h, w) = int(round(MOVE_M / STEP_M)), _drawings()[0][2].shape
     cut, height = ground.about(c + x[:, None] * u, u)
     middle = np.median(cut[each >= np.median(each) - 0.05][:, k:k + h, k:k + w], axis=0)
     width = _width(middle)
@@ -333,6 +347,62 @@ def _read(ground: _Ground, p: np.ndarray, c: np.ndarray, u: np.ndarray) -> dict[
             "own": float(np.median(each)), "each": each, "x": x, "c": c, "u": u, "step": step, "n": len(x),
             "even": float((_off_step(np.diff(x) / step) <= 0.13).mean()), "height": float(np.median(height)),
             "width": width, "gap": _gap(cut, x, step)}
+
+
+def _parts(ground: _Ground, z: dict[str, Any]) -> list[dict[str, Any]]:
+    """A give-way line cut at every hole longer than FILL_MAX blocks where what lies on one side of it fits clearly
+    worse than on the other: past its end the dashes of an edge line fit a triangle here and there. Each part with
+    three blocks or more is a row of its own. Triangles that fit as well past a hole are the same line, worn or under a
+    car between; a stop line begins anew in every lane and a cycle crossing behind every island, so theirs stay
+    whole."""
+    holes = np.flatnonzero(np.round(np.diff(z["x"]) / z["step"]) > FILL_MAX + 1) + 1
+    cuts = [k for k in holes if abs(np.median(z["each"][:k]) - np.median(z["each"][k:])) >= WORSE]
+    if z["sign"] != "P-13" or not cuts:
+        return [z]
+    return [_measured(ground, z["c"], z["u"], z["sign"], z["way"], z["step"], x, each)
+            for x, each in zip(np.split(z["x"], cuts), np.split(z["each"], cuts)) if len(x) >= 3]
+
+
+def _trimmed(ground: _Ground, z: dict[str, Any]) -> dict[str, Any]:
+    """A row without the blocks at its ends that are none, as long as three are left."""
+    while z["n"] > 3:
+        keep = next((s for s, end in ((slice(1, None), 0), (slice(None, -1), -1)) if not _end_there(ground, z, end)),
+                    None)
+        if keep is None:
+            break
+        sign = z["sign"]  # was settled by the whole row and what lies beside it
+        z = {**z, **_measured(ground, z["c"], z["u"], sign, z["way"], z["step"], z["x"][keep], z["each"][keep])}
+        z["sign"], z["at"] = sign, z["c"] + z["x"][:, None] * z["u"]
+        z["line"] = LineString(z["at"][[0, -1]])
+    return z
+
+
+def _end_there(ground: _Ground, z: dict[str, Any], end: int) -> bool:
+    """Whether the first (0) or the last (-1) block of a row is one. A kerb, a shadow or a car beside it makes a true
+    one fit badly as well, so one that does is asked another question: a triangle whether it looks like the others in
+    its row, a square or a rectangle whether any of it has the colour of the paint next to it."""
+    rest = np.arange(1, z["n"]) if end == 0 else np.arange(z["n"] - 1)
+    usual = float(np.median(z["each"][rest]))
+    if z["each"][end] > usual - WORSE:
+        return True
+    at = z["at"]
+    mark = next(q for sign, way, q in _drawings() if (sign, way) == (z["sign"], z["way"]))
+    k, (h, w) = int(round(MOVE_M / STEP_M)), mark.shape
+    if z["sign"] == "P-13":
+        cut, _ = ground.about(at, z["u"])
+        inner = _grid(ALONG_M) * (1 if end else -1) <= CLEAR_M
+        like = np.median(cut[rest][z["each"][rest] >= usual - 0.05], axis=0)[k:k + h, k:k + w][:, inner].ravel()
+        return max(float(np.corrcoef(cut[end][k:k + h, j:j + w][:, inner].ravel(), like)[0, 1])
+                   for j in range(k - 3, k + 4)) >= END_LIKE
+    near = rest[:3] if end == 0 else rest[-3:]
+    ax, ay = np.meshgrid(_grid(ALONG_M), _grid(ACROSS_M))
+    over = ax.ravel()[:, None] * z["u"] + ay.ravel()[:, None] * np.array([-z["u"][1], z["u"][0]])
+    seen = ground.photo.rgb[_pixels(ground.photo, (at[[*near, end]][:, None] + over).reshape(-1, 2))]
+    seen = seen.reshape(len(near) + 1, -1, 3).astype(np.float64)
+    block, bare = mark.ravel() > 0.75, mark.ravel() < 0.08
+    paint, road = (np.median(np.median(seen[:-1, part], axis=1), axis=0) for part in (block, bare))
+    way = paint - road
+    return float(((seen[-1, block] - road) @ way >= PAINT_FROM * (way @ way)).mean()) >= END_PAINT
 
 
 def _gap(cut: np.ndarray, x: np.ndarray, step: float) -> float:
@@ -409,6 +479,7 @@ def _rows(ground: _Ground, domain: np.ndarray, lines: Roads, bands: list[dict[st
             found.append(z)
             for k in row:
                 grown[k].add(n)
+    found = [part for z in found for part in _parts(ground, z)]
     for z in found:
         z["at"] = z["c"] + z["x"][:, None] * z["u"]
     return found
@@ -536,7 +607,7 @@ def _read_all(look: Any, road: np.ndarray, zebras: list[dict[str, Any]], photo: 
             if lone or z["even"] < UNEVEN and not z["red"]:
                 z["sign"], z["beside"] = "P-14", False  # worn rectangles; squares do not begin anew in every lane
             z["against"] = against(z)
-    return _apart(found)
+    return [z if z["against"] else _trimmed(ground, z) for z in _apart(found)]
 
 
 def _beside_red(z: dict[str, Any], photo: Any) -> bool:

@@ -196,6 +196,42 @@ def test_two_blocks_in_each_lane_with_a_lane_line_between():
     assert {x["sign"] for x in lines} == {"P-14"} and sum(len(x["shape"]) for x in lines) == 6
 
 
+def _north(line):
+    """How far north of the street's middle the blocks of a line lie."""
+    return sorted(float(np.mean([p[1] for p in r[0][:3]])) - N0 for r in line["shape"])
+
+
+@pytest.mark.parametrize("pitch", [0.75, 1.5])
+def test_the_dashes_past_the_end_of_a_give_way_line_are_no_triangles(pitch):
+    """The edge line goes on where the triangles end, in the same line and a whole number of steps on."""
+    dashes = [box(-0.2, n - 0.3, 0.0, n + 0.3) for n in -1.3 - pitch * np.arange(4)]
+    crossings, (x,) = _find(Street().paint(*blocks("P-13", 0.0, 1.7, 8)).paint(*dashes))
+    assert crossings == [] and x["sign"] == "P-13" and x["added"] == 0
+    assert _north(x) == pytest.approx([1.7 + 0.75 * k for k in range(8)], abs=0.25)
+    assert min(p[1] for p in x["line"]) - N0 == pytest.approx(1.45, abs=0.12)
+
+
+def test_triangles_that_go_on_past_a_worn_stretch_are_one_line():
+    painted = blocks("P-13", 0.0, -7.0, 5) + blocks("P-13", 0.0, 0.5, 6)
+    lines = _find(Street().paint(*painted))[1]
+    assert {x["sign"] for x in lines} == {"P-13"} and sum(len(x["shape"]) for x in lines) == 11
+
+
+@pytest.mark.parametrize("colour, aside", [((112, 112, 114), 0.0), ((118, 122, 112), 0.1)])
+def test_a_weak_patch_past_the_end_of_a_stop_line_is_no_block(colour, aside):
+    patch = box(aside - 0.175, 0.6, aside + 0.175, 1.35)
+    crossings, (x,) = _find(Street().paint(*blocks("P-14", 0.0, 2.0, 4)).paint(patch, colour=colour))
+    assert crossings == [] and x["sign"] == "P-14" and len(x["shape"]) == 4 and min(_north(x)) > 1.5
+    assert min(p[1] for p in x["line"]) - N0 == pytest.approx(1.625, abs=0.25)
+
+
+@pytest.mark.parametrize("sign, first, n", [("P-14", 2.0, 4), ("P-13", 1.7, 7)])
+def test_the_last_block_stays_where_a_shadow_spoils_it(sign, first, n):
+    street = Street().paint(*blocks(sign, 0.0, first, n)).shade(box(-3, -8, 3, first + 0.05), light=0.6)
+    _, (x,) = _find(street)
+    assert len(x["shape"]) == n
+
+
 def test_a_few_squares_alone_are_the_worn_rectangles_of_a_stop_line():
     """The two edges of a cycle crossing are longer, and seldom alone."""
     crossings, (x,) = _find(Street().paint(*blocks("P-11", 0.0, -5.0, 4)))
